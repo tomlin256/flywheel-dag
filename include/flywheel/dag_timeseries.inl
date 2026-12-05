@@ -168,9 +168,10 @@ inline RollingStats::RollingStats(std::string n, NodePtr up, std::size_t w,
         std::move(n), std::move(up), std::move(eq))
     , window_(w)
 {
-    // One spare slot above the window, so no push can ever hit a full buffer.
-    // Storage is allocated here alone.
+    // One spare slot above the window, so no push can ever hit a full buffer, and
+    // one suffix for each slot of the window. Storage is allocated here alone.
     state_.buf.setCapacity(w + 1);
+    state_.front.resize(w);
 }
 
 inline double RollingStats::mean()     const { return state_.count > 0 ? state_.mean : 0.0; }
@@ -263,31 +264,86 @@ inline void RollingStats::doRestoreState(const INodeState& s, State& st) {
     st.prevMean   = s["prevMean"].as<double>();
     st.prevStddev = s["prevStddev"].as<double>();
     st.count      = s["count"].as<std::size_t>();
+    // The snapshot holds the samples and not the front and back: every sample
+    // goes to the back, in order, as on a node that took them from cold.
+    st.frontHead = 0;
+    st.frontEnd  = 0;
+    st.backCount = 0;
+    st.backMean  = 0.0;
+    st.backM2    = 0.0;
+    for (const double v : vec) pushBack(v, st);
 }
 
+// The window's stats are the front's oldest suffix and the back, combined by
+// Chan, Golub and LeVeque's pairwise update. Nothing is subtracted: an eviction
+// steps to the next suffix, which never took the evicted sample in.
 inline void RollingStats::push(double x, State& s) {
-    if (s.buf.size() == window_) {
-        // Remove the oldest sample with the inverse of Welford's update
-        double old  = s.buf.front();
+    // window_ is at least 1, because make() refuses 0, so `window_ > 0` always
+    // holds. It stays for the optimiser, as in RollingSumNode::doCompute: it shows
+    // that pop_front() is never called on an empty buffer.
+    if (s.buf.size() == window_ && window_ > 0) {
+        if (s.frontHead == s.frontEnd) flip(s);
         s.buf.pop_front();
-        double n    = static_cast<double>(s.buf.size() + 1); // before removal
-        double newN = n - 1.0;
-        if (newN <= 0) { s.mean = 0; s.M2 = 0; s.count = 0; }
-        else {
-            double delta  = old - s.mean;
-            s.mean       -= delta / newN;
-            double delta2 = old - s.mean;
-            s.M2         -= delta * delta2;
-            if (s.M2 < 0) s.M2 = 0; // numerical guard
-            s.count = static_cast<std::size_t>(newN);
-        }
+        ++s.frontHead;
     }
     s.buf.push_back(x);
-    ++s.count;
-    double delta  = x - s.mean;
-    s.mean       += delta / static_cast<double>(s.count);
-    double delta2 = x - s.mean;
-    s.M2         += delta * delta2;
+    pushBack(x, s);
+
+    const std::size_t inFront = s.frontEnd - s.frontHead;
+    s.count = inFront + s.backCount;
+    if (inFront == 0) {
+        s.mean = s.backMean;
+        s.M2   = s.backM2;
+        return;
+    }
+    const RollingStatsSuffix& oldest = s.front[s.frontHead];
+    const double delta = s.backMean - oldest.mean;
+    const double share = static_cast<double>(s.backCount) / static_cast<double>(s.count);
+    s.mean = oldest.mean + delta * share;
+    s.M2   = oldest.M2 + s.backM2 + delta * delta * static_cast<double>(inFront) * share;
+}
+
+inline void RollingStats::pushBack(double x, State& s) {
+    ++s.backCount;
+    const double delta = x - s.backMean;
+    s.backMean += delta / static_cast<double>(s.backCount);
+    s.backM2   += delta * (x - s.backMean);
+}
+
+// One pass over the window, newest first, so front[j] takes in every sample from
+// the j-th oldest to the newest. The pass is one dependency chain through the
+// running mean, so each step multiplies by 1/taken, which is off that chain,
+// where a division would sit on it.
+inline void RollingStats::flip(State& s) {
+    // The buffer is at most two contiguous runs, oldest first: walk them backwards.
+    std::array<const double*, 2> runs{};
+    std::array<std::size_t, 2>   lengths{};
+    std::size_t nRuns = 0;
+    s.buf.for_each_contiguous([&](const double* data, std::size_t n) {
+        runs[nRuns]    = data;
+        lengths[nRuns] = n;
+        ++nRuns;
+    });
+    const std::size_t size = s.buf.size();
+    double mean = 0.0;
+    double M2   = 0.0;
+    std::size_t taken = 0;
+    for (std::size_t r = nRuns; r-- > 0;) {
+        for (std::size_t k = lengths[r]; k-- > 0;) {
+            const double x = runs[r][k];
+            ++taken;
+            const double share = 1.0 / static_cast<double>(taken);
+            const double delta = x - mean;
+            mean += delta * share;
+            M2   += delta * (x - mean);
+            s.front[size - taken] = {mean, M2};
+        }
+    }
+    s.frontHead = 0;
+    s.frontEnd  = size;
+    s.backCount = 0;
+    s.backMean  = 0.0;
+    s.backM2    = 0.0;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -221,6 +221,42 @@ TEST(NodeStateTests, RollingStatsSaveRestore) {
     EXPECT_NEAR(stats->stddev(), stats2->stddev(), 1e-9);
 }
 
+// A restored RollingStats rebuilds the front and back it splits its window into
+// from the buffer: every sample goes to the back, in order, as on a node that
+// took them from cold. Saved before the window first fills, that is the
+// original's own split, and the two agree to the bit from there on; saved later,
+// the original has split the window elsewhere, and they agree to within rounding.
+TEST(NodeStateTests, RollingStatsRestoredContinuesTheOriginal) {
+    // Distinct samples in [0, 1): the fractional parts of k·(√5 − 1)/2.
+    const auto sample = [](int k) { return std::fmod(k * 0.6180339887498949, 1.0); };
+    for (const int savedAfter : {40, 1000}) {
+        auto inp   = Input<double>::make("x", 0.0);
+        auto stats = RollingStats::make("stats", inp, 64);
+        EvalContext ctx;
+        for (int k = 1; k <= savedAfter; ++k) { inp->set(sample(k)); stats->eval(ctx); }
+
+        InMemoryStateStore store;
+        store.save({stats});
+        auto inp2   = Input<double>::make("x", 0.0);
+        auto stats2 = RollingStats::make("stats", inp2, 64);
+        ASSERT_TRUE(store.restore({stats2}));
+
+        for (int k = savedAfter + 1; k <= savedAfter + 1000; ++k) {
+            inp->set(sample(k));  stats->eval(ctx);
+            inp2->set(sample(k)); stats2->eval(ctx);
+            if (savedAfter < 64) {
+                ASSERT_EQ(stats2->mean(),   stats->mean())   << "saved after " << savedAfter << ", push " << k;
+                ASSERT_EQ(stats2->stddev(), stats->stddev()) << "saved after " << savedAfter << ", push " << k;
+            } else {
+                ASSERT_NEAR(stats2->mean(),   stats->mean(),   1e-12 * stats->mean())
+                    << "saved after " << savedAfter << ", push " << k;
+                ASSERT_NEAR(stats2->stddev(), stats->stddev(), 1e-12 * stats->stddev())
+                    << "saved after " << savedAfter << ", push " << k;
+            }
+        }
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // DeltaNode save/restore
 // ─────────────────────────────────────────────────────────────────────────────
