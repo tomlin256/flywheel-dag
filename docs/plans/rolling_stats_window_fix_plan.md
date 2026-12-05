@@ -87,8 +87,9 @@ the mean and M2 from the buffer every `window` pushes, as `RollingSumNode` re-su
 | The longest single update, window 10⁴ / 10⁶ | no pass | 15 µs / 1.4 ms | 14 µs / 1.5 ms |
 | Memory | 8 bytes per window slot | +16 per slot, +64 per node | +8 per node |
 
-- **Time.** The two designs cost the same. The `chain` row's reading is inside the band that the rows which do not
-  use the node moved, so at that resolution it is unmeasured; the round-robin figure is the resolved one. `chain`
+- **Time.** The two designs cost the same in this prototype. Timed in the node itself after the push, they do not:
+  the two stacks cost more than the recompute would, and the Outcome has the figures. The `chain` row's reading is
+  inside the band that the rows which do not use the node moved, so at that resolution it is unmeasured. `chain`
   holds one `RollingStats` of 64.
 - **The pass.** Both designs make one pass over the window per `window` pushes, about 1.4 to 1.5 ns per slot: 90 ns
   at a window of 64, 1.4 ms at 10⁶. `RollingSumNode`'s re-sum makes one of 0.55 ns per slot. v1.4.0 makes none.
@@ -337,7 +338,19 @@ tests among them. `bench_hot_path --invariants` matches `benchmarks/expected_inv
   design-principles bullet that named the buffer's allocation as the one a large window fails in: `RollingStats`
   allocates its front too.
 
-**CI and the rest.** Pushed once, at this commit, with `git fetch` first and not forced, and the runs are not waited
-for. Left for later, after the push, with results in the closing comment on flywheel-dag#85: the GCC 13.3 build and
-ctest in `ubuntu-dev`, and the node's update and the `chain` row timed again against v1.4.0's headers. GCC 15 and the
-sanitizers are CI's.
+**CI and the rest.** Pushed at `995644a`, with `git fetch` first and not forced, and the runs are not waited for.
+GCC 15 and the sanitizers are CI's.
+
+**After the push.**
+
+- GCC 13.3 in `ubuntu-dev`: the configure with `-Werror=author -Werror=deprecated` reported no diagnostic, the build
+  (20 objects: the 19 suites and the example that include `dag_timeseries.hpp`) printed no warning, and ctest passed
+  154 of 154.
+- The node itself, timed in isolation: 16 nodes over 16 inputs, updated round-robin, an update being `set()` and
+  `eval()`, 9 rounds in rotation, two sessions. Against v1.4.0's 31 to 33 ns per update, the two stacks cost +2.7 /
+  +1.2 / +0.7 ns at windows 8 / 64 / 1000, and the recompute D1 weighed (hand-made change 2's headers) +0.9 / +0.5 /
+  +0.3 ns. So the two stacks cost 0.4 to 1.8 ns more per update than the recompute would, where "What it costs",
+  from a prototype outside the node, has the two the same. The flip's pass is one dependency chain through the
+  running mean, and in the node its latency shows.
+- The `chain` row, 15 rounds in rotation: +1.09% for the two stacks and +2.43% for the recompute, against −1.78% to
+  +1.19% for the rows that do not use the node. Unmeasured at that resolution, as before.
