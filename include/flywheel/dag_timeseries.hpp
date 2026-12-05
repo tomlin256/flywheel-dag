@@ -23,7 +23,8 @@
 //    DelayNode. Each of those six sizes a ring buffer, its own or its
 //    RollingStats', at one more than the window, a size that wraps to 0 for
 //    SIZE_MAX. A smaller window too large to hold throws from make() what the
-//    buffer's allocation throws, std::length_error or std::bad_alloc.
+//    allocation of the node's storage throws, std::length_error or
+//    std::bad_alloc.
 //  • RollingMinMaxNode, WindowNode and DelayNode accept a window of 0, and a
 //    delay of 0 passes each sample through. WindowNode accepts SIZE_MAX as
 //    well: its std::deque keeps no spare slot, and the window never fills.
@@ -31,7 +32,7 @@
 // Node catalogue
 // ──────────────
 //  WindowNode<T>       — keeps the last N values as a std::deque<T>
-//  RollingStats        — single node: incremental mean + stddev (Welford)
+//  RollingStats        — mean + stddev of the last N values, from them alone
 //                        exposes mean(), stddev(), variance() directly
 //  RollingSumNode      — sum of the last N values, maintained incrementally
 //  RollingMinMaxNode   — sliding min/max via monotonic deque, O(1) amort.
@@ -79,7 +80,7 @@
 // gate's where it replaces a sample by the mean, work from the value the node
 // holds and the sample its update took: to the bit at that sample, and at
 // another to within the rounding of the numbers on the way, so not finite at
-// any sample once the node has taken one that is not. The z-score's step, and
+// any sample while the value the node holds is not. The z-score's step, and
 // the gate's where a sample passes, are the update itself.
 //
 // A node that reads no sample at this point is a constant to a reduction, as
@@ -255,13 +256,15 @@ struct RollingStatsSuffix {
 
 struct RollingStatsState {
     RingBuffer<double> buf;
+    /// The stats the node publishes: the front and the back combined, and the
+    /// mean and spread from before the last sample joined.
     double mean       = 0.0;
     double M2         = 0.0;
     double prevMean   = 0.0;
     double prevStddev = 0.0;
     std::size_t count = 0;
     /// The front: front[frontHead, frontEnd) are the suffixes of the window's
-    /// oldest samples, oldest first.
+    /// oldest samples, oldest first. Sized to the window in the constructor.
     std::vector<RollingStatsSuffix> front;
     std::size_t frontHead = 0;
     std::size_t frontEnd  = 0;
@@ -319,9 +322,39 @@ private:
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// RollingStats  —  single node: incremental mean + variance (Welford online).
+// RollingStats — the mean and the variance of the last `window` samples.
 // Output: double (the mean — use stddev()/variance() for the rest).
 // Sharing one node avoids duplicating its state for ZScore etc.
+//
+// Two stacks. The window splits into a front, its oldest samples, and a back,
+// its newest. The back keeps Welford's running mean and M2. The front keeps,
+// for each of its samples, the mean and M2 of that sample and every newer one
+// in the front (its suffix), built in one backward pass when the front runs
+// out: the flip, which moves every sample in the window to the front and
+// empties the back. An eviction steps to the next suffix, and the stats are the
+// front's oldest suffix and the back, combined by Chan, Golub and LeVeque's
+// pairwise update.
+//
+// So the stats come from the samples in the window and from nothing else, and
+// the rounding a sample's arithmetic left goes when the sample does. A window
+// of zeros reads 0 and a spread of 0. A window of one value reads that value
+// and a spread of 0, so a ZScoreNode scores 0 against it. The mean of samples
+// that are all at least 0 is never negative. A sample that is not finite makes
+// the stats not finite while it is in the window, and no longer. The error is
+// that of Welford's update over at most `window` samples, however long the
+// node runs. Until the window first fills nothing is evicted, and the stats are
+// Welford's running stats of every sample so far.
+//
+// O(1) amortised: the flip is one pass over the window per `window` pushes.
+// The node holds 24 bytes per window slot, the sample and its suffix.
+//
+// A snapshot holds the samples and the stats, not the front and back. The stats
+// restore as saved, and are read until the node next takes a sample;
+// restoreState() puts every sample in the back, in order, as on a node that
+// took them from cold. Restored before its window first fills, a node continues
+// to the bit as the one saved would; restored later, it splits the window where
+// the one saved did not, and continues to within rounding.
+//
 // `window` is at least 1 and less than SIZE_MAX: make() throws
 // std::invalid_argument for 0 and for SIZE_MAX.
 // ─────────────────────────────────────────────────────────────────────────────

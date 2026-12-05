@@ -195,8 +195,10 @@ inline bool RollingStats::partials(EvalContext&, aad::Partials& out) {
 // not kept, so the step works from the result, as EWMANode's does, and what
 // that step says of its accuracy holds here: the node's mean at the sample the
 // node took, and at any other the mean it would hold to within the rounding of
-// the numbers on the way. The spread (variance(), stddev()) is not a value of
-// the node, and the step does not give it.
+// the numbers on the way. It has no value at any sample while the mean the node
+// holds is not finite, which is while a sample that is not finite is in the
+// window. The spread (variance(), stddev()) is not a value of the node, and the
+// step does not give it.
 class RollingStats::Step final : public IReduceStep {
 public:
     explicit Step(std::shared_ptr<const RollingStats> node) : node_(std::move(node)) {}
