@@ -1,6 +1,7 @@
 # RollingStats Computes Its Mean and Spread from the Window's Samples Alone
 
-**Status: Approved (2026-12-05) as written,** so D1, D2 and D3 stand at their defaults.
+**Status: Done (2026-12-05), not released.** Approved as written, so D1, D2 and D3 stood at their defaults. The
+Outcome at the end records what the steps found.
 
 Closes [flywheel-dag#85](https://github.com/tomlin256/flywheel-dag/issues/85).
 
@@ -256,6 +257,87 @@ Commit: `docs: record the outcome`.
 | Step | Status | Notes |
 |---|---|---|
 | 0 — Approval | Done | Approved 2026-12-05 as written. flywheel-dag#85 links this file. |
-| 1 — The two stacks, tests first | Not started | |
-| 2 — The comments | Not started | |
-| 3 — Close | Not started | |
+| 1 — The two stacks, tests first | Done | `820fa98`. Seven of the ten new tests red on the unfixed headers, all ten green with the fix. The seven hand-made changes each killed, the control none; four killed more than predicted, and one test was strengthened (the Outcome says why). ctest 154 of 154, no warnings, invariants match. |
+| 2 — The comments | Done | `770167e`. The comments the step lists, and the design-principles bullet on storage. ctest 154 of 154, no warnings. |
+| 3 — Close | Done | This commit, pushed with the four before it. flywheel-dag#85 is closed by hand after the push. |
+
+## Outcome
+
+Fixed on `main`, not released. flywheel-dag#85 is closed by hand after the push, with a comment that links this file.
+
+| Commit | Step | What |
+|---|---|---|
+| `d1410b9`, `8c2a7aa` | 0 | the plan, and its approval |
+| `820fa98` | 1 | the two stacks and the ten tests |
+| `770167e` | 2 | the comments |
+| this commit | 3 | this Outcome |
+
+**The reproduction.** At `43b3c26` the node itself, through an `Input<double>` with `AlwaysChangedPolicy`, gives
+`mean()` `-1.0733601507606494e-19` at push 104 of the first case, as the issue measured, and no push through 400
+reads 0. The prototype of the fix reads 0 at every one of them.
+
+**Step 1, red first.** Against the unfixed headers seven of the ten new tests failed:
+
+| Test | Failed with |
+|---|---|
+| `AWindowOfZerosReadsZero` | 201 pushes off, the first at push 104 with the mean `-1.0733601507606494e-19` |
+| `NonNegativeSamplesNeverGiveANegativeMean` | 102 pushes with a negative mean, and 200 of the 200 runs not 0 at the end |
+| `AFlatWindowAfterMovementHasNoSpread` | after 500 moving samples and 64 of 10⁴, the mean `9999.9999999999891` |
+| `ASpikeLeavesNoTraceOnceItHasLeft` | the mean 0.21875 off once 1e16 had left |
+| `ANonFiniteSampleCountsOnlyWhileInTheWindow` | the mean still NaN at push 14, which evicts the NaN |
+| `HistoryLeavesNoTrace` | the mean 1.6e-9 and `stddev()` 1.17e-3 from the fresh node's |
+| `RollingStatsRestoresASnapshotWithoutTheFrontAndBack` | after one more zero, the mean `-1.07e-19` and the variance 1.2e-40 |
+
+`MatchesWelfordUntilTheWindowFills`, `RollingStatsRestoredContinuesTheOriginal` and
+`RollingStatsSnapshotHoldsItsSixKeys` passed. With the fix all ten pass.
+
+**The hand-made changes.** Each on a scratch copy of `include/`, the three test files compiled against it, and each of
+the ten tests run alone under a 10 s watchdog:
+
+| Change | Failed |
+|---|---|
+| none (the control) | none |
+| `push()` as v1.4.0 writes it | the seven above, as predicted |
+| v1.4.0's `push()` and the issue's recompute | nine: all but `RollingStatsSnapshotHoldsItsSixKeys` |
+| the combination's M2 without δ²·n_F·n_B/n | `ASpikeLeavesNoTraceOnceItHasLeft`, `ANonFiniteSampleCountsOnlyWhileInTheWindow`, `HistoryLeavesNoTrace` and `RollingStatsRestoredContinuesTheOriginal` (saved after 1,000) |
+| a restore that leaves the back empty | `RollingStatsRestoredContinuesTheOriginal`, saved after 40, at the first push |
+| a restore that flips the buffer into the front | `RollingStatsRestoredContinuesTheOriginal`, saved after 40, at the first push, in the last bit |
+| the push with a reciprocal in place of its division | `MatchesWelfordUntilTheWindowFills` |
+| `M2` saved and restored as `m2` | `RollingStatsSnapshotHoldsItsSixKeys` and `RollingStatsRestoresASnapshotWithoutTheFrontAndBack` |
+
+Every change is killed. Three rows killed more than the plan predicted, each for a reason read from the failure:
+
+- The issue's recompute also fails `ASpikeLeavesNoTraceOnceItHasLeft`, by its spread: the plan predicted a pass from
+  the mean alone, but the inverse update takes 1e16 out of M2 with a cancellation that leaves `stddev()` 2.8e7 off. It
+  fails `MatchesWelfordUntilTheWindowFills` because the recompute at the 64th push moves the mean's last bit, and
+  `RollingStatsRestoredContinuesTheOriginal` because its counter is not in the snapshot.
+- The combination without its cross term also fails `ANonFiniteSampleCountsOnlyWhileInTheWindow`, which checks the
+  spread as well as the mean.
+- The renamed key also fails `RollingStatsRestoresASnapshotWithoutTheFrontAndBack`, whose file names `M2`: the
+  restore throws for the key it no longer finds.
+
+**The machine code.** `bench_hot_path`'s `StatefulNodeBase<RollingStats, …>::eval` now inlines `doCompute()` and
+calls `RollingStats::push()`, where at v1.4.0 it called `doCompute()` with `push()` inlined: one call on the path
+either way. `RingBuffer<double>::throwEmpty` is no longer in the binary at all: the emptiness check of `pop_front()`
+is gone, as `window_ > 0` is there to make it. The flip stays inline in `push()`: a `[[gnu::noinline]]` flip, tried
+on a scratch copy, brings the check back, because `push()` then reloads the buffer's size after the call.
+
+**The gates, on Apple clang 21 and CMake 4.4.5 here.** Configure with `-Werror=author -Werror=deprecated` reported no
+diagnostic, each build printed no warning, and ctest passed 154 of 154 after Steps 1 and 2, with the 55 clang-tidy
+tests among them. `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt`.
+
+**Where the work differs from the approved plan.**
+
+- The plan counted eleven new tests, four of them passing on the unfixed headers. It lists ten, and three pass.
+- `AFlatWindowAfterMovementHasNoSpread` runs 64 lengths of movement, 500 to 563, where the plan had one. With 500
+  alone the issue's recompute passed it: its residue depends on where the window turns over against the recompute,
+  and at 500 it is 0, where at 510, 520 and 540 it is not. The test's claim is for any series, so it now holds the
+  property at every point of the turnover.
+- Step 1 commented the state's new members as it added them, and Step 2 completed them. Step 2 also reworded the
+  design-principles bullet that named the buffer's allocation as the one a large window fails in: `RollingStats`
+  allocates its front too.
+
+**CI and the rest.** Pushed once, at this commit, with `git fetch` first and not forced, and the runs are not waited
+for. Left for later, after the push, with results in the closing comment on flywheel-dag#85: the GCC 13.3 build and
+ctest in `ubuntu-dev`, and the node's update and the `chain` row timed again against v1.4.0's headers. GCC 15 and the
+sanitizers are CI's.
