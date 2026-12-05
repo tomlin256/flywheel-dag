@@ -1,6 +1,6 @@
 # RollingStats Computes Its Mean and Spread from the Window's Samples Alone
 
-**Status: Proposed (2026-12-05).** Nothing past Step 0 lands until it is approved.
+**Status: Approved (2026-12-05) as written,** so D1, D2 and D3 stand at their defaults.
 
 Closes [flywheel-dag#85](https://github.com/tomlin256/flywheel-dag/issues/85).
 
@@ -255,7 +255,7 @@ Commit: `docs: record the outcome`.
 
 | Step | Status | Notes |
 |---|---|---|
-| 0 — Approval | In review | |
+| 0 — Approval | Done | Approved 2026-12-05 as written. flywheel-dag#85 links this file. |
 | 1 — The two stacks, tests first | Not started | |
 | 2 — The comments | Not started | |
 | 3 — Close | Not started | |
