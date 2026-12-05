@@ -92,12 +92,14 @@
 #include "dag_ring_buffer.hpp"
 #include "dag_state_store.hpp"
 #include "dag_window_status.hpp"
+#include <array>
 #include <deque>
 #include <optional>
 #include <cmath>
 #include <cassert>
 #include <cstdint>
 #include <limits>
+#include <vector>
 
 namespace dag::ts {
 
@@ -244,6 +246,13 @@ struct RollingSumNodeState {
     std::size_t sinceRecompute  = 0;
 };
 
+/// The mean and M2 of one of RollingStats' front samples and every newer sample
+/// in the front.
+struct RollingStatsSuffix {
+    double mean = 0.0;
+    double M2   = 0.0;
+};
+
 struct RollingStatsState {
     RingBuffer<double> buf;
     double mean       = 0.0;
@@ -251,6 +260,16 @@ struct RollingStatsState {
     double prevMean   = 0.0;
     double prevStddev = 0.0;
     std::size_t count = 0;
+    /// The front: front[frontHead, frontEnd) are the suffixes of the window's
+    /// oldest samples, oldest first.
+    std::vector<RollingStatsSuffix> front;
+    std::size_t frontHead = 0;
+    std::size_t frontEnd  = 0;
+    /// The back: Welford's running count, mean and M2 of the samples pushed since
+    /// the last flip.
+    std::size_t backCount = 0;
+    double      backMean  = 0.0;
+    double      backM2    = 0.0;
 };
 
 struct ZScoreNodeState {};
@@ -347,6 +366,10 @@ private:
     RollingStats(std::string n, NodePtr up, std::size_t w,
                  EqualityPolicyPtr eq);
     void push(double x, State& s);
+    /// Move every sample in the window to the front, and empty the back.
+    static void flip(State& s);
+    /// Welford's update of the back with x.
+    static void pushBack(double x, State& s);
 
     std::size_t window_;
     mutable std::weak_ptr<INode> windowStatusNode_;

@@ -654,6 +654,238 @@ TEST(RollingSumNodeTests, WindowStatusReportsCapacityAndFilled) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// RollingStats — the stats of the window's samples alone
+//
+// Every value RollingStats publishes is computed from the samples in its window
+// and from nothing else, so the rounding a sample's arithmetic left goes when
+// the sample does. The input takes AlwaysChangedPolicy, so a repeated sample
+// still advances the window.
+// ─────────────────────────────────────────────────────────────────────────────
+
+namespace {
+
+InputPtr<double> alwaysFiringInput() {
+    return Input<double>::make("in", 0.0, std::make_shared<AlwaysChangedPolicy>());
+}
+
+void pushSample(const InputPtr<double>& in, const RollingStatsPtr& stats, double x,
+                EvalContext& ctx) {
+    in->set(x);
+    stats->eval(ctx);
+}
+
+/// splitmix64, a fully specified generator: every platform draws the same samples.
+std::uint64_t splitmix64(std::uint64_t& state) {
+    std::uint64_t x = (state += 0x9e3779b97f4a7c15ULL);
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+    return x ^ (x >> 31);
+}
+
+/// A sample drawn uniformly from [0, 1).
+double uniform01(std::uint64_t& state) {
+    return static_cast<double>(splitmix64(state) >> 11) * 0x1.0p-53;
+}
+
+/// The mean and the sample standard deviation of xs, computed directly.
+struct DirectStats {
+    double mean;
+    double stddev;
+};
+
+DirectStats directStats(const std::deque<double>& xs) {
+    double sum = 0.0;
+    for (const double x : xs) sum += x;
+    const double mean = sum / static_cast<double>(xs.size());
+    double squares = 0.0;
+    for (const double x : xs) squares += (x - mean) * (x - mean);
+    const double stddev = xs.size() < 2
+        ? 0.0 : std::sqrt(squares / static_cast<double>(xs.size() - 1));
+    return {mean, stddev};
+}
+
+/// A RollingStats beside the window it should hold, kept by the test.
+struct Tracked {
+    explicit Tracked(std::size_t window)
+        : in(alwaysFiringInput()), stats(RollingStats::make("stats", in, window)),
+          size(window) {}
+
+    void take(double x) {
+        pushSample(in, stats, x, ctx);
+        samples.push_back(x);
+        if (samples.size() > size) samples.pop_front();
+    }
+
+    InputPtr<double>   in;
+    RollingStatsPtr    stats;
+    std::size_t        size;
+    std::deque<double> samples;
+    EvalContext        ctx;
+};
+
+}  // namespace
+
+// Once the window holds only zeros, the mean and the variance are exactly 0, at
+// every push, however far the window has turned over.
+TEST(RollingStatsWindow, AWindowOfZerosReadsZero) {
+    constexpr int kWindow = 100;
+    auto in    = alwaysFiringInput();
+    auto stats = RollingStats::make("stats", in, kWindow);
+
+    EvalContext ctx;
+    int wrong = 0;
+    int firstWrong = 0;
+    double meanThere = 0.0;
+    for (int push = 1; push <= 4 + 300; ++push) {
+        pushSample(in, stats, push <= 4 ? 7e-3 : 0.0, ctx);
+        if (push < 4 + kWindow) continue;   // a sample of 7e-3 is still in the window
+        if (stats->mean() != 0.0 || stats->variance() != 0.0) {
+            if (wrong++ == 0) { firstWrong = push; meanThere = stats->mean(); }
+        }
+    }
+    EXPECT_EQ(wrong, 0) << "first at push " << firstWrong << ", where the mean was " << meanThere;
+}
+
+// Samples that are all at least 0 never give a negative mean, and the window of
+// zeros that ends each run reads exactly 0.
+TEST(RollingStatsWindow, NonNegativeSamplesNeverGiveANegativeMean) {
+    constexpr std::size_t kWindow = 100;
+    std::uint64_t rng = 12345;
+    int negative = 0;
+    int nonZeroAtEnd = 0;
+    for (int run = 0; run < 200; ++run) {
+        auto in    = alwaysFiringInput();
+        auto stats = RollingStats::make("stats", in, kWindow);
+        EvalContext ctx;
+        const std::uint64_t samples = 1 + splitmix64(rng) % 500;
+        for (std::uint64_t i = 0; i < samples + kWindow; ++i) {
+            pushSample(in, stats, i < samples ? uniform01(rng) * 0.02 : 0.0, ctx);
+            if (stats->mean() < 0.0) ++negative;
+        }
+        if (stats->mean() != 0.0) ++nonZeroAtEnd;
+    }
+    EXPECT_EQ(negative, 0) << "pushes that read a negative mean";
+    EXPECT_EQ(nonZeroAtEnd, 0) << "runs whose window of zeros did not read 0";
+}
+
+// A series that moves and then holds still: once the window holds one value, the
+// mean is that value and the variance 0, exactly, so a ZScoreNode over the same
+// stats scores the next sample of it 0. The movement lasts from 500 to 563
+// samples, so the series holds still at every point of the window's turnover.
+TEST(RollingStatsWindow, AFlatWindowAfterMovementHasNoSpread) {
+    constexpr std::size_t kWindow = 64;
+    constexpr double kFlat = 1e4;
+    for (std::size_t moving = 500; moving < 500 + kWindow; ++moving) {
+        auto in    = alwaysFiringInput();
+        auto stats = RollingStats::make("stats", in, kWindow);
+        auto z     = ZScoreNode::make("z", in, stats);
+
+        EvalContext ctx;
+        std::uint64_t rng = 5;
+        for (std::size_t i = 0; i < moving; ++i) {
+            in->set(kFlat + (uniform01(rng) - 0.5) * 100.0);
+            z->eval(ctx);
+        }
+        for (std::size_t held = 1; held <= 2 * kWindow; ++held) {
+            in->set(kFlat);
+            const ValuePtr scored = z->eval(ctx);
+            const double score = get_value<double>(scored);
+            // A ZScoreNode scores a sample against the stats from before it joined.
+            if (held > kWindow) {
+                ASSERT_EQ(score, 0.0) << moving << " moving samples, then " << held << " of " << kFlat;
+            }
+            if (held >= kWindow) {
+                ASSERT_EQ(stats->mean(), kFlat) << moving << " moving samples, then " << held << " of " << kFlat;
+                ASSERT_EQ(stats->variance(), 0.0) << moving << " moving samples, then " << held << " of " << kFlat;
+            }
+        }
+    }
+}
+
+// Once a sample far larger than the rest has left the window, the stats are
+// those of the samples in it.
+TEST(RollingStatsWindow, ASpikeLeavesNoTraceOnceItHasLeft) {
+    constexpr std::size_t kWindow = 8;
+    Tracked t(kWindow);
+    t.take(1e16);
+    for (std::size_t i = 1; i <= 40; ++i) {
+        t.take(static_cast<double>(i));
+        if (i < kWindow) continue;   // 1e16 is still in the window
+        const DirectStats want = directStats(t.samples);
+        ASSERT_NEAR(t.stats->mean(), want.mean, 1e-12 * want.mean) << "after " << i;
+        ASSERT_NEAR(t.stats->stddev(), want.stddev, 1e-12 * want.stddev) << "after " << i;
+    }
+}
+
+// A sample that is not finite makes the mean not finite while it is in the
+// window, and no longer: from the push that evicts it the stats are the
+// window's.
+TEST(RollingStatsWindow, ANonFiniteSampleCountsOnlyWhileInTheWindow) {
+    constexpr std::size_t kWindow = 8;
+    Tracked t(kWindow);
+    for (int i = 1; i <= 60; ++i) {
+        const double x = i == 6  ? std::numeric_limits<double>::quiet_NaN()
+                       : i == 31 ? std::numeric_limits<double>::infinity()
+                       : static_cast<double>(i);
+        t.take(x);
+        const bool held = std::any_of(t.samples.begin(), t.samples.end(),
+                                      [](double s) { return !std::isfinite(s); });
+        if (held) {
+            ASSERT_FALSE(std::isfinite(t.stats->mean())) << "after " << i;
+            continue;
+        }
+        const DirectStats want = directStats(t.samples);
+        ASSERT_NEAR(t.stats->mean(), want.mean, 1e-12 * want.mean) << "after " << i;
+        ASSERT_NEAR(t.stats->stddev(), want.stddev, 1e-12 * want.stddev) << "after " << i;
+    }
+}
+
+// The same 64 samples give the same stats, whatever came before them: a node
+// with a history of large samples and a fresh one agree to within the rounding
+// of the 64 samples themselves (64 samples of at most 1 round to within
+// 64·2⁻⁵³ ≈ 7e-15).
+TEST(RollingStatsWindow, HistoryLeavesNoTrace) {
+    constexpr std::size_t kWindow = 64;
+    Tracked old(kWindow);
+    Tracked fresh(kWindow);
+    std::uint64_t rng = 2024;
+    for (int i = 0; i < 10000; ++i) old.take(uniform01(rng) * 1e6);
+    for (std::size_t i = 0; i < kWindow; ++i) {
+        const double x = uniform01(rng);
+        old.take(x);
+        fresh.take(x);
+    }
+    EXPECT_NEAR(old.stats->mean(),   fresh.stats->mean(),   1e-14);
+    EXPECT_NEAR(old.stats->stddev(), fresh.stats->stddev(), 1e-14);
+}
+
+// Until the window first fills nothing is evicted, and the stats are Welford's
+// running mean and M2 of every sample so far, as computed here: the mean to the
+// bit, and the variance to within 4 ulps, since a compiler may fuse M2's
+// multiply-add in one of the two and not in the other.
+TEST(RollingStatsWindow, MatchesWelfordUntilTheWindowFills) {
+    constexpr std::size_t kWindow = 64;
+    auto in    = alwaysFiringInput();
+    auto stats = RollingStats::make("stats", in, kWindow);
+
+    EvalContext ctx;
+    std::uint64_t rng = 3;
+    double mean = 0.0;
+    double m2   = 0.0;
+    for (std::size_t n = 1; n <= kWindow; ++n) {
+        const double x = (uniform01(rng) - 0.5) * 1e3;
+        pushSample(in, stats, x, ctx);
+        const double delta = x - mean;
+        mean += delta / static_cast<double>(n);
+        m2   += delta * (x - mean);
+        ASSERT_EQ(stats->mean(), mean) << "after " << n;
+        if (n >= 2) {
+            ASSERT_DOUBLE_EQ(stats->variance(), m2 / static_cast<double>(n - 1)) << "after " << n;
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Alpha validation — EWMANode / EWMATickRateNode
 //
 // The checks throw rather than assert(), so they hold in the default build,

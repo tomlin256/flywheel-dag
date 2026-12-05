@@ -13,9 +13,13 @@
 #include "flywheel/dag_state_store.hpp"
 #include "flywheel/dag_timeseries.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <set>
+#include <string>
 #include <system_error>
 
 using namespace dag;
@@ -307,6 +311,55 @@ TEST(JsonStoreTests, RollingStatsSaveRestoreRoundTrip) {
     inp2->set(15.0); stats2->eval(ctx);
     EXPECT_NEAR(stats->mean(),   stats2->mean(),   1e-9);
     EXPECT_NEAR(stats->stddev(), stats2->stddev(), 1e-9);
+}
+
+// A RollingStats snapshot holds the samples and the stats, and not the front and
+// back the node splits its window into: restoreState() rebuilds those from the
+// samples. The stats restore as saved and are read until the node next takes a
+// sample; from then on they are the window's. This snapshot, written by hand,
+// holds a window of 100 zeros with a mean and an M2 that are not 0.
+TEST(JsonStoreTests, RollingStatsRestoresASnapshotWithoutTheFrontAndBack) {
+    TempDir tmp;
+    auto snapFile = tmp.file("snap.json");
+    {
+        std::ofstream out(snapFile);
+        out << R"({"version": 1, "saved_at": "2026-12-05T00:00:00Z", "nodes": {"stats": {"buf": [)";
+        for (int i = 0; i < 100; ++i) out << (i == 0 ? "" : ", ") << "0.0";
+        out << R"(], "mean": -1.0733601507606494e-19, "M2": 1.1637394073140646e-38, )"
+            << R"("prevMean": 6.9999999999999899e-05, "prevStddev": 0.00069999999999999956, "count": 100}}})";
+    }
+
+    auto inp   = Input<double>::make("x", 0.0, std::make_shared<AlwaysChangedPolicy>());
+    auto stats = RollingStats::make("stats", inp, 100);
+    JsonFileStateStore store(snapFile);
+    ASSERT_TRUE(store.restore({stats}));
+    EXPECT_EQ(stats->mean(),  -1.0733601507606494e-19);
+    EXPECT_EQ(stats->count(), 100u);
+
+    EvalContext ctx;
+    inp->set(0.0);
+    stats->eval(ctx);
+    EXPECT_EQ(stats->mean(),     0.0);
+    EXPECT_EQ(stats->variance(), 0.0);
+}
+
+// A RollingStats snapshot holds six keys and no others, so a snapshot any
+// version since v1.4.0 saves restores in any other.
+TEST(JsonStoreTests, RollingStatsSnapshotHoldsItsSixKeys) {
+    TempDir tmp;
+    auto snapFile = tmp.file("snap.json");
+
+    auto inp   = Input<double>::make("x", 0.0);
+    auto stats = RollingStats::make("stats", inp, 4);
+    EvalContext ctx;
+    for (double v : {1.0, 2.0, 3.0, 4.0, 5.0, 6.0}) { inp->set(v); stats->eval(ctx); }
+    JsonFileStateStore(snapFile).save({stats});
+
+    std::ifstream in(snapFile);
+    const nlohmann::json snapshot = nlohmann::json::parse(in);
+    std::set<std::string> keys;
+    for (const auto& [key, value] : snapshot.at("nodes").at("stats").items()) keys.insert(key);
+    EXPECT_EQ(keys, (std::set<std::string>{"buf", "mean", "M2", "prevMean", "prevStddev", "count"}));
 }
 
 int main(int argc, char** argv) {
