@@ -243,8 +243,15 @@ struct RollingMinMaxNodeState {
 
 struct RollingSumNodeState {
     RingBuffer<double> buf;
-    double      sum             = 0.0;
-    std::size_t sinceRecompute  = 0;
+    /// The sum the node publishes: front[frontHead] + backSum.
+    double sum = 0.0;
+    /// The front: front[frontHead, window) are the suffix sums of the window's
+    /// oldest samples, oldest first, and front[window] is 0, the sum of an empty
+    /// front. Sized to window + 1 in the constructor.
+    std::vector<double> front;
+    std::size_t frontHead = 0;
+    /// The back: the running sum of the samples pushed since the last flip.
+    double backSum = 0.0;
 };
 
 /// The mean and M2 of one of RollingStats' front samples and every newer sample
@@ -458,8 +465,8 @@ private:
     class Step;
 
     RollingSumNode(std::string n, NodePtr up, std::size_t w, EqualityPolicyPtr eq);
-    /// Re-sum the buffer exactly, discarding accumulated incremental error.
-    static void recompute(State& s);
+    /// Move every sample in the buffer to the front, and empty the back.
+    [[gnu::noinline]] static void flip(State& s);
 
     std::size_t window_;
     mutable std::weak_ptr<INode> windowStatusNode_;

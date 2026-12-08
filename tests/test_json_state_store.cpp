@@ -362,6 +362,52 @@ TEST(JsonStoreTests, RollingStatsSnapshotHoldsItsSixKeys) {
     EXPECT_EQ(keys, (std::set<std::string>{"buf", "mean", "M2", "prevMean", "prevStddev", "count"}));
 }
 
+// A RollingSumNode snapshot whose sum carries the rounding of samples that have
+// left the window, as v1.4.0 saved one, restores: the sum restores as saved and
+// is read until the node next takes a sample, and from then on it is the
+// window's. This snapshot, written by hand, is what v1.4.0 saves at a window of
+// 4 after 0.1, 0.2 and four zeros.
+TEST(JsonStoreTests, RollingSumRestoresASnapshotWhoseSumCarriesAResidue) {
+    TempDir tmp;
+    auto snapFile = tmp.file("snap.json");
+    {
+        std::ofstream out(snapFile);
+        out << R"({"version": 1, "saved_at": "2026-12-08T00:00:00Z", "nodes": {"sum": )"
+            << R"({"buf": [0.0, 0.0, 0.0, 0.0], "sum": 2.7755575615628914e-17, "sinceRecompute": 2}}})";
+    }
+
+    auto inp = Input<double>::make("x", 0.0, std::make_shared<AlwaysChangedPolicy>());
+    auto sum = RollingSumNode::make("sum", inp, 4);
+    JsonFileStateStore store(snapFile);
+    ASSERT_TRUE(store.restore({sum}));
+    EXPECT_EQ(sum->sum(),    2.7755575615628914e-17);
+    EXPECT_EQ(sum->filled(), 4u);
+
+    EvalContext ctx;
+    inp->set(0.0);
+    sum->eval(ctx);
+    EXPECT_EQ(sum->sum(), 0.0);
+}
+
+// A RollingSumNode snapshot holds three keys and no others, so a snapshot any
+// version since v1.4.0 saves restores in any other.
+TEST(JsonStoreTests, RollingSumSnapshotHoldsItsThreeKeys) {
+    TempDir tmp;
+    auto snapFile = tmp.file("snap.json");
+
+    auto inp = Input<double>::make("x", 0.0);
+    auto sum = RollingSumNode::make("sum", inp, 4);
+    EvalContext ctx;
+    for (double v : {1.0, 2.0, 3.0, 4.0, 5.0, 6.0}) { inp->set(v); sum->eval(ctx); }
+    JsonFileStateStore(snapFile).save({sum});
+
+    std::ifstream in(snapFile);
+    const nlohmann::json snapshot = nlohmann::json::parse(in);
+    std::set<std::string> keys;
+    for (const auto& [key, value] : snapshot.at("nodes").at("sum").items()) keys.insert(key);
+    EXPECT_EQ(keys, (std::set<std::string>{"buf", "sum", "sinceRecompute"}));
+}
+
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();

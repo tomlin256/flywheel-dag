@@ -14,7 +14,10 @@
 #include "flywheel/dag_timeseries.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 using namespace dag;
@@ -254,6 +257,95 @@ TEST(NodeStateTests, RollingStatsRestoredContinuesTheOriginal) {
                     << "saved after " << savedAfter << ", push " << k;
             }
         }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RollingSumNode save/restore
+// ─────────────────────────────────────────────────────────────────────────────
+
+namespace {
+
+/// splitmix64, a fully specified generator: every platform draws the same samples.
+std::uint64_t splitmix64(std::uint64_t& state) {
+    std::uint64_t x = (state += 0x9e3779b97f4a7c15ULL);
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+    return x ^ (x >> 31);
+}
+
+/// A sample drawn uniformly from [0, 1), every bit of its significand drawn.
+double uniform01(std::uint64_t& state) {
+    return static_cast<double>(splitmix64(state) >> 11) * 0x1.0p-53;
+}
+
+std::shared_ptr<Input<double>> alwaysFiringInput() {
+    return Input<double>::make("x", 0.0, std::make_shared<AlwaysChangedPolicy>());
+}
+
+}  // namespace
+
+// A restored RollingSumNode splits its window into the front and back the one
+// saved held, so the two agree to the bit from there on. Saved before the first
+// flip (after 40 pushes), with the front part used (after 1,000) and with the
+// front just run out (after 1,024). The samples are drawn to every bit, so that
+// their sums round, and a restore that split the window elsewhere would differ.
+TEST(NodeStateTests, RollingSumRestoredContinuesTheOriginal) {
+    constexpr std::size_t kWindow = 64;
+    for (const int savedAfter : {40, 1000, 1024}) {
+        std::uint64_t rng = 7;
+        auto inp = alwaysFiringInput();
+        auto sum = RollingSumNode::make("sum", inp, kWindow);
+        EvalContext ctx;
+        for (int k = 1; k <= savedAfter; ++k) { inp->set(uniform01(rng)); sum->eval(ctx); }
+
+        InMemoryStateStore store;
+        store.save({sum});
+        auto inp2 = alwaysFiringInput();
+        auto sum2 = RollingSumNode::make("sum", inp2, kWindow);
+        ASSERT_TRUE(store.restore({sum2}));
+        ASSERT_EQ(sum2->sum(), sum->sum()) << "saved after " << savedAfter;
+
+        EvalContext ctx2;
+        for (int k = savedAfter + 1; k <= savedAfter + 1000; ++k) {
+            const double x = uniform01(rng);
+            inp->set(x);  sum->eval(ctx);
+            inp2->set(x); sum2->eval(ctx2);
+            ASSERT_EQ(sum2->sum(), sum->sum()) << "saved after " << savedAfter << ", push " << k;
+        }
+    }
+}
+
+// A snapshot of more samples than the window is refused before the restore
+// changes anything: std::runtime_error, naming the node, the snapshot's length
+// and the window. The node goes on from the samples it held.
+TEST(NodeStateTests, RollingSumRefusesASnapshotOfALargerWindow) {
+    for (const std::size_t savedWindow : {std::size_t{5}, std::size_t{8}}) {
+        auto inp  = alwaysFiringInput();
+        auto wide = RollingSumNode::make("rolling.sum", inp, savedWindow);
+        EvalContext ctx;
+        for (int k = 1; k <= 20; ++k) { inp->set(static_cast<double>(k)); wide->eval(ctx); }
+        InMemoryStateStore store;
+        store.save({wide});
+
+        auto inp2   = alwaysFiringInput();
+        auto narrow = RollingSumNode::make("rolling.sum", inp2, 4);
+        EvalContext ctx2;
+        for (const double x : {1.0, 2.0, 3.0}) { inp2->set(x); narrow->eval(ctx2); }
+        try {
+            store.restore({narrow});
+            ADD_FAILURE() << "restored a snapshot of " << savedWindow << " samples into a window of 4";
+        } catch (const std::runtime_error& e) {
+            const std::string msg = e.what();
+            EXPECT_TRUE(msg.starts_with("RollingSumNode 'rolling.sum': ")) << "actual: " << msg;
+            EXPECT_NE(msg.find(std::to_string(savedWindow) + " samples"), std::string::npos)
+                << "actual: " << msg;
+            EXPECT_NE(msg.find("window of 4"), std::string::npos) << "actual: " << msg;
+        }
+        EXPECT_EQ(narrow->sum(), 6.0) << "a snapshot of " << savedWindow;
+        EXPECT_EQ(narrow->filled(), 3u) << "a snapshot of " << savedWindow;
+        for (const double x : {4.0, 5.0}) { inp2->set(x); narrow->eval(ctx2); }
+        EXPECT_EQ(narrow->sum(), 2.0 + 3.0 + 4.0 + 5.0) << "a snapshot of " << savedWindow;
     }
 }
 

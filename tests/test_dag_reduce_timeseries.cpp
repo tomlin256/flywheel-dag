@@ -202,9 +202,11 @@ TEST(ReductionTimeseries, ARollingMeanAppliesItsLastUpdateToAnotherSample) {
                         [](double) { return 0.25; });
 }
 
-// A window of 3 re-sums exactly on its third push and every third one after,
-// and adds to its running total on the others. Histories of 0 to 7 samples
-// take the last one on each kind of update, filling and full.
+// A window of 3 adds its first three samples to a running sum. From the fourth
+// push each update evicts the oldest: the fourth and every third one after flip
+// the two samples left into the front, and the others step along it, the second
+// of them to its end. Histories of 0 to 7 samples take the last one on each kind
+// of update, filling and full.
 TEST(ReductionTimeseries, ARollingSumAppliesItsLastUpdateToAnotherSample) {
     const std::vector<double> samples = {0.1, 0.2, 0.7, 1.0 / 3.0, 2.0 / 3.0, 0.9, 1.1};
     for (std::size_t n = 0; n <= samples.size(); ++n) {
