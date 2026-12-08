@@ -439,43 +439,41 @@ if(_flywheel_dag_top_level)
       -P ${CMAKE_CURRENT_SOURCE_DIR}/check_fetch_declarations.cmake)
 endif()
 
+# The copy of build-tools in cmake/shared/ is the tag that its MANIFEST names, and is never edited in place: a fix is made in
+# build-tools, and reaches this project when the copy is written again from a later tag. test_build_tools_copy holds each file to the
+# SHA-256 in the MANIFEST, offline, and CI holds the copy to the tag itself (ci.yml). The module and the checks of the copy are
+# tested in build-tools.
+if(_flywheel_dag_top_level)
+  add_test(NAME test_build_tools_copy
+    COMMAND ${CMAKE_COMMAND}
+      -DCOPY_DIR=${PROJECT_SOURCE_DIR}/cmake/shared
+      -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_copy.cmake)
+endif()
+
 # No CMake file of the checkout calls a non-target directive. CMake 4.5 reports add_compile_options() and six like it, and the strict
 # configure that CI runs makes each report an error, but a CMake before 4.5 reports nothing, so a configure on such a host cannot show
-# one. check_non_target_directives.cmake reads the code of every CMakeLists.txt, *.cmake and *.cmake.in of the checkout instead, and a
-# hit names file:line and the command. It asks for at least three files, so that a moved layout cannot pass by reading nothing.
-# test_non_target_directives_fixtures holds the script's own behaviour over trees that it writes at run time: every one of the seven
-# commands in the spellings a call has is found, and the report is exactly those calls, with none for a comment, a string or a target
-# command; a build tree and .git are not read; and the floor and the usage are refused. Both are plain cmake -P scripts, so they run
-# in every tree. Registered at the top level, where the checkout they read is the engine's.
+# one. build-tools' check_non_target_directives.cmake reads the code of every CMakeLists.txt, *.cmake and *.cmake.in of the checkout
+# instead, and a hit names file:line and the command. Two things are exempt: the copy of build-tools, whose files build-tools checks,
+# and check_strict_configure.cmake, whose projects make a call. It asks for at least three files, so that a moved layout cannot pass
+# by reading nothing. Registered at the top level, where the checkout it reads is the engine's.
 if(_flywheel_dag_top_level)
   add_test(NAME test_non_target_directives
     COMMAND ${CMAKE_COMMAND}
       -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
       -DMIN_FILES=3
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_non_target_directives.cmake)
-  add_test(NAME test_non_target_directives_fixtures
-    COMMAND ${CMAKE_COMMAND}
-      -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
-      -DSCRATCH_DIR=${CMAKE_CURRENT_BINARY_DIR}/non_target_directives
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_non_target_directives_fixtures.cmake)
+      "-DEXEMPT=cmake/shared;tests/check_strict_configure.cmake"
+      -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_non_target_directives.cmake)
 endif()
 
-# The strict configure flags. CI's three workflows, the README and CLAUDE.md spell them
-# -Werror=author -Werror=deprecated, and the check holds the five to that spelling. On
-# CMake 4.4 or later it also configures a probe project to see that the flags make an
-# author warning and a deprecation fatal; an older CMake ignores -Werror=author without
-# a word, so there it checks the spelling only and says so. On CMake 4.5 or later three
-# more probes hold the non-target-directive category that the flags make an error: a
-# directory-wide option is an error under them and silent without them, and a target
-# command is accepted. The probes compile nothing and need no network. Registered at the
-# top level, where the checkout it reads is the engine's.
+# The strict configure flags. CI's three workflows, the README and CLAUDE.md spell them -Werror=author -Werror=deprecated, and the
+# check holds the five to that spelling, since a gate spelled wrong passes without a word. That the flags make a warning an error is
+# tested in build-tools (its test_cmake_diagnostics). Registered at the top level, where the checkout it reads is the engine's.
 if(_flywheel_dag_top_level)
-  add_test(NAME test_cmake_diagnostics
+  add_test(NAME test_strict_flags
     COMMAND ${CMAKE_COMMAND}
       -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
-      -DSCRATCH_DIR=${CMAKE_CURRENT_BINARY_DIR}/cmake_diagnostics
-      -DGENERATOR=${CMAKE_GENERATOR}
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_cmake_diagnostics.cmake)
+      "-DFILES=.github/workflows/ci.yml;.github/workflows/clang-tidy.yml;.github/workflows/sanitizers.yml;README.md;CLAUDE.md"
+      -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_strict_flags.cmake)
 endif()
 
 # The strict configure that CI runs configures the real project. On CMake 4.5 or later, which reports a directory-wide include path as a
@@ -497,23 +495,6 @@ if(_flywheel_dag_top_level AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
       -DNLOHMANN_JSON_SOURCE_DIR=${nlohmann_json_SOURCE_DIR}
       -DGOOGLETEST_SOURCE_DIR=${googletest_SOURCE_DIR}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/check_strict_configure.cmake)
-endif()
-
-# Options go to targets, never to a directory. cmake/flywheel_dag_target_options.cmake holds the one function that gives them, and this
-# holds it to a stub project that the check writes and configures once: the options reach the targets asked about at every depth and
-# no others, compile options go to every executable and library and link options only to what links, an INTERFACE library, a custom
-# target and an imported target are left alone, a target made after the call has none, two calls add up, and a wrong call is refused
-# by name. On CMake 4.5 or later it also configures the stub with the strict flags, which proves that the function calls no
-# non-target directive. It compiles nothing and needs no network. Registered at the top level, where the checkout it reads is the
-# engine's.
-if(_flywheel_dag_top_level)
-  add_test(NAME test_target_options
-    COMMAND ${CMAKE_COMMAND}
-      -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
-      -DSCRATCH_DIR=${CMAKE_CURRENT_BINARY_DIR}/target_options
-      -DGENERATOR=${CMAKE_GENERATOR}
-      -DCXX=${CMAKE_CXX_COMPILER}
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_target_options.cmake)
 endif()
 
 # The clang-tidy workflow cannot be run here, so this holds what a run would find out late

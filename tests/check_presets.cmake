@@ -39,7 +39,7 @@
 # A command in the README builds the tree it names. A tree at build/ itself is one
 # no preset defines: the guard lets it through, because the name claims no
 # platform, and it sits among the named trees. So R8 reads the README, as
-# test_cmake_floor and test_cmake_diagnostics do, and holds every tree it names to
+# test_cmake_floor and test_strict_flags do, and holds every tree it names to
 # the presets.
 #
 # A new kind is a deliberate edit to the table of kinds below as well as to the

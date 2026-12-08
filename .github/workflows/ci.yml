@@ -40,12 +40,17 @@ jobs:
         cmake --version | head -1
         c++ --version | head -1
 
+    # cmake/shared/ is a copy of build-tools at a tag. test_build_tools_copy
+    # holds it to its MANIFEST; this holds it, and the MANIFEST, to the tag.
+    - name: The copy of build-tools
+      run: cmake -DCOPY_DIR=cmake/shared -DSCRATCH_DIR="$RUNNER_TEMP" -P cmake/shared/checks/check_copy_tag.cmake
+
     # -Werror=author -Werror=deprecated: any CMake author or deprecation warning,
     # ours or a dependency's, fails the run. "author" is CMake 4.4's name for
     # "dev", whose old spelling prints a deprecation notice there. A CMake before
     # 4.4 would ignore -Werror=author without a word, so what makes it bite is the
-    # runners' CMake, which Tool versions above prints; test_cmake_diagnostics
-    # holds the spelling and the effect. A compiler warning in this project's own
+    # runners' CMake, which Tool versions above prints; test_strict_flags holds
+    # the spelling. A compiler warning in this project's own
     # code fails the run too, with no flag here: -Werror is the project's default,
     # and test_warning_option holds the default and that no workflow names the
     # option that relaxes it. The dependencies' sources keep their own flags. The

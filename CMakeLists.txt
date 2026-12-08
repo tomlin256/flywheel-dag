@@ -333,18 +333,19 @@ endif()
 #
 # The sanitizer options and the warning flags are given to targets, not to the directory: add_compile_options() and
 # add_link_options() are non-target directives, which CMake 4.5 reports and a strict configure refuses. One function visits the
-# finished tree (cmake/flywheel_dag_target_options.cmake), so this sits after the last add_subdirectory, and a target made below it
-# has none of the options: test_warning_flags and test_sanitizer_coverage fail on its units. The sanitizer options go to every
-# target of the tree, the fetched dependencies' included, and the warning flags to the targets of tests/, examples/ and
-# benchmarks/ alone. test_target_options holds the function, and test_sanitize_option and test_warning_option the two uses.
+# finished tree: build_tools_add_target_options, of cmake/shared/, a copy of build-tools, where it is tested. So this sits after
+# the last add_subdirectory, and a target made below it has none of the options: test_warning_flags and test_sanitizer_coverage fail
+# on its units. The sanitizer options go to every target of the tree, the fetched dependencies' included, and the warning flags to
+# the targets of tests/, examples/ and benchmarks/ alone, and to no dependency that one of them fetches. test_sanitize_option and
+# test_warning_option hold the two uses.
 # ─────────────────────────────────────────────────────────────────────────────
 if(_flywheel_dag_top_level)
-    include(${CMAKE_CURRENT_LIST_DIR}/cmake/flywheel_dag_target_options.cmake)
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/shared/modules/build_tools_target_options.cmake)
     if(_flywheel_dag_sanitize_compile)
-        flywheel_dag_add_target_options(COMPILE ${_flywheel_dag_sanitize_compile} LINK ${_flywheel_dag_sanitize_link})
+        build_tools_add_target_options(COMPILE ${_flywheel_dag_sanitize_compile} LINK ${_flywheel_dag_sanitize_link})
     endif()
     if(_flywheel_dag_warning_flags)
-        flywheel_dag_add_target_options(IN tests examples benchmarks COMPILE ${_flywheel_dag_warning_flags})
+        build_tools_add_target_options(IN tests examples benchmarks COMPILE ${_flywheel_dag_warning_flags})
     endif()
 endif()
 
