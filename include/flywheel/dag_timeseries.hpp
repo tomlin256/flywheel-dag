@@ -34,7 +34,7 @@
 //  WindowNode<T>       — keeps the last N values as a std::deque<T>
 //  RollingStats        — mean + stddev of the last N values, from them alone
 //                        exposes mean(), stddev(), variance() directly
-//  RollingSumNode      — sum of the last N values, maintained incrementally
+//  RollingSumNode      — sum of the last N values, from them alone
 //  RollingMinMaxNode   — sliding min/max via monotonic deque, O(1) amort.
 //                        output: std::pair<double,double> {min, max}
 //  EWMANode            — exponential weighted moving average (alpha)
@@ -242,15 +242,19 @@ struct RollingMinMaxNodeState {
 };
 
 struct RollingSumNodeState {
+    /// The window's samples, oldest first: the front's, then the back's.
     RingBuffer<double> buf;
-    /// The sum the node publishes: front[frontHead] + backSum.
+    /// The sum the node publishes, front[frontHead] + backSum from its first
+    /// update on. A restore sets it as saved, until the next update.
     double sum = 0.0;
     /// The front: front[frontHead, window) are the suffix sums of the window's
     /// oldest samples, oldest first, and front[window] is 0, the sum of an empty
-    /// front. Sized to window + 1 in the constructor.
+    /// front. Sized to window + 1 in the constructor. frontHead is the window
+    /// while the front is empty.
     std::vector<double> front;
     std::size_t frontHead = 0;
-    /// The back: the running sum of the samples pushed since the last flip.
+    /// The back: the running sum of the samples pushed since the last flip, from
+    /// 0.0, in the order they were pushed.
     double backSum = 0.0;
 };
 
@@ -418,17 +422,39 @@ private:
 using RollingStatsPtr = std::shared_ptr<RollingStats>;
 
 // ─────────────────────────────────────────────────────────────────────────────
-// RollingSumNode — sum of the last `window` values, maintained incrementally.
+// RollingSumNode — the sum of the last `window` samples.
 // Output: double
 //
-// A WindowNode plus a fold copies the whole window out and re-sums it every
-// tick. This holds one running total and adjusts it by the value entering and
-// the value leaving: O(1) per tick, no copies.
+// Two stacks. The window splits into a front, its oldest samples, and a back,
+// its newest. The back keeps the running sum of the samples pushed since the
+// last flip. The front keeps, for each of its samples, the sum of that sample
+// and every newer one in the front (its suffix), built in one backward pass
+// when the front runs out: the flip, which moves every sample in the window to
+// the front and empties the back. An eviction steps to the next suffix, and the
+// sum is the front's oldest suffix plus the back's sum. Nothing is subtracted.
 //
-// Drift control: an add/subtract running total accumulates floating-point error
-// without bound, and this node can run indefinitely. Every `window` pushes it
-// re-sums the buffer exactly, which caps the error at `window` incremental steps
-// and costs O(1) amortised — the re-sum is a contiguous scan, not a deque walk.
+// So the sum comes from the samples in the window and from nothing else, and
+// the rounding a sample's arithmetic left goes when the sample does. A window
+// of zeros reads 0. The sum of samples that are all at least 0 is never
+// negative. A sample that is not finite makes the sum not finite while it is in
+// the window, and no longer, so a NaN sum clears once the NaN has left. A large
+// sample leaves nothing behind: once it has left, no sum the node reads took it
+// in. The error is that of adding at most `window` samples, however long the
+// node runs. Until the window first fills nothing is evicted, and the sum is the
+// running sum of every sample so far, 0.0 + x₁ + … + xₙ in that order.
+//
+// O(1) amortised, and nothing is copied, where a WindowNode and a fold copy the
+// window out and re-sum it on every tick: the flip is one pass over the window
+// per `window` pushes. The node holds 16 bytes per window slot, the sample and
+// its suffix.
+//
+// A snapshot holds the samples, the sum and, under the key sinceRecompute, the
+// back's count. The sum restores as saved, and is read until the node next
+// takes a sample. restoreState() puts the newest sinceRecompute samples in the
+// back and the rest in the front, as the saved node held them, so a restored
+// node continues the one saved to the bit. A snapshot of more samples than the
+// window is refused: restoreState() throws std::runtime_error, naming the node,
+// the snapshot's length and the window, before it changes anything.
 //
 // `window` is at least 1 and less than SIZE_MAX: make() throws
 // std::invalid_argument for 0 and for SIZE_MAX.
@@ -465,7 +491,9 @@ private:
     class Step;
 
     RollingSumNode(std::string n, NodePtr up, std::size_t w, EqualityPolicyPtr eq);
-    /// Move every sample in the buffer to the front, and empty the back.
+    /// Move every sample in the buffer to the front, and empty the back: the
+    /// suffix sums in one pass, newest first. Out of line, so that the pass is
+    /// not on the path of a push that does not flip.
     [[gnu::noinline]] static void flip(State& s);
 
     std::size_t window_;
