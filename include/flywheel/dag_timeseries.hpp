@@ -492,9 +492,10 @@ private:
 
     RollingSumNode(std::string n, NodePtr up, std::size_t w, EqualityPolicyPtr eq);
     /// Move every sample in the buffer to the front, and empty the back: the
-    /// suffix sums in one pass, newest first. Out of line, so that the pass is
-    /// not on the path of a push that does not flip.
-    [[gnu::noinline]] static void flip(State& s);
+    /// suffix sums in one pass, newest first. Out of line ([[gnu::noinline]] at
+    /// the definition), so that the pass is not on the path of a push that does
+    /// not flip.
+    static void flip(State& s);
 
     std::size_t window_;
     mutable std::weak_ptr<INode> windowStatusNode_;
