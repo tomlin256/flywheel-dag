@@ -104,8 +104,9 @@ inline constexpr std::size_t kDefaultRollingCycleWindow = 1000;
 // RollingCycleWindow — incremental mean over the last `window` cycle durations
 // (ns), with the evict-before-push RingBuffer idiom of dag::ts::RollingSumNode
 // (dag_timeseries.hpp). Engine bookkeeping, not a DAG node, so it lives in
-// dag::async. ns is integral, so unlike RollingSumNode's double sum the running
-// total needs no periodic re-sum to bound drift.
+// dag::async. ns is integral, so the running total subtracts a departed
+// duration exactly, where a double total would keep its rounding: RollingSumNode
+// avoids that by never subtracting.
 //
 // `window` is at least 1 and less than SIZE_MAX: the constructor throws
 // std::invalid_argument for 0 and for SIZE_MAX.
