@@ -11,8 +11,8 @@
 #     accepted by the module, and a run of it is a plain build), and <mode>-linux-x86_64 is a configure, a build and a test preset
 #     of CMakePresets.json. The job's PRESET is that name, and every --preset argument is PRESET, so that the tree that is
 #     configured is the tree that is built and tested. The job runs on Ubuntu: LeakSanitizer exists only on Linux.
-#   - The configure line carries the strict CMake flags, -Werror=author -Werror=deprecated (test_cmake_diagnostics holds their
-#     spelling and effect, but reads the whole file, so a comment that says them meets it) and names no FLYWHEEL_DAG_SANITIZE,
+#   - The configure line carries the strict CMake flags, -Werror=author -Werror=deprecated (test_strict_flags holds their
+#     spelling, but reads the whole file, so a comment that says them meets it) and names no FLYWHEEL_DAG_SANITIZE,
 #     CMAKE_CXX_FLAGS or CMAKE_BUILD_TYPE: the preset is the one place that sets the mode and the build type, and a second one would
 #     double an option or quietly override it. A compiler warning fails the build by the project's default, and
 #     test_warning_option holds that no workflow names the option that would relax it.

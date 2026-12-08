@@ -12,8 +12,8 @@
 #     after the push.
 #   - The configure turns the gate on (-DFLYWHEEL_DAG_CLANG_TIDY=). Without it a leg configures, selects no clang_tidy_ test, and
 #     only the test preset's noTestsAction is left to notice. The same line carries the strict CMake flags, -Werror=author
-#     -Werror=deprecated: test_cmake_diagnostics holds their spelling and effect, but reads the whole file, so a comment that
-#     says them meets it.
+#     -Werror=deprecated: test_strict_flags holds their spelling, but reads the whole file, so a comment that says them meets
+#     it.
 #   - Every ctest command selects the gate's tests, -R '^clang_tidy_'. Without it the job would run the whole suite, which nothing
 #     has built. One of them runs the tests (the others may only list them, -N), and it is not piped: a pipe's status is its
 #     last command's.
@@ -164,7 +164,7 @@ foreach(line IN LISTS gate_lines)
         string(STRIP "${line}" shown)
         string(APPEND failures
             "\n  the configure does not carry -Werror=author -Werror=deprecated, so a CMake author warning or deprecation would "
-            "not fail the leg (test_cmake_diagnostics holds their spelling in the file, and a comment meets that):"
+            "not fail the leg (test_strict_flags holds their spelling in the file, and a comment meets that):"
             "\n      ${shown}")
     endif()
 endforeach()

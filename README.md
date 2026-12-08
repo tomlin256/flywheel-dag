@@ -400,12 +400,22 @@ and a CMake before 4.4 ignores it without a word, so a strict configure wants CM
 CMake 4.5 adds `non-target-directive`, a diagnostic that is off by default and sits in the new `strict` group under
 `author`, so `-Werror=author` makes it an error. It reports `add_compile_definitions`, `add_compile_options`,
 `add_definitions`, `add_link_options`, `include_directories`, `link_directories` and `link_libraries`. The project's own
-options therefore go to targets: `flywheel_dag_add_target_options` (`cmake/flywheel_dag_target_options.cmake`) gives the
-warning flags and the sanitizer options to the targets of a finished tree, and `test_non_target_directives` fails on a
-call of any of the seven commands in a CMake file of the checkout, on every CMake. A new CMake file uses a target
-command, or that function. googletest makes two such calls and is not ours to change, so on CMake 4.5 or later the
+options therefore go to targets: `build_tools_add_target_options` gives the warning flags and the sanitizer options to
+the targets of a finished tree, and `test_non_target_directives` fails on a call of any of the seven commands in a CMake
+file of the checkout, on every CMake. A new CMake file uses a target command, or that function. googletest makes two such calls and is not ours to change, so on CMake 4.5 or later the
 top-level configure reports the category for what it fetches as a warning, and for this project's own files as an
 error; `test_strict_configure` holds both. A project that pulls the engine in gets no such demotion.
+
+That function and the two checks above come from [build-tools](https://github.com/tomlin256/build-tools): `cmake/shared/`
+is a copy of it at the tag that `cmake/shared/MANIFEST` names. The copy is never edited in place. A fix is made and
+released there, and reaches this project when the copy is written again from a checkout of build-tools:
+
+```bash
+cmake -DTAG=vX.Y.Z -DDEST=<flywheel-dag>/cmake/shared -P <build-tools>/tools/vendor.cmake
+```
+
+followed by the full build and tests, and one commit, `build: take build-tools vX.Y.Z`, with the release's notes in its
+body. `test_build_tools_copy` holds the copy to its `MANIFEST`, and CI holds it to the tag.
 
 `FLYWHEEL_DAG_BUILD_TESTS`, `FLYWHEEL_DAG_BUILD_EXAMPLES`, `FLYWHEEL_DAG_BUILD_BENCHMARKS` and
 `FLYWHEEL_DAG_INSTALL` are on when flywheel-dag is the top-level project and off when it is a

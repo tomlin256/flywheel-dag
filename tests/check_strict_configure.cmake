@@ -7,7 +7,7 @@
 #         -DNLOHMANN_JSON_SOURCE_DIR=<dir> -DGOOGLETEST_SOURCE_DIR=<dir> -P check_strict_configure.cmake
 #
 # CMake 4.5 reports a directory-wide option or include path as a non-target-directive, and -Werror=author makes that an error
-# (test_cmake_diagnostics holds that, and check_non_target_directives.cmake holds that no file of this project makes one). googletest
+# (build-tools' test_cmake_diagnostics holds that, and test_non_target_directives that no file of this project makes one). googletest
 # makes two, and is not ours to change, so the root demotes the category to a warning while it includes FetchContent, at the top level
 # only (the comment above that include in CMakeLists.txt says why). This configures the real top-level project, as
 # check_warning_option.cmake does, with the running tree's compiler and generator and the dependencies taken from sources already on
@@ -27,7 +27,7 @@
 #     error, and without them it configures. The engine demotes nothing for its parent.
 #
 # Before CMake 4.5 the category does not exist and the check is skipped, with a status line that says so. The directives that it
-# writes into projects are text here, so check_non_target_directives.cmake does not read this file.
+# writes into projects are text here, so test_non_target_directives exempts this file.
 #
 # SOURCE_DIR is a parameter so that a hand-made change can be made to a scratch copy of the repo and must fail here.
 
@@ -192,7 +192,7 @@ foreach(mode IN ITEMS OFF asan tsan)
     endforeach()
     if(googletest_reports EQUAL 0)
         string(APPEND failures "\n  ${name}: no CMake Warning (non-target-directive) for a file of googletest, so this proves nothing: "
-                               "either CMake no longer reports the category (test_cmake_diagnostics says whether it does), or the "
+                               "either CMake no longer reports the category (build-tools' test_cmake_diagnostics says whether it does), or the "
                                "configure no longer reaches googletest")
     endif()
 endforeach()
@@ -210,7 +210,7 @@ endif()
 # ── a file of this project: still an error ───────────────────────────────────
 # The demotion is for what the root fetches. The root is copied with a directive of its own after the include, and with the tests, the
 # examples and the benchmarks off, which leaves nothing to read but its cmake/ directory and the three directories that it names to
-# flywheel_dag_add_target_options, which refuses a name that is no directory. Nothing adds them here, so they are empty.
+# build_tools_add_target_options, which refuses a name that is no directory. Nothing adds them here, so they are empty.
 set(own "${SCRATCH_DIR}/own")
 file(MAKE_DIRECTORY "${own}/tests" "${own}/examples" "${own}/benchmarks")
 file(COPY "${SOURCE_DIR}/CMakeLists.txt" "${SOURCE_DIR}/cmake" DESTINATION "${own}")

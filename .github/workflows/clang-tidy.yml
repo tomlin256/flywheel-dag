@@ -94,7 +94,7 @@ jobs:
         "$CLANG_TIDY" --version | head -1
 
     # -Werror=author -Werror=deprecated: any CMake author or deprecation warning fails the configure, as in ci.yml;
-    # test_cmake_diagnostics holds the spelling and the effect, and test_ci_clang_tidy that this line carries them. The preset
+    # test_strict_flags holds the spelling, and test_ci_clang_tidy that this line carries them. The preset
     # names the tree and the build type.
     - name: Configure
       run: cmake --preset ${{ matrix.preset }} -Werror=author -Werror=deprecated -DFLYWHEEL_DAG_CLANG_TIDY="$CLANG_TIDY"
