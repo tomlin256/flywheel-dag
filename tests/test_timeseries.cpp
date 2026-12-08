@@ -496,7 +496,8 @@ TEST(TimeDelayNode, RobustToLongUpdateGap) {
 // RollingSumNode
 //
 // The thing worth testing hardest is that "incremental" never means "drifting":
-// an exact re-sum every `window` pushes corrects the running total.
+// the node never subtracts a sample that leaves, so its sum holds nothing that
+// sample left. RollingSumWindow, below, holds that at the edges.
 // ─────────────────────────────────────────────────────────────────────────────
 
 namespace {
@@ -574,17 +575,13 @@ TEST(RollingSumNodeTests, IncrementalMatchesNaiveOverALongRandomSequence) {
     EXPECT_LT(worst, 1e-9) << "worst relative deviation from the naive sum was " << worst;
 }
 
-// The periodic re-sum is what makes "incremental" safe to run indefinitely. Its
-// effect is invisible on ordinary input: a naive incremental total drifts by a
-// few parts in 1e9 over 5M ticks. So this uses catastrophic cancellation to make
-// it unmistakable: without the re-sum the total ends at 72, not 74.
-//
-// 1e16 + 1.0 == 1e16 in IEEE double (the gap at that magnitude is 2), so the
-// small values are absorbed on the way in. When the huge value is later
-// subtracted on eviction, the total is left short by what was absorbed and
-// cannot recover on its own: the information was lost, not merely rounded. Only
-// an exact re-sum from the buffer restores it.
-TEST(RollingSumNodeTests, PeriodicRecomputeRecoversFromCatastrophicCancellation) {
+// Catastrophic cancellation. 1e16 + 1.0 == 1e16 in IEEE double (the gap at that
+// magnitude is 2), so a total that holds 1e16 absorbs the small values added to
+// it: the information is lost, not merely rounded. A total that took 1e16 back
+// out by subtraction when it left would stay short by what was absorbed. The node
+// never subtracts: once 1e16 has left, its sum comes from the samples in the
+// window alone.
+TEST(RollingSumNodeTests, RecoversFromCatastrophicCancellation) {
     constexpr std::size_t kWindow = 4;
     auto in  = Input<double>::make("in", 0.0);
     auto sum = RollingSumNode::make("sum", in, kWindow);
@@ -603,8 +600,8 @@ TEST(RollingSumNodeTests, PeriodicRecomputeRecoversFromCatastrophicCancellation)
 
     // The window now holds the last four values, 17..20.
     EXPECT_DOUBLE_EQ(get_value<double>(sum->eval(ctx)), 17.0 + 18.0 + 19.0 + 20.0)
-        << "the running total never recovered from absorbing 1e16 — the "
-           "periodic exact re-sum is not firing";
+        << "the sum still holds what absorbing 1e16 lost, after 1e16 has left "
+           "the window";
 }
 
 TEST(RollingSumNodeTests, SaveRestoreRoundTrip) {
@@ -718,6 +715,33 @@ struct Tracked {
 
     InputPtr<double>   in;
     RollingStatsPtr    stats;
+    std::size_t        size;
+    std::deque<double> samples;
+    EvalContext        ctx;
+};
+
+/// A RollingSumNode beside the window it should hold, kept by the test.
+struct TrackedSum {
+    explicit TrackedSum(std::size_t window)
+        : in(alwaysFiringInput()), sum(RollingSumNode::make("sum", in, window)),
+          size(window) {}
+
+    void take(double x) {
+        in->set(x);
+        sum->eval(ctx);
+        samples.push_back(x);
+        if (samples.size() > size) samples.pop_front();
+    }
+
+    /// The sum of the samples in the window, oldest first.
+    double windowSum() const {
+        double total = 0.0;
+        for (const double x : samples) total += x;
+        return total;
+    }
+
+    InputPtr<double>   in;
+    RollingSumNodePtr  sum;
     std::size_t        size;
     std::deque<double> samples;
     EvalContext        ctx;
@@ -882,6 +906,121 @@ TEST(RollingStatsWindow, MatchesWelfordUntilTheWindowFills) {
         if (n >= 2) {
             ASSERT_DOUBLE_EQ(stats->variance(), m2 / static_cast<double>(n - 1)) << "after " << n;
         }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RollingSumNode — the sum of the window's samples alone
+//
+// The sum RollingSumNode publishes is computed from the samples in its window
+// and from nothing else, so the rounding a sample's arithmetic left goes when
+// the sample does. The input takes AlwaysChangedPolicy, so a repeated sample
+// still advances the window.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Once the window holds only zeros, the sum is exactly 0, at every push. The
+// zeros follow 1 to 8 samples of 0.1, 0.2, 0.3, …, so they begin at every point
+// of the window's turnover.
+TEST(RollingSumWindow, AWindowOfZerosReadsZero) {
+    constexpr std::size_t kWindow = 4;
+    for (int nonZero = 1; nonZero <= 8; ++nonZero) {
+        TrackedSum t(kWindow);
+        for (int i = 1; i <= nonZero; ++i) t.take(0.1 * i);
+        for (std::size_t zeros = 1; zeros <= 12; ++zeros) {
+            t.take(0.0);
+            if (zeros < kWindow) continue;   // a sample of 0.1·i is still in the window
+            ASSERT_EQ(t.sum->sum(), 0.0) << nonZero << " samples of 0.1·i, then " << zeros << " zeros";
+        }
+    }
+}
+
+// Samples that are all at least 0 never give a negative sum, and the window of
+// zeros that ends each run reads exactly 0.
+TEST(RollingSumWindow, NonNegativeSamplesNeverGiveANegativeSum) {
+    constexpr std::size_t kWindow = 100;
+    std::uint64_t rng = 12345;
+    int negative = 0;
+    int nonZeroAtEnd = 0;
+    for (int run = 0; run < 2000; ++run) {
+        auto in  = alwaysFiringInput();
+        auto sum = RollingSumNode::make("sum", in, kWindow);
+        EvalContext ctx;
+        const std::uint64_t samples = 1 + splitmix64(rng) % 500;
+        for (std::uint64_t i = 0; i < samples + kWindow; ++i) {
+            in->set(i < samples ? uniform01(rng) * 0.02 : 0.0);
+            sum->eval(ctx);
+            if (sum->sum() < 0.0) ++negative;
+        }
+        if (sum->sum() != 0.0) ++nonZeroAtEnd;
+    }
+    EXPECT_EQ(negative, 0) << "pushes that read a negative sum";
+    EXPECT_EQ(nonZeroAtEnd, 0) << "runs whose window of zeros did not read 0";
+}
+
+// Once a sample far larger than the rest has left the window, the sum is that of
+// the samples in it, exactly: the sums of small integers are exact in a double.
+TEST(RollingSumWindow, ASpikeLeavesNoTraceOnceItHasLeft) {
+    constexpr std::size_t kWindow = 8;
+    TrackedSum t(kWindow);
+    t.take(1e16);
+    for (std::size_t i = 1; i <= 40; ++i) {
+        t.take(static_cast<double>(i));
+        if (i < kWindow) continue;   // 1e16 is still in the window
+        ASSERT_EQ(t.sum->sum(), t.windowSum()) << "after " << i;
+    }
+}
+
+// A sample that is not finite makes the sum not finite while it is in the
+// window, and no longer: from the push that evicts it the sum is the window's.
+TEST(RollingSumWindow, ANonFiniteSampleCountsOnlyWhileInTheWindow) {
+    constexpr std::size_t kWindow = 8;
+    TrackedSum t(kWindow);
+    for (int i = 1; i <= 60; ++i) {
+        const double x = i == 6  ? std::numeric_limits<double>::quiet_NaN()
+                       : i == 31 ? std::numeric_limits<double>::infinity()
+                       : static_cast<double>(i);
+        t.take(x);
+        const bool held = std::any_of(t.samples.begin(), t.samples.end(),
+                                      [](double s) { return !std::isfinite(s); });
+        if (held) {
+            ASSERT_FALSE(std::isfinite(t.sum->sum())) << "after " << i;
+            continue;
+        }
+        ASSERT_EQ(t.sum->sum(), t.windowSum()) << "after " << i;
+    }
+}
+
+// The same 64 samples give the same sum, whatever came before them: a node with
+// a history of large samples and a fresh one agree, and both read the window's
+// sum. The 64 samples lie on a 2⁻²⁰ grid in [0, 1), so every sum of them is
+// exact in a double.
+TEST(RollingSumWindow, HistoryLeavesNoTrace) {
+    constexpr std::size_t kWindow = 64;
+    TrackedSum old(kWindow);
+    TrackedSum fresh(kWindow);
+    std::uint64_t rng = 2024;
+    for (int i = 0; i < 10000; ++i) old.take(uniform01(rng) * 1e6);
+    for (std::size_t i = 0; i < kWindow; ++i) {
+        const double x = static_cast<double>(splitmix64(rng) >> 44) * 0x1.0p-20;
+        old.take(x);
+        fresh.take(x);
+    }
+    EXPECT_EQ(old.sum->sum(), fresh.sum->sum());
+    EXPECT_EQ(old.sum->sum(), old.windowSum());
+}
+
+// Until the window first fills nothing is evicted, and the sum is the running
+// sum of every sample so far, 0.0 + x₁ + … + xₙ in that order, to the bit.
+TEST(RollingSumWindow, MatchesTheRunningSumUntilTheWindowFills) {
+    constexpr std::size_t kWindow = 64;
+    TrackedSum t(kWindow);
+    std::uint64_t rng = 3;
+    double running = 0.0;
+    for (std::size_t n = 1; n <= kWindow; ++n) {
+        const double x = (uniform01(rng) - 0.5) * 1e3;
+        t.take(x);
+        running += x;
+        ASSERT_EQ(t.sum->sum(), running) << "after " << n;
     }
 }
 

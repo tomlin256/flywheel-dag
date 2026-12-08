@@ -119,7 +119,7 @@ TEST(AadTimeseries, RollingMeanIsOneOverItsCount) {
 TEST(AadTimeseries, RollingSumIsOne) {
     const Make sum = [](const NodePtr& up) -> NodePtr { return ts::RollingSumNode::make("sum", up, 3); };
     expectPartial(sum, {}, 2.0, 1.0);
-    expectPartial(sum, {1.0, 2.0}, 4.0, 1.0);                 // the third push re-sums the window
+    expectPartial(sum, {1.0, 2.0}, 4.0, 1.0);                 // the third push fills the window
     expectPartial(sum, {1.0, 2.0, 4.0, 8.0}, 16.0, 1.0);      // full, and evicting
 }
 

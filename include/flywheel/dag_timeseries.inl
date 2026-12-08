@@ -376,7 +376,12 @@ inline RollingSumNode::RollingSumNode(std::string n, NodePtr up, std::size_t w,
         std::move(n), std::move(up), std::move(eq))
     , window_(w)
 {
+    // One spare slot above the window, so no push can ever hit a full buffer, and
+    // a suffix for each slot of the window with a 0 above them. The front starts
+    // empty. Storage is allocated here alone.
     state_.buf.setCapacity(w + 1);
+    state_.front.assign(w + 1, 0.0);
+    state_.frontHead = w;
 }
 
 inline bool RollingSumNode::partials(EvalContext&, aad::Partials& out) {
@@ -422,31 +427,50 @@ inline std::unique_ptr<IReduceStep> RollingSumNode::reduceStep() {
     return std::make_unique<Step>(shared_from_this());
 }
 
+// The window's sum is the front's oldest suffix plus the back's sum. Nothing is
+// subtracted: an eviction steps to the next suffix, which never took the evicted
+// sample in.
 inline double RollingSumNode::doCompute(const double& x, State& s) {
     // window_ is at least 1, because make() refuses 0, so `window_ > 0` always
-    // holds. It stays for the optimiser: it shows that front() is never called on
-    // an empty buffer, and without it the compiler keeps front()'s emptiness check
-    // on the path every warm tick takes (a branch and a cold throw block, measured
-    // on Apple clang 21).
+    // holds. It stays for the optimiser: it shows that pop_front() is never called
+    // on an empty buffer, and without it the compiler keeps pop_front()'s
+    // emptiness check on the path every warm tick takes (a branch and a cold throw
+    // block, measured on Apple clang 21).
     if (s.buf.size() == window_ && window_ > 0) {
-        s.sum -= s.buf.front();
         s.buf.pop_front();
+        // An empty front means the evicted sample was the back's oldest: the
+        // samples left are all the back's, and move to the front.
+        if (s.frontHead == window_) flip(s);
+        else ++s.frontHead;
     }
     s.buf.push_back(x);
-    s.sum += x;
-
-    // See the class comment: bound the drift an incremental total accumulates.
-    if (++s.sinceRecompute >= window_) recompute(s);
+    s.backSum += x;
+    s.sum = s.front[s.frontHead] + s.backSum;
     return s.sum;
 }
 
-inline void RollingSumNode::recompute(State& s) {
-    double total = 0.0;
+// One pass over the buffer, newest first, so front[j] takes in every sample from
+// the j-th slot to the newest, which sits at front[window − 1].
+inline void RollingSumNode::flip(State& s) {
+    // The buffer is at most two contiguous runs, oldest first: walk them backwards.
+    std::array<const double*, 2> runs{};
+    std::array<std::size_t, 2>   lengths{};
+    std::size_t nRuns = 0;
     s.buf.for_each_contiguous([&](const double* data, std::size_t n) {
-        for (std::size_t i = 0; i < n; ++i) total += data[i];
+        runs[nRuns]    = data;
+        lengths[nRuns] = n;
+        ++nRuns;
     });
-    s.sum            = total;
-    s.sinceRecompute = 0;
+    std::size_t j = s.front.size() - 1;   // the window: front[window] stays 0
+    double suffix = 0.0;
+    for (std::size_t r = nRuns; r-- > 0;) {
+        for (std::size_t k = lengths[r]; k-- > 0;) {
+            suffix += runs[r][k];
+            s.front[--j] = suffix;
+        }
+    }
+    s.frontHead = j;
+    s.backSum   = 0.0;
 }
 
 inline void RollingSumNode::doSaveState(INodeState& s, const State& st) const {
@@ -455,17 +479,35 @@ inline void RollingSumNode::doSaveState(INodeState& s, const State& st) const {
     st.buf.for_each_contiguous([&](const double* data, std::size_t n) {
         vec.insert(vec.end(), data, data + n);
     });
-    s["buf"]            = vec;
-    s["sum"]            = st.sum;
-    s["sinceRecompute"] = st.sinceRecompute;
+    s["buf"] = vec;
+    s["sum"] = st.sum;
+    // The back's count: the samples pushed since the last flip, the buffer's
+    // newest. Its key is the one v1.4.0 writes, so a snapshot restores in either.
+    s["sinceRecompute"] = st.buf.size() - (window_ - st.frontHead);
 }
 
 inline void RollingSumNode::doRestoreState(const INodeState& s, State& st) {
-    auto vec = s["buf"].as<std::vector<double>>();
+    const auto vec = s["buf"].as<std::vector<double>>();
+    // The front is built in front[window − inFront, window), which a snapshot of
+    // more samples than the window would overrun: refused before anything changes.
+    if (vec.size() > window_)
+        throw std::runtime_error(
+            "RollingSumNode '" + name() + "': the snapshot holds "
+            + std::to_string(vec.size()) + " samples, more than the window of "
+            + std::to_string(window_));
+    const double      sum     = s["sum"].as<double>();
+    const std::size_t inBack  = std::min(s["sinceRecompute"].as<std::size_t>(), vec.size());
+    const std::size_t inFront = vec.size() - inBack;
+    // The front from the oldest samples and the back from the newest, as the saved
+    // node held them, so a restored node continues the one saved to the bit.
     st.buf.clear();
-    for (double v : vec) st.buf.push_back(v);
-    st.sum            = s["sum"].as<double>();
-    st.sinceRecompute = s["sinceRecompute"].as<std::size_t>();
+    for (std::size_t i = 0; i < inFront; ++i) st.buf.push_back(vec[i]);
+    flip(st);
+    for (std::size_t i = inFront; i < vec.size(); ++i) {
+        st.buf.push_back(vec[i]);
+        st.backSum += vec[i];
+    }
+    st.sum = sum;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
