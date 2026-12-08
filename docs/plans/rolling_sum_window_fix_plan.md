@@ -1,6 +1,7 @@
 # RollingSumNode Computes Its Sum from the Window's Samples Alone
 
-**Status: Approved (2026-12-08) as written,** so D1 and D2 stand at their defaults.
+**Status: Done (2026-12-08), not released.** Approved as written, so D1 and D2 stood at their defaults. The Outcome
+at the end records what the steps found.
 
 Closes [flywheel-dag#86](https://github.com/tomlin256/flywheel-dag/issues/86).
 
@@ -284,6 +285,78 @@ Commit: `docs: record the outcome`.
 | Step | Status | Notes |
 |---|---|---|
 | 0 — Approval | Done | Approved 2026-12-08 as written. flywheel-dag#86 and flywheel-dag#88 link this file. |
-| 1 — The two stacks, tests first | Not started | |
-| 2 — The comments | Not started | |
-| 3 — Close | Not started | |
+| 1 — The two stacks, tests first | Done | `0fd1172`. Seven of the ten new tests red on the unfixed headers, all ten green with the fix. The seven hand-made changes and an eighth each killed, the control none; one killed a test more than predicted (the Outcome says why). ctest 153 of 153, no warnings, invariants match the regenerated file. |
+| 2 — The comments | Done | `4447724`. The comments the step lists. ctest 153 of 153, no warnings. |
+| 3 — Close | Done | This commit, pushed with the three before it. flywheel-dag#86 is closed by hand after the push. |
+
+## Outcome
+
+Fixed on `main`, not released. flywheel-dag#86 is closed by hand after the push, with a comment that links this file.
+
+| Commit | Step | What |
+|---|---|---|
+| `db32828`, `eab2ffe` | 0 | the plan, and its approval |
+| `0fd1172` | 1 | the two stacks and the ten tests |
+| `4447724` | 2 | the comments |
+| this commit | 3 | this Outcome |
+
+**Step 1, red first.** Against the unfixed headers seven of the ten new tests failed, at the figures under "Problem":
+
+| Test | Failed with |
+|---|---|
+| `AWindowOfZerosReadsZero` | `2.7755575615628914e-17` after 0.1, 0.2 and four zeros |
+| `NonNegativeSamplesNeverGiveANegativeSum` | 977 pushes with a negative sum, each the last of its run, and 1,911 of the 2,000 runs not 0 at the end: 977 negative and 934 positive, as the issue measured |
+| `ASpikeLeavesNoTraceOnceItHasLeft` | 32 for the window's 36, at the first push with 1e16 gone |
+| `ANonFiniteSampleCountsOnlyWhileInTheWindow` | NaN for the window's 84 at push 14, which evicts the NaN |
+| `HistoryLeavesNoTrace` | `26.871367455314612` where the fresh node and the window read `26.871367454528809`, 7.9e-10 off |
+| `RollingSumRefusesASnapshotOfALargerWindow` | the snapshot of 5 restored, leaving the sum 90 and 5 samples in a window of 4, and the next `eval()` threw the ring buffer's `std::logic_error`; the snapshot of 8 threw that error from the restore |
+| `RollingSumRestoresASnapshotWhoseSumCarriesAResidue` | `2.7755575615628914e-17` after one more zero |
+
+`MatchesTheRunningSumUntilTheWindowFills`, `RollingSumRestoredContinuesTheOriginal` and
+`RollingSumSnapshotHoldsItsThreeKeys` passed. With the fix all ten pass, and every other test passes as before.
+
+**The hand-made changes.** Each on a scratch copy of `include/`, the three test files compiled against it, and each of
+the ten tests run alone under a 10 s watchdog:
+
+| Change | Failed |
+|---|---|
+| none (the control) | none |
+| `doCompute()`, the save and the restore as v1.4.0 writes them | the seven above, as predicted |
+| the flip leaves `backSum` as it was | the five `RollingSumWindow` tests predicted, `RollingSumRestoredContinuesTheOriginal`, and `RollingSumRefusesASnapshotOfALargerWindow` |
+| a restore that puts every sample in the back, as `RollingStats`' does (D1's alternative) | `RollingSumRestoredContinuesTheOriginal`, saved after 1,000, at push 1,001 |
+| a restore that puts every sample in the front | `RollingSumRestoredContinuesTheOriginal`, saved after 40, at push 41 |
+| `sinceRecompute` saved and restored as `backCount` | `RollingSumSnapshotHoldsItsThreeKeys` and `RollingSumRestoresASnapshotWhoseSumCarriesAResidue` |
+| the restore without its length check | `RollingSumRefusesASnapshotOfALargerWindow` |
+| the length check after the buffer is cleared (not in the plan) | `RollingSumRefusesASnapshotOfALargerWindow` |
+
+Every change is killed. The third row killed one test more than the plan predicted, and the last row is new, for one
+reason: `RollingSumRefusesASnapshotOfALargerWindow` also holds D2's "changes nothing". After the refused restore the
+node must still hold its three samples and go on from them, through an eviction that flips. A flip that keeps
+`backSum` reads 24 there for 14; a check after the buffer is cleared leaves the node empty.
+
+**The machine code.** `bench_hot_path`'s `StatefulNodeBase<RollingSumNode, …>::eval` is 122 instructions, as the
+prototype's was, where v1.4.0's is 204. It calls `RollingSumNode::flip`, and does not reach
+`RingBuffer<double>::throwEmpty`; `RingBuffer<double>::push_back` is a call in both. With the flip inline, `eval` is 91
+instructions and calls `doCompute()` out of line, with the flip in it.
+
+**The gates, on Apple clang 21 and CMake 4.4.5 here.** Configure with `-Werror=author -Werror=deprecated` reported no
+diagnostic, each build printed no warning, and ctest passed 153 of 153 after Steps 1 and 2, with the 55 clang-tidy
+tests among them. `bench_hot_path --invariants` matches the regenerated `benchmarks/expected_invariants.txt`, which
+differs from the old one in the `chain` row's checksum alone: `69780.955311892758`, as the prototype predicted.
+
+**Where the work differs from the approved plan.**
+
+- `RecoversFromCatastrophicCancellation`'s failure message named the periodic re-sum, and changed with its comment.
+  The rest of its body did not.
+- Two test comments the plan did not list named the re-sum, in `test_aad_timeseries.cpp` and
+  `test_dag_reduce_timeseries.cpp`. Step 1 rewrote them, with the test comments it lists.
+- `RollingSumRefusesASnapshotOfALargerWindow` also holds D2's "changes nothing", so one hand-made change killed it
+  beyond its row, and an eighth change tests it.
+- The restore reads every key before it changes anything, so a snapshot that lacks a key leaves the node as it was,
+  as a longer one does.
+- Step 1 commented the state's new members, the flip and the restore as it wrote them, and named `pop_front()` in the
+  eviction's comment; Step 2 completed them. The flip's declaration also says why it is out of line.
+
+**CI and the rest.** Pushed with this commit, `git fetch` first and not forced, and the runs are not waited for. The
+GCC 13.3 build in `ubuntu-dev` and the timings against v1.4.0's headers follow the push, in the closing comment on
+flywheel-dag#86.
