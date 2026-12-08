@@ -1,6 +1,6 @@
 # RollingSumNode Computes Its Sum from the Window's Samples Alone
 
-**Status: Proposed (2026-12-05).** Awaiting approval.
+**Status: Approved (2026-12-08) as written,** so D1 and D2 stand at their defaults.
 
 Closes [flywheel-dag#86](https://github.com/tomlin256/flywheel-dag/issues/86).
 
@@ -283,7 +283,7 @@ Commit: `docs: record the outcome`.
 
 | Step | Status | Notes |
 |---|---|---|
-| 0 — Approval | Proposed | |
+| 0 — Approval | Done | Approved 2026-12-08 as written. flywheel-dag#86 and flywheel-dag#88 link this file. |
 | 1 — The two stacks, tests first | Not started | |
 | 2 — The comments | Not started | |
 | 3 — Close | Not started | |
