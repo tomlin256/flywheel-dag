@@ -453,8 +453,10 @@ inline double RollingSumNode::doCompute(const double& x, State& s) {
 }
 
 // One pass over the buffer, newest first, so front[j] takes in every sample from
-// the j-th slot to the newest, which sits at front[window − 1].
-inline void RollingSumNode::flip(State& s) {
+// the j-th slot to the newest, which sits at front[window − 1]. The attribute is
+// on this definition and not on the declaration: GCC's -Wattributes refuses an
+// inline definition that follows a noinline declaration.
+[[gnu::noinline]] inline void RollingSumNode::flip(State& s) {
     // The buffer is at most two contiguous runs, oldest first: walk them backwards.
     std::array<const double*, 2> runs{};
     std::array<std::size_t, 2>   lengths{};
