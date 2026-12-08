@@ -442,7 +442,7 @@ inline double RollingSumNode::doCompute(const double& x, State& s) {
         // samples left are all the back's, and move to the front. Popping first
         // leaves the flip one sample fewer to sum, and keeping the flip out of
         // line keeps its pass off the path every other push takes: inline, it
-        // cost each update about 1 ns more (measured on Apple clang 21).
+        // cost each update 0.8 to 2.6 ns more (Apple clang 21, two sessions).
         if (s.frontHead == window_) flip(s);
         else ++s.frontHead;
     }

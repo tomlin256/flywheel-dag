@@ -287,7 +287,7 @@ Commit: `docs: record the outcome`.
 | 0 — Approval | Done | Approved 2026-12-08 as written. flywheel-dag#86 and flywheel-dag#88 link this file. |
 | 1 — The two stacks, tests first | Done | `0fd1172`. Seven of the ten new tests red on the unfixed headers, all ten green with the fix. The seven hand-made changes and an eighth each killed, the control none; one killed a test more than predicted (the Outcome says why). ctest 153 of 153, no warnings, invariants match the regenerated file. |
 | 2 — The comments | Done | `4447724`. The comments the step lists. ctest 153 of 153, no warnings. |
-| 3 — Close | Done | `027f6c4`, pushed with the three before it. GCC 13.3 then rejected the flip's attribute: `7c65d0e` and this record went in a second push (the Outcome says why). flywheel-dag#86 is closed by hand after it. |
+| 3 — Close | Done | `027f6c4`, pushed with the three before it. GCC 13.3 then rejected the flip's attribute: `7c65d0e` and `97a3047` went in a second push (the Outcome says why), and the post-push timings in a third. flywheel-dag#86 is closed by hand after it. |
 
 ## Outcome
 
@@ -300,7 +300,8 @@ Fixed on `main`, not released. flywheel-dag#86 is closed by hand after the push,
 | `4447724` | 2 | the comments |
 | `027f6c4` | 3 | this Outcome |
 | `7c65d0e` | 3 | the flip's attribute on its definition, for GCC |
-| this commit | 3 | the record of the GCC break |
+| `97a3047` | 3 | the record of the GCC break |
+| this commit | 3 | the post-push timings, and the inline flip's cost in the eviction's comment |
 
 **Step 1, red first.** Against the unfixed headers seven of the ten new tests failed, at the figures under "Problem":
 
@@ -370,5 +371,18 @@ differs from the old one in the `chain` row's checksum alone: `69780.95531189275
 **CI and the rest.** Pushed at `027f6c4`, `git fetch` first and not forced, and the runs are not waited for. `7c65d0e`
 and this record went in a second push, once GCC 13.3 in `ubuntu-dev` built and passed: the configure with
 `-Werror=author -Werror=deprecated` reported no diagnostic, the build (26 objects, every one that includes a changed
-header) printed no warning, and ctest passed 153 of 153. The timings against v1.4.0's headers follow, in the closing
-comment on flywheel-dag#86.
+header) printed no warning, and ctest passed 153 of 153. The timings against v1.4.0's headers follow, here and in the
+closing comment on flywheel-dag#86.
+
+**After the push.** Timed in one session on the M4 Pro with Apple clang 21, each binary built from one header set
+against the same harness or benchmark source.
+
+- The node in isolation, as under "What it costs": 16 nodes over 16 inputs, updated round-robin, the median of 9 runs
+  of each binary in rotation. Against v1.4.0's 25.90 / 25.98 / 26.61 ns per update at windows 8 / 64 / 1000, the two
+  stacks read 25.87 / 26.23 / 26.61, so −0.03 / +0.25 / 0.00 ns, where the prototype read +0.1–0.2 / +0.5–0.7 /
+  +0.9. With the flip inline they read 28.51 / 28.67 / 28.68: 2.1 to 2.6 ns more than out of line, where the
+  prototype's inline flip cost 0.8 to 1.2 ns more. `eval` then calls `doCompute()` out of line, with the flip in it.
+  The eviction's comment said "about 1 ns", and gives the range of the two sessions in this commit.
+- The `chain` row, 15 runs of each binary in rotation: −0.07% for the two stacks and +0.82% with the flip inline,
+  against −1.16% to +0.99% for the rows that do not use the node. Unmeasured at that resolution, as the plan
+  expected.
