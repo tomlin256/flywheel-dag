@@ -287,7 +287,7 @@ Commit: `docs: record the outcome`.
 | 0 — Approval | Done | Approved 2026-12-08 as written. flywheel-dag#86 and flywheel-dag#88 link this file. |
 | 1 — The two stacks, tests first | Done | `0fd1172`. Seven of the ten new tests red on the unfixed headers, all ten green with the fix. The seven hand-made changes and an eighth each killed, the control none; one killed a test more than predicted (the Outcome says why). ctest 153 of 153, no warnings, invariants match the regenerated file. |
 | 2 — The comments | Done | `4447724`. The comments the step lists. ctest 153 of 153, no warnings. |
-| 3 — Close | Done | This commit, pushed with the three before it. flywheel-dag#86 is closed by hand after the push. |
+| 3 — Close | Done | `027f6c4`, pushed with the three before it. GCC 13.3 then rejected the flip's attribute: `7c65d0e` and this record went in a second push (the Outcome says why). flywheel-dag#86 is closed by hand after it. |
 
 ## Outcome
 
@@ -298,7 +298,9 @@ Fixed on `main`, not released. flywheel-dag#86 is closed by hand after the push,
 | `db32828`, `eab2ffe` | 0 | the plan, and its approval |
 | `0fd1172` | 1 | the two stacks and the ten tests |
 | `4447724` | 2 | the comments |
-| this commit | 3 | this Outcome |
+| `027f6c4` | 3 | this Outcome |
+| `7c65d0e` | 3 | the flip's attribute on its definition, for GCC |
+| this commit | 3 | the record of the GCC break |
 
 **Step 1, red first.** Against the unfixed headers seven of the ten new tests failed, at the figures under "Problem":
 
@@ -356,7 +358,17 @@ differs from the old one in the `chain` row's checksum alone: `69780.95531189275
   as a longer one does.
 - Step 1 commented the state's new members, the flip and the restore as it wrote them, and named `pop_front()` in the
   eviction's comment; Step 2 completed them. The flip's declaration also says why it is out of line.
+- **GCC 13.3 rejected the flip's attribute, after the push.** Step 1 put `[[gnu::noinline]]` on the declaration of
+  `flip()` in the class, with the `inline` definition in the `.inl`. GCC's `-Wattributes` refuses an inline
+  declaration that follows a noinline one, an error under `-Werror`; Apple clang accepts it, so the Mac's gates
+  passed. The GCC build ran after the push, as Step 3 had it, so `027f6c4` broke `main` for GCC, the Linux legs of CI
+  included. `7c65d0e` puts the attribute on the definition, after a plain declaration, which GCC 13.3 and Clang 18
+  accept and keep as a call: `eval` is the same 122 instructions and calls the flip. The engine's other
+  `[[gnu::noinline]]` functions are defined in their classes, which is why none had met this; the self-review's line
+  on the attribute missed it. The plan should have run the GCC build before the push.
 
-**CI and the rest.** Pushed with this commit, `git fetch` first and not forced, and the runs are not waited for. The
-GCC 13.3 build in `ubuntu-dev` and the timings against v1.4.0's headers follow the push, in the closing comment on
-flywheel-dag#86.
+**CI and the rest.** Pushed at `027f6c4`, `git fetch` first and not forced, and the runs are not waited for. `7c65d0e`
+and this record went in a second push, once GCC 13.3 in `ubuntu-dev` built and passed: the configure with
+`-Werror=author -Werror=deprecated` reported no diagnostic, the build (26 objects, every one that includes a changed
+header) printed no warning, and ctest passed 153 of 153. The timings against v1.4.0's headers follow, in the closing
+comment on flywheel-dag#86.
