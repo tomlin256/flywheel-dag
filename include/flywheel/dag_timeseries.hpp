@@ -280,7 +280,8 @@ struct RollingStatsState {
     std::size_t frontHead = 0;
     std::size_t frontEnd  = 0;
     /// The back: Welford's running count, mean and M2 of the samples pushed since
-    /// the last flip.
+    /// the last flip, or since a restore, which sets them to the snapshot's
+    /// number of samples and its stats.
     std::size_t backCount = 0;
     double      backMean  = 0.0;
     double      backM2    = 0.0;
@@ -359,12 +360,17 @@ private:
 // O(1) amortised: the flip is one pass over the window per `window` pushes.
 // The node holds 24 bytes per window slot, the sample and its suffix.
 //
-// A snapshot holds the samples and the stats, not the front and back. The stats
-// restore as saved, and are read until the node next takes a sample;
-// restoreState() puts every sample in the back, in order, as on a node that
-// took them from cold. Restored before its window first fills, a node continues
-// to the bit as the one saved would; restored later, it splits the window where
-// the one saved did not, and continues to within rounding.
+// A snapshot holds the samples and the stats, not the front and back.
+// restoreState() puts every sample in the back and gives the back the stats as
+// saved, computing nothing, so no compiler can round a restore another way than
+// the pushes that made the stats. The node reads them until it next takes a
+// sample. Until its window first fills, a node's stats are its back's, so a node
+// restored from a snapshot taken then continues to the bit as the one saved
+// would. A node restored with a full window flips at its next sample, which
+// builds the front from the samples and empties the back: it splits the window
+// where the one saved did not, and continues to within rounding. Restored with
+// fewer samples than its window, a node continues from the snapshot's stats,
+// whatever rounding they carry, until its window fills.
 //
 // `window` is at least 1 and less than SIZE_MAX: make() throws
 // std::invalid_argument for 0 and for SIZE_MAX.

@@ -1,6 +1,6 @@
 # A Restored RollingStats Takes Its Back from the Snapshot
 
-**Status: Proposed.**
+**Status: In progress. Approved (2026-12-09) as written, so D1 stood at its default.**
 
 Closes [flywheel-dag#90](https://github.com/tomlin256/flywheel-dag/issues/90).
 
@@ -131,7 +131,7 @@ test of the two run alone under a 10 s watchdog, with a control that changes not
 | none (the control) | none |
 | the restore as `HEAD` has it: the back recomputed from the samples | the new test |
 | the back takes the saved mean, and its M2 is recomputed from the samples | the new test |
-| the back's count left at 0 | the new test |
+| the back's count left at 0 | the new test, and `RollingStatsRestoredContinuesTheOriginal` saved after 40, at push 41 |
 | the front not emptied by the restore | the new test, restored into the node with a front |
 
 `RollingStatsRestoredContinuesTheOriginal` passes under the first two on the Mac, where both copies of the update
@@ -183,8 +183,8 @@ Commit: `docs: record the outcome`.
 
 | Step | Status | Notes |
 |---|---|---|
-| 0 — Approval | In progress | |
-| 1 — The fix, tests first | Not started | |
+| 0 — Approval | Done | Approved 2026-12-09 as written. flywheel-dag#90 links this file. |
+| 1 — The fix, tests first | Done | The new test red on the unfixed headers, at 14 / 3 for both nodes, and green with the fix. The four hand-made changes each killed it and the control nothing; the back's count at 0 killed a test more than its row first said, since a back of no samples also breaks the continuation that `RollingStatsRestoredContinuesTheOriginal` holds (its row now says so). The emulated `tsan` build: 26 of 26 and 19 of 19. `bench_hot_path`: `eval` and `push` (with `flip` and `pushBack` inlined) the same machine code, `doRestoreState` 125 lines to 108, invariants match. ctest 153 of 153 with clang-tidy, no warnings. |
 | 2 — Close | Not started | |
 
 ## Outcome
