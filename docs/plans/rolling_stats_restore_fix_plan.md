@@ -1,6 +1,7 @@
 # A Restored RollingStats Takes Its Back from the Snapshot
 
-**Status: In progress. Approved (2026-12-09) as written, so D1 stood at its default.**
+**Status: Done (2026-12-09), not released.** Approved as written, so D1 stood at its default. The Outcome says what
+was seen.
 
 Closes [flywheel-dag#90](https://github.com/tomlin256/flywheel-dag/issues/90).
 
@@ -185,8 +186,53 @@ Commit: `docs: record the outcome`.
 |---|---|---|
 | 0 — Approval | Done | Approved 2026-12-09 as written. flywheel-dag#90 links this file. |
 | 1 — The fix, tests first | Done | The new test red on the unfixed headers, at 14 / 3 for both nodes, and green with the fix. The four hand-made changes each killed it and the control nothing; the back's count at 0 killed a test more than its row first said, since a back of no samples also breaks the continuation that `RollingStatsRestoredContinuesTheOriginal` holds (its row now says so). The emulated `tsan` build: 26 of 26 and 19 of 19. `bench_hot_path`: `eval` and `push` (with `flip` and `pushBack` inlined) the same machine code, `doRestoreState` 125 lines to 108, invariants match. ctest 153 of 153 with clang-tidy, no warnings. |
-| 2 — Close | Not started | |
+| 2 — Close | Done | This commit, pushed with the two before it. GCC 13.3 in `ubuntu-dev` before the push: no warnings, ctest 153 of 153. flywheel-dag#90 is closed by hand after it. |
 
 ## Outcome
 
-Written at Step 2.
+Fixed on `main`, not released. flywheel-dag#90 is closed by hand after the push, with a comment that links this file.
+The `tsan` leg's verdict comes from the first nightly Sanitizers run after the push.
+
+| Commit | Step | What |
+|---|---|---|
+| `0d9d04a` | 0 | the plan, with the out-of-line `pushBack()` timed |
+| `1262a1b` | 1 | the fix, the new test and the comments |
+| this commit | 2 | this Outcome |
+
+**Step 1, red first.** Against the unfixed headers `RollingStatsRestoredBeforeItsWindowFillsContinuesItsStats`
+failed at `variance()`, `4.666666666666667` (14 / 3) where it expects `4.833333333333333` (14.5 / 3), for the fresh
+node and for the node with a front; `count()` and `mean()` passed. With the fix it passes, and every other test passes
+as before.
+
+**The hand-made changes.** Each on a scratch copy of `include/`, the two suites compiled against it, and each of their
+six `RollingStats` tests run alone under a 10 s watchdog:
+
+| Change | Failed |
+|---|---|
+| none (the control) | none |
+| the restore as `HEAD` had it: the back recomputed from the samples | the new test, at 14 / 3 for both nodes |
+| the back takes the saved mean, and its M2 is recomputed from the samples | the new test, at 14 / 3 for both nodes |
+| the back's count left at 0 | the new test (`count()` 1 and `mean()` 6, for both nodes), and `RollingStatsRestoredContinuesTheOriginal` saved after 40, at push 41 |
+| the front not emptied by the restore | the new test, for the node with a front only (`count()` 8, `mean()` 58.75) |
+
+The plan's row for the back's count at 0 named the new test alone. A back of no samples breaks every restore of fewer
+samples than the window, the in-memory one that `RollingStatsRestoredContinuesTheOriginal` saves after 40 included,
+so that test failing too is the mutant doing what it should; the row now says so.
+
+**The emulated CI build.** CI's `tsan-linux-x86_64` tree of the two suites, built with the `amd64v3` variant's GCC
+15.2.0 (`-march=x86-64-v3`, `-mfma` enabled) in an amd64 `ubuntu:26.04` under Docker Desktop's emulation, and run
+with the instrumented objects linked against a stub runtime. At `HEAD` (`5588f91`),
+`RollingStatsRestoredContinuesTheOriginal` failed with CI's message, `0.29148638307542751` against
+`0.29148638307542746`, saved after 40, at push 42, and the other 43 tests passed. With `1262a1b`'s headers and tests:
+26 of 26 and 19 of 19.
+
+**The hot path.** `bench_hot_path` on the Mac, before and after: `StatefulNodeBase<RollingStats, …>::eval` and
+`RollingStats::push`, into which Apple clang inlines `flip()` and `pushBack()`, are the same machine code, normalised
+for addresses; `doRestoreState()` went from 125 lines to 108. `--invariants` matches
+`benchmarks/expected_invariants.txt`.
+
+**The gates.** `relwithdebinfo-macos-arm64`, configured with `-Werror=author -Werror=deprecated`: built with no
+warnings, ctest 153 of 153, the clang-tidy tests among them. GCC 13.3 in `ubuntu-dev`, `relwithdebinfo-linux-arm64`
+with the same flags, before the push: built with no warnings (20 objects), ctest 153 of 153.
+
+**Filed.** flywheel-dag#92: no CI leg builds baseline x86-64, and the Tool versions steps do not show the target.
