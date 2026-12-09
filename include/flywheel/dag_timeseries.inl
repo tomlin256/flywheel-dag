@@ -267,13 +267,15 @@ inline void RollingStats::doRestoreState(const INodeState& s, State& st) {
     st.prevStddev = s["prevStddev"].as<double>();
     st.count      = s["count"].as<std::size_t>();
     // The snapshot holds the samples and not the front and back: every sample
-    // goes to the back, in order, as on a node that took them from cold.
+    // goes to the back, which takes the stats as saved. Until the window first
+    // fills they are the back's own, so the back is the saved node's to the bit,
+    // with nothing recomputed that a compiler could round another way. A full
+    // window flips at the next sample, which empties the back.
     st.frontHead = 0;
     st.frontEnd  = 0;
-    st.backCount = 0;
-    st.backMean  = 0.0;
-    st.backM2    = 0.0;
-    for (const double v : vec) pushBack(v, st);
+    st.backCount = vec.size();
+    st.backMean  = st.mean;
+    st.backM2    = st.M2;
 }
 
 // The window's stats are the front's oldest suffix and the back, combined by

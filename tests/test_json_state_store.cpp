@@ -314,10 +314,12 @@ TEST(JsonStoreTests, RollingStatsSaveRestoreRoundTrip) {
 }
 
 // A RollingStats snapshot holds the samples and the stats, and not the front and
-// back the node splits its window into: restoreState() rebuilds those from the
-// samples. The stats restore as saved and are read until the node next takes a
-// sample; from then on they are the window's. This snapshot, written by hand,
-// holds a window of 100 zeros with a mean and an M2 that are not 0.
+// back the node splits its window into: restoreState() puts every sample in the
+// back, with the snapshot's stats. The stats restore as saved and are read until
+// the node next takes a sample. A full window flips at that sample, which builds
+// the front from the samples and empties the back, so from then on the stats are
+// the window's. This snapshot, written by hand, holds a window of 100 zeros with
+// a mean and an M2 that are not 0.
 TEST(JsonStoreTests, RollingStatsRestoresASnapshotWithoutTheFrontAndBack) {
     TempDir tmp;
     auto snapFile = tmp.file("snap.json");
@@ -341,6 +343,39 @@ TEST(JsonStoreTests, RollingStatsRestoresASnapshotWithoutTheFrontAndBack) {
     stats->eval(ctx);
     EXPECT_EQ(stats->mean(),     0.0);
     EXPECT_EQ(stats->variance(), 0.0);
+}
+
+// A RollingStats restored from a snapshot of fewer samples than its window
+// continues from the snapshot's stats, which its back takes. This snapshot,
+// written by hand, holds the samples 1, 2 and 3 with the mean 2 and an M2 of 2.5,
+// where the samples' own M2 is 2, so the next sample shows which the back holds:
+// Welford's update with 6 takes the M2 from 2.5 to 14.5, and from 2 to 14. Every
+// value is exact. The snapshot is restored into a fresh node and into one whose
+// window has turned over, whose front the restore must empty.
+TEST(JsonStoreTests, RollingStatsRestoredBeforeItsWindowFillsContinuesItsStats) {
+    TempDir tmp;
+    auto snapFile = tmp.file("snap.json");
+    {
+        std::ofstream out(snapFile);
+        out << R"({"version": 1, "saved_at": "2026-12-09T00:00:00Z", "nodes": {"stats": )"
+            << R"({"buf": [1.0, 2.0, 3.0], "mean": 2.0, "M2": 2.5, "prevMean": 1.5, )"
+            << R"("prevStddev": 0.7071067811865476, "count": 3}}})";
+    }
+
+    for (const int taken : {0, 20}) {
+        auto inp   = Input<double>::make("x", 0.0);
+        auto stats = RollingStats::make("stats", inp, 8);
+        EvalContext ctx;
+        for (int k = 1; k <= taken; ++k) { inp->set(100.0 + k); stats->eval(ctx); }
+        JsonFileStateStore store(snapFile);
+        ASSERT_TRUE(store.restore({stats})) << "after " << taken << " samples";
+
+        inp->set(6.0);
+        stats->eval(ctx);
+        EXPECT_EQ(stats->count(),    4u)         << "after " << taken << " samples";
+        EXPECT_EQ(stats->mean(),     3.0)        << "after " << taken << " samples";
+        EXPECT_EQ(stats->variance(), 14.5 / 3.0) << "after " << taken << " samples";
+    }
 }
 
 // A RollingStats snapshot holds six keys and no others, so a snapshot any

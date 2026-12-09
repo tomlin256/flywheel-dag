@@ -224,10 +224,10 @@ TEST(NodeStateTests, RollingStatsSaveRestore) {
     EXPECT_NEAR(stats->stddev(), stats2->stddev(), 1e-9);
 }
 
-// A restored RollingStats rebuilds the front and back it splits its window into
-// from the buffer: every sample goes to the back, in order, as on a node that
-// took them from cold. Saved before the window first fills, that is the
-// original's own split, and the two agree to the bit from there on; saved later,
+// A restored RollingStats puts every sample in its back, and gives the back the
+// snapshot's stats. Saved before the window first fills, that is the original's
+// own front and back, to the bit, with nothing recomputed that a compiler could
+// round another way, and the two agree to the bit from there on; saved later,
 // the original has split the window elsewhere, and they agree to within rounding.
 TEST(NodeStateTests, RollingStatsRestoredContinuesTheOriginal) {
     // Distinct samples in [0, 1): the fractional parts of k·(√5 − 1)/2.
