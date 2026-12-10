@@ -129,8 +129,9 @@ endif()
 #   -DFLYWHEEL_DAG_SANITIZE=asan    AddressSanitizer + UndefinedBehaviorSanitizer
 #   -DFLYWHEEL_DAG_SANITIZE=tsan    ThreadSanitizer
 #
-# The default, OFF, changes nothing. Any other value is a configure error that lists the modes (cmake/flywheel_dag_sanitize.cmake
-# has the options and the reasons). The options reach every target of the tree, so a tree is one mode or none.
+# The default, OFF, changes nothing. Any other value is a configure error that lists the modes. build_tools_get_sanitizer_flags, of
+# cmake/shared/modules/build_tools_sanitizers.cmake, a copy of build-tools, where it is tested, has the options of each mode and the
+# reasons for them. The options reach every target of the tree, so a tree is one mode or none.
 #
 # The mode is read and checked here, before anything is fetched, so a mistyped value stops the configure at once. The options are
 # given to the targets after the last add_subdirectory ("Options for targets" below), the fetched dependencies' included, because
@@ -139,10 +140,11 @@ endif()
 # Nothing goes on flywheel_dag's INTERFACE or in CMAKE_CXX_FLAGS. test_sanitize_option holds all of this.
 # ─────────────────────────────────────────────────────────────────────────────
 if(_flywheel_dag_top_level)
-    include(${CMAKE_CURRENT_LIST_DIR}/cmake/flywheel_dag_sanitize.cmake)
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/shared/modules/build_tools_sanitizers.cmake)
     set(FLYWHEEL_DAG_SANITIZE "OFF" CACHE STRING "Sanitizer: OFF, asan (address + undefined) or tsan (thread)")
     set_property(CACHE FLYWHEEL_DAG_SANITIZE PROPERTY STRINGS OFF asan tsan)
-    flywheel_dag_sanitizer_flags("${FLYWHEEL_DAG_SANITIZE}" _flywheel_dag_sanitize_compile _flywheel_dag_sanitize_link)
+    build_tools_get_sanitizer_flags(_flywheel_dag_sanitize_compile _flywheel_dag_sanitize_link "${FLYWHEEL_DAG_SANITIZE}"
+                                    OPTION_NAME FLYWHEEL_DAG_SANITIZE)
     if(_flywheel_dag_sanitize_compile)
         message(STATUS "flywheel-dag: sanitizer '${FLYWHEEL_DAG_SANITIZE}' (${_flywheel_dag_sanitize_link})")
     endif()

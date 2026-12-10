@@ -9,8 +9,8 @@
 
 // sanitizer_canary_ubsan.cpp — a deliberate signed integer overflow.
 //
-// Built and run only in a -DFLYWHEEL_DAG_SANITIZE=asan tree (that mode is AddressSanitizer plus UBSan), through
-// tests/run_sanitizer_canary.cmake, which requires a non-zero exit AND UBSan's "runtime error" report.
+// Built and run only in a -DFLYWHEEL_DAG_SANITIZE=asan tree (that mode is AddressSanitizer plus UBSan), through build-tools'
+// cmake/shared/checks/check_sanitizer_canary.cmake, which requires a non-zero exit AND UBSan's "runtime error" report.
 //
 // The program returns 0, so the exit status is where -fno-sanitize-recover=undefined shows. UBSan's default is to print the report
 // and carry on, which exits 0: a test run green over a real finding. With the option the process stops at the report and exits

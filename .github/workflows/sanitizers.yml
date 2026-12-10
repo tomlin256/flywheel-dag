@@ -1,6 +1,6 @@
 # The engine's own tests under a sanitizer, as a workflow of its own: AddressSanitizer with UndefinedBehaviorSanitizer (asan), and
-# ThreadSanitizer (tsan). The option is FLYWHEEL_DAG_SANITIZE (cmake/flywheel_dag_sanitize.cmake), and the presets asan-* and
-# tsan-* set it (CMakePresets.json).
+# ThreadSanitizer (tsan). The option is FLYWHEEL_DAG_SANITIZE, whose modes are those of the copy of build-tools
+# (cmake/shared/modules/build_tools_sanitizers.cmake), and the presets asan-* and tsan-* set it (CMakePresets.json).
 #
 # What it runs. The whole suite of a sanitizer tree, with no test selected out: every unit test, the canaries that prove the
 # sanitizer is live (sanitizer_canary_*, which commit one deliberate violation each and must be caught), and
