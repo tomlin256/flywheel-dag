@@ -121,12 +121,15 @@ if(FLYWHEEL_DAG_INSTALL)
 
   # Which find_package version requests the installed package accepts: SameMajorVersion,
   # so an old consumer asking for 0.3 is refused rather than handed an engine that needs
-  # C++23 and CMake 4. Reads the version file the install ships; nothing is built.
+  # C++23 and CMake 4. Reads the version file the install ships; nothing is built. The
+  # table is derived from PROJECT_VERSION, and REFUSED adds the requests of the 0.x
+  # series' consumers, which must be refused too.
   add_test(NAME test_package_version
     COMMAND ${CMAKE_COMMAND}
       -DVERSION_FILE=${PROJECT_BINARY_DIR}/flywheel_dagConfigVersion.cmake
       -DPROJECT_VERSION=${PROJECT_VERSION}
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_package_version.cmake)
+      "-DREFUSED=0.3;0.3.2;0.9"
+      -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_package_version.cmake)
 
   # spdlog and nlohmann/json in a prefix of their own, as a package manager
   # provides them. Like test_consumer_subproject, it builds spdlog, which takes
@@ -305,16 +308,19 @@ endif()
 
 # Every public header refuses to compile below C++23, and says why. The suite
 # builds as C++23, so nothing else would notice a guard that stopped working:
-# this compiles each header at C++17 and at C++20 and expects the guard's message.
-# It runs the compiler itself with -std= and -fsyntax-only, so it is registered
-# for GCC and Clang, at the top level.
+# this preprocesses each header at C++17 and at C++20 and expects the guard's
+# message. The guard is an #error, which preprocessing reaches. HEADERS is a glob,
+# so a header added later is covered. It runs the compiler itself with -std= and
+# -E, so it is registered for GCC and Clang, at the top level.
 if(_flywheel_dag_top_level AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   add_test(NAME test_standard_guard
     COMMAND ${CMAKE_COMMAND}
       -DCXX=${CMAKE_CXX_COMPILER}
       -DINCLUDE_DIR=${PROJECT_SOURCE_DIR}/include
+      -DHEADERS=flywheel/*.hpp
+      -DSTANDARD=23
       -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/standard_guard
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_standard_guard.cmake)
+      -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_standard_guard.cmake)
 endif()
 
 # Every public header compiles as the only include of a unit. The suite includes the headers in its own order, so nothing
@@ -425,7 +431,7 @@ if(_flywheel_dag_top_level)
   add_test(NAME test_cmake_floor
     COMMAND ${CMAKE_COMMAND}
       -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_cmake_floor.cmake)
+      -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_cmake_floor.cmake)
 endif()
 
 # What a cold configure fetches. Every dependency that a CMake file of the checkout declares is a shallow clone of a tag,
@@ -555,75 +561,35 @@ endif()
 # What CI ignores. A workflow that skips a push because it changed only documentation is right
 # when its run reads none of it, and silently wrong when it reads some. This holds every
 # paths-ignore list to the checkout: the two triggers of a workflow agree, each entry matches a
-# file, no entry covers what the build or the lint reads, and a workflow that runs the checks
-# ignores nothing that a check reads. Registered at the top level, where the checkout it reads
-# is the engine's.
+# file, no entry covers what the build or the lint reads (INPUTS names the lint's canaries), and
+# a workflow that runs more than the lint (LINT_TESTS, the clang_tidy_ tests) ignores nothing
+# that a check reads. A check reads each file that a script in CHECK_DIRS names by its path in
+# the checkout, and the files of READS, which the checks read through a parameter or a glob,
+# where no search for a name can see them. Registered at the top level, where the checkout it
+# reads is the engine's.
 if(_flywheel_dag_top_level)
   add_test(NAME test_ci_paths
     COMMAND ${CMAKE_COMMAND}
       -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_ci_paths.cmake)
+      "-DCHECK_DIRS=tests;cmake/shared/checks"
+      "-DREADS=CLAUDE.md;docs/engine_rules.md"
+      -DLINT_TESTS=^clang_tidy_
+      -DINPUTS=tests/clang_tidy_canary
+      -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_ci_paths.cmake)
 endif()
 
 # The files Claude Code loads stay small. CLAUDE.md and the engine rules it imports are in every
 # session's context, so they have byte budgets; a CLAUDE.md anywhere in the checkout loads on demand, and Claude Code
 # keeps only the start of one past 40,000 characters, so none may pass 38,000. The budgets are these three numbers,
-# the one place they are written. The check is a plain cmake -P script, so it runs in every tree.
-#
-# Its own behaviour is held by fixtures in tests/claude_md_budget/, run with budgets of 20 bytes, 20 bytes and 30
-# characters: one it must accept, at the limit and with multi-byte text that is under the character cap and over the
-# byte count, and five it must refuse, each for its own reason. A refusal passes on the text of the script's own
-# message and fails on the message of any other rule, because a PASS_REGULAR_EXPRESSION ignores the exit status: a
-# script that accepts the fixture, or one that dies of something else, fails the test.
-# Registered at the top level, where the checkout it reads is the engine's.
+# the one place they are written. The check is a plain cmake -P script, so it runs in every tree. Registered at the
+# top level, where the checkout it reads is the engine's.
 if(_flywheel_dag_top_level)
-  set(_claude_md_budget_script   ${CMAKE_CURRENT_SOURCE_DIR}/check_claude_md_budget.cmake)
-  set(_claude_md_budget_fixtures ${CMAKE_CURRENT_SOURCE_DIR}/claude_md_budget)
-  set(_claude_md_budget_small    -DCLAUDE_MD_BYTES=20 -DRULES_BYTES=20 -DNESTED_CHARS=30)
-
   add_test(NAME test_claude_md_budget
     COMMAND ${CMAKE_COMMAND}
       -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
-      -DCLAUDE_MD_BYTES=6500 -DRULES_BYTES=6000 -DNESTED_CHARS=38000
-      -P ${_claude_md_budget_script})
-
-  add_test(NAME test_claude_md_budget_accepts
-    COMMAND ${CMAKE_COMMAND}
-      -DSOURCE_DIR=${_claude_md_budget_fixtures}/accepts ${_claude_md_budget_small}
-      -P ${_claude_md_budget_script})
-
-  # The fixture's name, the problem it must draw, and the messages of the other rules, which it must not.
-  function(flywheel_dag_claude_md_budget_rejects name problem others)
-    add_test(NAME test_claude_md_budget_${name}
-      COMMAND ${CMAKE_COMMAND}
-        -DSOURCE_DIR=${_claude_md_budget_fixtures}/${name} ${_claude_md_budget_small}
-        -P ${_claude_md_budget_script})
-    set_tests_properties(test_claude_md_budget_${name} PROPERTIES
-      PASS_REGULAR_EXPRESSION "${problem}"
-      FAIL_REGULAR_EXPRESSION "${others}")
-  endfunction()
-
-  set(_over_claude_md  "CLAUDE\\.md is [0-9]+ bytes, over its budget")
-  set(_over_rules      "docs/engine_rules\\.md is [0-9]+ bytes, over its budget")
-  set(_over_nested     "CLAUDE\\.md is [0-9]+ characters, over the cap")
-  set(_missing_claude_md "[^/]CLAUDE\\.md is missing")
-  set(_missing_rules   "docs/engine_rules\\.md is missing")
-
-  flywheel_dag_claude_md_budget_rejects(rejects_claude_md
-    "CLAUDE\\.md is 22 bytes, over its budget of 20"
-    "${_over_rules}|${_over_nested}|is missing")
-  flywheel_dag_claude_md_budget_rejects(rejects_rules
-    "docs/engine_rules\\.md is 21 bytes, over its budget of 20"
-    "${_over_claude_md}|${_over_nested}|is missing")
-  flywheel_dag_claude_md_budget_rejects(rejects_nested
-    "sub/CLAUDE\\.md is 31 characters, over the cap of 30"
-    "${_over_claude_md}|${_over_rules}|is missing")
-  flywheel_dag_claude_md_budget_rejects(rejects_no_claude_md
-    "[^/]CLAUDE\\.md is missing"
-    "${_over_claude_md}|${_over_rules}|${_over_nested}|${_missing_rules}")
-  flywheel_dag_claude_md_budget_rejects(rejects_no_rules
-    "docs/engine_rules\\.md is missing"
-    "${_over_claude_md}|${_over_rules}|${_over_nested}|${_missing_claude_md}")
+      -DROOT_BYTES=6500 -DFILE_CHARS=38000
+      -DIMPORTS=docs/engine_rules.md -DIMPORT_BYTES=6000
+      -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_claude_md_budget.cmake)
 endif()
 
 # Comments state what is true of the code now. History lives in the commit, the issue and the plan, so a comment cites no

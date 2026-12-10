@@ -444,11 +444,12 @@ else()
     endforeach()
 endif()
 
-# R8: the README names only trees a preset defines. The text is matched whole, as
-# check_cmake_floor.cmake does, because it holds `;` and `[`, which a list of its
-# lines would split. CMake's regex has no lookahead and no \b, so a command on
-# `build` itself is the flag, spaces, `build`, and then anything that does not
-# continue a path: `--build build/relwithdebinfo-macos-arm64` is not one.
+# R8: the README names only trees a preset defines. The text is matched whole,
+# as cmake/shared/checks/check_cmake_floor.cmake does, because it holds `;` and
+# `[`, which a list of its lines would split. CMake's regex has no lookahead and
+# no \b, so a command on `build` itself is the flag, spaces, `build`, and then
+# anything that does not continue a path: `--build build/relwithdebinfo-macos-arm64`
+# is not one.
 set(readme_file "${README_DIR}/README.md")
 if(NOT EXISTS "${readme_file}")
     rule_failed(R8 "${readme_file} is missing")
