@@ -1,6 +1,6 @@
 # Take build-tools v0.2.0: the checks of the project's own files come from the copy
 
-**Status: Approved (2026-12-09)** with build-tools'
+**Status: Done (2026-12-10).** Approved on 2026-12-09 with build-tools'
 [plan repo-file-checks](https://github.com/tomlin256/build-tools/blob/v0.2.0/docs/plans/repo-file-checks.md), whose
 step 7 this is.
 
@@ -47,3 +47,17 @@ One step, one commit.
 - No compile or link argument changes: the checks read files and configure nothing of the project.
 
 ## Outcome
+
+As planned, in `31fe87b`. The copy is build-tools v0.2.0, commit `5ea672f`.
+
+- **Mac** (CMake 4.4.5): relwithdebinfo 147 of 147, with the clang-tidy gate on (LLVM 23.1.4); asan 98 of 98; tsan 97
+  of 97. ctest lost the budget's six fixture tests and gained none.
+- **`ubuntu-dev`** (GCC 13.3.0): relwithdebinfo 147 of 147, with the clang-tidy gate on, and the benchmark's invariants
+  equal the committed file; asan 99 of 99; tsan 97 of 97.
+- **The reads that `READS` keeps:** a scratch copy whose `ci.yml` ignores `CLAUDE.md` under both triggers fails
+  `test_ci_paths`, which names `CLAUDE.md` as a file that `READS` names and `ci.yml` as a workflow that runs the checks;
+  without `READS` the same copy passes, the checks reading 18 files in place of 20. A scratch copy whose
+  `docs/engine_rules.md` is 6044 bytes fails `test_claude_md_budget`.
+- None of the copy's checks refused a file of this repository, and `CLAUDE.md` needed no edit. The copy also carries
+  v0.1.1's change to `build_tools_copy.cmake`, which needed none here.
+- Found on the way: flywheel-dag#94, the README's sentence that gives build-tools `test_strict_configure`.
