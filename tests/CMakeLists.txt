@@ -219,21 +219,12 @@ if(_flywheel_dag_top_level AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
       -P ${CMAKE_CURRENT_SOURCE_DIR}/check_warning_option.cmake)
 endif()
 
-# The FLYWHEEL_DAG_SANITIZE modes. This holds the mapping of cmake/flywheel_dag_sanitize.cmake, a pure function, to a table: the exact
-# options of asan and tsan, and a refusal of everything else that names the value and lists the modes. It needs no configure and
-# no build tree, so it runs in every tree. Registered at the top level, where the checkout it reads is the engine's.
-if(_flywheel_dag_top_level)
-  add_test(NAME test_sanitize_flags
-    COMMAND ${CMAKE_COMMAND}
-      -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_sanitize_flags.cmake)
-endif()
-
 # The option reaches the units. The check configures the real root offline into scratch trees, with no option and with each mode, and
-# reads each tree's compile_commands.json: with a mode, every unit (the fetched spdlog's among them) carries the mode's options, and
-# with no option no unit carries a -fsanitize option. It configures a parent project too, which pulls the engine in with the option on
-# its command line and must find every unit uninstrumented. It compiles nothing and needs no network. It reads a compile database,
-# which only the Makefile and Ninja generators write, so it is registered for those at the top level, like test_warning_flags.
+# reads each tree's compile_commands.json: with a mode, build-tools' coverage scan (cmake/shared/checks/check_sanitizer_coverage.cmake)
+# requires every unit, the fetched spdlog's among them, to carry the mode's options, and with no option no unit carries a -fsanitize
+# option. It configures a parent project too, which pulls the engine in with the option on its command line and must find every unit
+# uninstrumented. It compiles nothing and needs no network. It reads a compile database, which only the Makefile and Ninja
+# generators write, so it is registered for those at the top level, like test_warning_flags.
 if(_flywheel_dag_top_level
    AND (CMAKE_GENERATOR MATCHES "Makefiles" OR CMAKE_GENERATOR STREQUAL "Ninja"))
   add_test(NAME test_sanitize_option
@@ -246,29 +237,18 @@ if(_flywheel_dag_top_level
       -P ${CMAKE_CURRENT_SOURCE_DIR}/check_sanitize_option.cmake)
 endif()
 
-# The two scripts that the tests below are run by: tests/run_sanitizer_canary.cmake against stand-ins for a canary, and
-# tests/check_sanitizer_coverage.cmake against fixture build trees written at run time. Each is held to the outcomes it must tell
-# apart, so a regression in either shows in an ordinary build, with no sanitizer, compiler or network. Registered at the top level, in
-# every tree, where the checkout it reads is the engine's.
-if(_flywheel_dag_top_level)
-  add_test(NAME test_sanitizer_scripts
-    COMMAND ${CMAKE_COMMAND}
-      -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
-      -DSCRATCH_DIR=${CMAKE_CURRENT_BINARY_DIR}/sanitizer_scripts
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_sanitizer_scripts.cmake)
-endif()
-
 # In a sanitizer tree only: what proves the options are live. FLYWHEEL_DAG_SANITIZE is a build option, so only the tree it is set in
-# registers these.
+# registers these. The runner and the scan are build-tools' (cmake/shared/checks/), and build-tools tests their cases.
 #
-# A canary commits one deliberate violation and is registered only in the mode that must catch it. run_sanitizer_canary.cmake requires
-# a non-zero exit AND the sanitizer's own report, so a tree whose options never reached the compiler goes red here while every real
-# test stays green. The expectation is a regex taken from the first line of the report, the same text from GCC's runtime and Clang's. The
-# canaries sit in a directory of their own, sanitizer_canary/, because test_clang_tidy_wiring expects every source directly in tests/
-# to be compiled by a target in every tree.
+# A canary commits one deliberate violation and is registered only in the mode that must catch it. check_sanitizer_canary.cmake
+# requires a non-zero exit AND the sanitizer's own report, so a tree whose options never reached the compiler goes red here while every
+# real test stays green. The expectation is a regex taken from the first line of the report, the same text from GCC's runtime and
+# Clang's. The canaries sit in a directory of their own, sanitizer_canary/, because test_clang_tidy_wiring expects every source
+# directly in tests/ to be compiled by a target in every tree.
 #
-# test_sanitizer_coverage shows that no other unit was left out: every compile unit and every executable carries the mode's options,
-# the fetched dependencies' included. It reads the compile_commands.json and the link.txt files that the Makefiles generator writes.
+# test_sanitizer_coverage shows that no other unit was left out: check_sanitizer_coverage.cmake requires every compile unit and every
+# link line to carry the mode's options, the fetched dependencies' included. It reads the compile_commands.json and the link.txt files
+# that the Makefiles generator writes, and its floors, 40 units and 25 link lines, are well under what a tree has.
 if(_flywheel_dag_top_level
    AND (FLYWHEEL_DAG_SANITIZE STREQUAL "asan" OR FLYWHEEL_DAG_SANITIZE STREQUAL "tsan"))
   function(flywheel_dag_add_sanitizer_canary name expected_report)
@@ -280,7 +260,7 @@ if(_flywheel_dag_top_level
       COMMAND ${CMAKE_COMMAND}
         -DCANARY=$<TARGET_FILE:${name}>
         "-DEXPECT=${expected_report}"
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/run_sanitizer_canary.cmake)
+        -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_sanitizer_canary.cmake)
   endfunction()
 
   if(FLYWHEEL_DAG_SANITIZE STREQUAL "asan")
@@ -299,10 +279,11 @@ if(_flywheel_dag_top_level
   if(CMAKE_GENERATOR MATCHES "Makefiles")
     add_test(NAME test_sanitizer_coverage
       COMMAND ${CMAKE_COMMAND}
-        -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
         -DBUILD_DIR=${CMAKE_BINARY_DIR}
         -DMODE=${FLYWHEEL_DAG_SANITIZE}
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_sanitizer_coverage.cmake)
+        -DMIN_UNITS=40
+        -DMIN_EXECUTABLES=25
+        -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_sanitizer_coverage.cmake)
   endif()
 endif()
 
@@ -447,7 +428,7 @@ endif()
 
 # The copy of build-tools in cmake/shared/ is the tag that its MANIFEST names, and is never edited in place: a fix is made in
 # build-tools, and reaches this project when the copy is written again from a later tag. test_build_tools_copy holds each file to the
-# SHA-256 in the MANIFEST, offline, and CI holds the copy to the tag itself (ci.yml). The module and the checks of the copy are
+# SHA-256 in the MANIFEST, offline, and CI holds the copy to the tag itself (ci.yml). The modules and the checks of the copy are
 # tested in build-tools.
 if(_flywheel_dag_top_level)
   add_test(NAME test_build_tools_copy
@@ -517,11 +498,11 @@ if(_flywheel_dag_top_level)
 endif()
 
 # The sanitizer workflow cannot be run here either, so this holds what a run would find out late or not at all: that every mode
-# of its matrix is one cmake/flywheel_dag_sanitize.cmake accepts and has a configure, a build and a test preset for the runner;
-# that its configure carries the strict flags and leaves the mode and the build type to the preset; that every ctest command runs
-# the whole suite, the canaries and test_sanitizer_coverage included; that nothing lets it pass by failing (no continue-on-error,
-# no || true, no cache, no suppressions=); and the runtime options, the timeout and the order of steps that a sanitizer run needs.
-# Registered at the top level, where the checkout it reads is the engine's.
+# of its matrix is one that build_tools_get_sanitizer_flags (cmake/shared/modules/build_tools_sanitizers.cmake) accepts and has a
+# configure, a build and a test preset for the runner; that its configure carries the strict flags and leaves the mode and the build
+# type to the preset; that every ctest command runs the whole suite, the canaries and test_sanitizer_coverage included; that nothing
+# lets it pass by failing (no continue-on-error, no || true, no cache, no suppressions=); and the runtime options, the timeout and
+# the order of steps that a sanitizer run needs. Registered at the top level, where the checkout it reads is the engine's.
 if(_flywheel_dag_top_level)
   add_test(NAME test_ci_sanitizers
     COMMAND ${CMAKE_COMMAND}

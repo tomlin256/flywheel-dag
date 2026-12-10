@@ -14,18 +14,22 @@
 # What it holds, from the compile_commands.json each tree writes:
 #
 #   - with no option, the status line is absent, the cache says OFF and no unit has a -fsanitize option;
-#   - with asan or tsan, the status line names the mode, the cache holds it, and every translation unit carries every compile option
-#     of that mode, the fetched spdlog's units among them (the expected list is read from cmake/flywheel_dag_sanitize.cmake, so
-#     test_sanitize_flags is the one place that pins the text of the options);
+#   - with asan or tsan, the status line names the mode, the cache holds it, and build-tools' coverage scan passes the tree: the
+#     copy's cmake/shared/checks/check_sanitizer_coverage.cmake, run as a child, as ctest runs it. Every translation unit carries
+#     every compile option of that mode and none switches a sanitizer off, the fetched spdlog's units among them (UNITS_FROM). The
+#     scan takes the options from the copy's build_tools_get_sanitizer_flags, the function that the root calls, and build-tools'
+#     test_sanitizer_flags pins their text;
 #   - a mistyped mode stops the configure, naming the value and listing the modes;
 #   - a parent project that pulls the engine in, with the option on its command line, has no -fsanitize option on any unit: the option
 #     is the top level's alone.
 #
 # The tests are off here, so the units are the examples', the benchmarks' and spdlog's: that is enough to prove that the root gives
-# the options to targets at all, the fetched dependency's among them. The units of the tests and the link line of every executable
-# are held in a sanitizer tree by test_sanitizer_coverage.
+# the options to targets at all, the fetched dependency's among them. The scan reads a tree's compile side alone, which a Ninja tree
+# has too: the units of the tests and the link line of every executable are held in a sanitizer tree by test_sanitizer_coverage. A
+# tree is scanned where it was configured, as the scan requires.
 #
-# SOURCE_DIR is a parameter so that a hand-made change to a copy of the module or of the root is passed here, and must fail.
+# SOURCE_DIR is a parameter so that a hand-made change to a scratch copy of the root, or of its copy of build-tools, is passed here,
+# and must fail.
 
 cmake_minimum_required(VERSION 4.0)
 
@@ -35,7 +39,10 @@ foreach(var IN ITEMS SOURCE_DIR SCRATCH_DIR GENERATOR SPDLOG_SOURCE_DIR NLOHMANN
                             "-DSPDLOG_SOURCE_DIR=<dir> -DNLOHMANN_JSON_SOURCE_DIR=<dir> -P check_sanitize_option.cmake")
     endif()
 endforeach()
-include("${SOURCE_DIR}/cmake/flywheel_dag_sanitize.cmake")
+set(coverage "${SOURCE_DIR}/cmake/shared/checks/check_sanitizer_coverage.cmake")
+if(NOT EXISTS "${coverage}")
+    message(FATAL_ERROR "${coverage} does not exist: SOURCE_DIR holds no copy of build-tools with the coverage scan")
+endif()
 
 # Fewer units than this and the scan has read nothing worth the name: spdlog alone is seven.
 set(min_units 5)
@@ -148,49 +155,19 @@ function(expect_no_sanitize_option label prefix)
     set(failures "${failures}" PARENT_SCOPE)
 endfunction()
 
-# Every translation unit carries every option in ARGN, as a whole argument of its command line, so that -fsanitize=address does
-# not pass for -fsanitize=address,undefined. The fetched spdlog's units must be among the ones read: a dependency made before the
-# options are set is the failure this exists for, and a scan that never met it would prove nothing.
-function(expect_units_carry label prefix)
-    unit_count(count "${label}" ${prefix})
-    if("${count}" STREQUAL "")
-        set(failures "${failures}" PARENT_SCOPE)
-        return()
-    endif()
-    math(EXPR last "${count} - 1")
-    set(lacking "")
-    set(in_spdlog 0)
-    foreach(i RANGE ${last})
-        string(JSON file ERROR_VARIABLE file_error GET "${${prefix}_db}" ${i} file)
-        string(JSON command ERROR_VARIABLE command_error GET "${${prefix}_db}" ${i} command)
-        if(file_error OR command_error)
-            list(APPEND lacking "entry ${i}: no \"file\" or no \"command\" (CMake's layout changed?)")
-            continue()
-        endif()
-        string(FIND "${file}" "${SPDLOG_SOURCE_DIR}/" in_dep)
-        if(in_dep EQUAL 0)
-            math(EXPR in_spdlog "${in_spdlog} + 1")
-        endif()
-        separate_arguments(arguments UNIX_COMMAND "${command}")
-        set(missing "")
-        foreach(option IN LISTS ARGN)
-            if(NOT option IN_LIST arguments)
-                list(APPEND missing "${option}")
-            endif()
-        endforeach()
-        if(missing)
-            list(JOIN missing ", " missing_text)
-            list(APPEND lacking "${file}: no ${missing_text}")
-        endif()
-    endforeach()
-    if(in_spdlog EQUAL 0)
-        string(APPEND failures "\n  ${label}: none of the ${count} units is spdlog's, so the scan has not met a dependency")
-    endif()
-    if(lacking)
-        list(LENGTH lacking n_lacking)
-        list(SUBLIST lacking 0 8 shown)
-        list(JOIN shown "\n    " report)
-        string(APPEND failures "\n  ${label}: ${n_lacking} of ${count} units miss an option; the first:\n    ${report}")
+# build-tools' coverage scan passes the tree for <mode>: every translation unit carries every compile option of the mode, as a whole
+# argument of its command line, and none switches a sanitizer off. UNITS_FROM requires the fetched spdlog's units among the ones
+# read: a dependency made before the options are set is the failure this exists for, and a scan that never met it would prove
+# nothing. A refusal is a failure, with the scan's report.
+function(expect_coverage label prefix mode)
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" "-DBUILD_DIR=${${prefix}_tree}" "-DMODE=${mode}" "-DMIN_UNITS=${min_units}"
+            "-DUNITS_FROM=${SPDLOG_SOURCE_DIR}" -P "${coverage}"
+        RESULT_VARIABLE rc
+        OUTPUT_VARIABLE out
+        ERROR_VARIABLE err)
+    if(NOT "${rc}" STREQUAL "0")
+        string(APPEND failures "\n  ${label}: the coverage scan refused the tree (${rc}):\n${out}${err}")
     endif()
     set(failures "${failures}" PARENT_SCOPE)
 endfunction()
@@ -204,12 +181,11 @@ expect_no_sanitize_option("no option" a)
 
 # ── each mode: the status line, the cache, and every unit carries the mode's options ─────────────
 foreach(mode IN ITEMS asan tsan)
-    flywheel_dag_sanitizer_flags("${mode}" want_compile want_link)
     configure_root(m opt-${mode} -DFLYWHEEL_DAG_SANITIZE=${mode})
     expect_configures("${mode}" m)
     expect_output("${mode}" m "flywheel-dag: sanitizer '${mode}'" TRUE)
     expect_cache("${mode}" m "FLYWHEEL_DAG_SANITIZE:STRING=${mode}")
-    expect_units_carry("${mode}" m ${want_compile})
+    expect_coverage("${mode}" m ${mode})
 endforeach()
 
 # ── a mistyped mode stops the configure, naming the value and the modes ──────────────────────────

@@ -2,15 +2,16 @@
 # that make a run mean something.
 #
 # Run by ctest as `cmake -DSOURCE_DIR=<repo> -P check_ci_sanitizers.cmake`. It reads .github/workflows/sanitizers.yml,
-# CMakePresets.json and cmake/flywheel_dag_sanitize.cmake. It needs no sanitizer and no build, and runs in every tree.
+# CMakePresets.json and cmake/shared/modules/build_tools_sanitizers.cmake, of the copy of build-tools. It needs no sanitizer and no
+# build, and runs in every tree.
 #
 # A workflow cannot be run here, so this holds what a run would find out late, or not at all: a green run that sanitised nothing, or
 # that skipped what it was there to run. It holds:
 #
-#   - Every mode of the matrix is a sanitizer that cmake/flywheel_dag_sanitize.cmake accepts and that switches something on (OFF is
-#     accepted by the module, and a run of it is a plain build), and <mode>-linux-x86_64 is a configure, a build and a test preset
-#     of CMakePresets.json. The job's PRESET is that name, and every --preset argument is PRESET, so that the tree that is
-#     configured is the tree that is built and tested. The job runs on Ubuntu: LeakSanitizer exists only on Linux.
+#   - Every mode of the matrix is a sanitizer that the module's build_tools_get_sanitizer_flags accepts and that switches something
+#     on (OFF is accepted by the module, and a run of it is a plain build), and <mode>-linux-x86_64 is a configure, a build and a
+#     test preset of CMakePresets.json. The job's PRESET is that name, and every --preset argument is PRESET, so that the tree that
+#     is configured is the tree that is built and tested. The job runs on Ubuntu: LeakSanitizer exists only on Linux.
 #   - The configure line carries the strict CMake flags, -Werror=author -Werror=deprecated (test_strict_flags holds their
 #     spelling, but reads the whole file, so a comment that says them meets it) and names no FLYWHEEL_DAG_SANITIZE,
 #     CMAKE_CXX_FLAGS or CMAKE_BUILD_TYPE: the preset is the one place that sets the mode and the build type, and a second one would
@@ -47,7 +48,7 @@ endif()
 
 set(workflow "${SOURCE_DIR}/.github/workflows/sanitizers.yml")
 set(presets  "${SOURCE_DIR}/CMakePresets.json")
-set(module   "${SOURCE_DIR}/cmake/flywheel_dag_sanitize.cmake")
+set(module   "${SOURCE_DIR}/cmake/shared/modules/build_tools_sanitizers.cmake")
 
 set(failures "")
 foreach(file IN ITEMS "${workflow}" "${presets}" "${module}")
@@ -177,7 +178,7 @@ endfunction()
 
 foreach(mode IN LISTS modes)
     # The module stops, naming the value, if it is not a mode.
-    flywheel_dag_sanitizer_flags("${mode}" mode_compile mode_link)
+    build_tools_get_sanitizer_flags(mode_compile mode_link "${mode}" OPTION_NAME FLYWHEEL_DAG_SANITIZE)
     if("${mode_compile}" STREQUAL "" OR "${mode_link}" STREQUAL "")
         string(APPEND failures "\n  the matrix runs '${mode}', which switches no sanitizer on")
     endif()

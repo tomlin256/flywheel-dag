@@ -51,7 +51,8 @@
 #       spelling, whose condition is ${hostSystemName} equal to that OS's CMake name
 #   R4  one hidden kind preset per kind, and it sets CMAKE_BUILD_TYPE and, for a
 #       sanitizer kind, its own FLYWHEEL_DAG_SANITIZE (no other kind sets one);
-#       the mode is one that cmake/flywheel_dag_sanitize.cmake accepts
+#       the mode is one that build_tools_get_sanitizer_flags accepts, of the
+#       copy of build-tools (cmake/shared/modules/build_tools_sanitizers.cmake)
 #   R5  the visible configure presets are exactly the pairs of a kind and a host,
 #       each inheriting base, that kind and that host, with no binaryDir and no
 #       cacheVariables of its own
@@ -80,7 +81,7 @@ if(NOT README_DIR)
 endif()
 
 include("${SOURCE_DIR}/cmake/flywheel_dag_platform.cmake")
-include("${SOURCE_DIR}/cmake/flywheel_dag_sanitize.cmake")
+include("${SOURCE_DIR}/cmake/shared/modules/build_tools_sanitizers.cmake")
 
 # ── the vocabulary: kinds, and hosts as CMake reports them ───────────────────
 # One row per kind: <kind>:<CMAKE_BUILD_TYPE>:<FLYWHEEL_DAG_SANITIZE, or none>. A sanitizer kind builds RelWithDebInfo, which is what
@@ -101,7 +102,7 @@ foreach(row IN LISTS kind_rows)
         set(mode_of_${kind} "")
     else()
         # The module stops, naming the value, if it is not a mode: the table cannot drift from the module.
-        flywheel_dag_sanitizer_flags("${mode_of_${kind}}" ignored_compile ignored_link)
+        build_tools_get_sanitizer_flags(ignored_compile ignored_link "${mode_of_${kind}}" OPTION_NAME FLYWHEEL_DAG_SANITIZE)
     endif()
     list(APPEND kinds "${kind}")
 endforeach()

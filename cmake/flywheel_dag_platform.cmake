@@ -16,8 +16,9 @@
 # x86_64. The tree's name is the last component of its path.
 #
 # A kind may also be a sanitizer, asan or tsan, and the tree must then be
-# configured for it (FLYWHEEL_DAG_SANITIZE, flywheel_dag_sanitize.cmake): a tree
-# named for a sanitizer that is not on is a label that lies, and its tests run
+# configured for it (FLYWHEEL_DAG_SANITIZE, whose modes are those of
+# cmake/shared/modules/build_tools_sanitizers.cmake): a tree named for a
+# sanitizer that is not on is a label that lies, and its tests run
 # uninstrumented and pass.
 
 # flywheel_dag_platform(<out> <system-name> <machine>)
