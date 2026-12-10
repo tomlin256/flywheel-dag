@@ -1,6 +1,6 @@
 # Take build-tools v0.3.0: the sanitizer flags, canary runner and coverage scan come from the copy
 
-**Status: In progress.** Approved on 2026-12-09 with build-tools'
+**Status: Done (2026-12-10).** Approved on 2026-12-09 with build-tools'
 [plan sanitizer-flags](https://github.com/tomlin256/build-tools/blob/v0.3.0/docs/plans/sanitizer-flags.md), whose
 step 5 this is.
 
@@ -54,4 +54,20 @@ One step, one commit.
 
 ## Outcome
 
-(filled in when the step lands)
+As planned, in `ae9d04d`. The copy is build-tools v0.3.0, commit `92b2d06`.
+
+- **Mac** (CMake 4.5.1): relwithdebinfo 145 of 145, with the clang-tidy gate on (LLVM 23.1.4); asan 96 of 96; tsan 95
+  of 95. ctest lost `test_sanitize_flags` and `test_sanitizer_scripts` and gained none.
+- **The arguments are the same as before.** The comparison went unit by unit and line by line:
+  - the asan tree: 70 units (1739 arguments) and 50 `link.txt` files (55 lines, 45 of them link lines);
+  - the tsan tree: 69 units (1651 arguments) and 49 files (54 lines, 44 of them link lines).
+
+  `TargetDirectories.txt` is the same in both trees.
+- **`ubuntu-dev`** (CMake 4.4.5, GCC 13.3.0): relwithdebinfo 145 of 145, with the clang-tidy gate on, and the
+  benchmark's invariants equal the committed file; asan 97 of 97; tsan 95 of 95.
+- **The scan sees a dependency left out.** On a scratch copy whose root gives the sanitizer options to `tests/` alone,
+  `test_sanitize_option` fails: the copy's scan names 14 units per mode, spdlog's 7 among them. With
+  `IN tests examples benchmarks`, it names exactly spdlog's 7.
+- **A strict configure** (`-Werror=author -Werror=deprecated`, `FLYWHEEL_DAG_SANITIZE=asan`) in a scratch tree exits 0.
+- Opened while taking it: flywheel-dag#96 (an unused variable in `tests/check_sanitize_option.cmake`) and
+  flywheel-dag#97 (`test_sanitizer_coverage` in a Ninja sanitizer tree).
