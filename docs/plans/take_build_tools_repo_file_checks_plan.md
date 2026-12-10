@@ -50,7 +50,7 @@ One step, one commit.
 
 As planned, in `31fe87b`. The copy is build-tools v0.2.0, commit `5ea672f`.
 
-- **Mac** (CMake 4.4.5): relwithdebinfo 147 of 147, with the clang-tidy gate on (LLVM 23.1.4); asan 98 of 98; tsan 97
+- **Mac** (CMake 4.5.1): relwithdebinfo 147 of 147, with the clang-tidy gate on (LLVM 23.1.4); asan 98 of 98; tsan 97
   of 97. ctest lost the budget's six fixture tests and gained none.
 - **`ubuntu-dev`** (GCC 13.3.0): relwithdebinfo 147 of 147, with the clang-tidy gate on, and the benchmark's invariants
   equal the committed file; asan 99 of 99; tsan 97 of 97.
