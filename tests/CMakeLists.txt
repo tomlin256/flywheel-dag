@@ -83,22 +83,32 @@ add_test(NAME test_consumer_subproject
 set_tests_properties(test_consumer_subproject PROPERTIES TIMEOUT 600)
 
 # Which platform a build tree is for, and whether its name tells the truth. The
-# first test holds the two functions of cmake/flywheel_dag_platform.cmake to a
-# table. The second configures the real root CMakeLists.txt, which calls them
-# before project(), into trees named for the host and for the other
-# architecture; it compiles nothing of the project's and needs no network.
-add_test(NAME test_platform_name
-  COMMAND ${CMAKE_COMMAND}
-    -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/check_platform.cmake)
+# root CMakeLists.txt calls build_tools_guard_tree, of the copy of build-tools,
+# before project(), and the copy's check_tree_name.cmake holds that wiring: it
+# configures the real root into trees named for the host and for the other
+# architecture, and as a parent's subproject. The arguments below give each
+# configure the tests, examples, benchmarks and install rules off, and spdlog and
+# nlohmann/json from the sources this build has fetched, so it compiles nothing
+# of the project's and needs no network. The guard's rules are tested in
+# build-tools.
+set(_tree_name_configure_args
+  -DFLYWHEEL_DAG_BUILD_TESTS=OFF
+  -DFLYWHEEL_DAG_BUILD_EXAMPLES=OFF
+  -DFLYWHEEL_DAG_BUILD_BENCHMARKS=OFF
+  -DFLYWHEEL_DAG_INSTALL=OFF
+  -DFETCHCONTENT_FULLY_DISCONNECTED=ON
+  -DFETCHCONTENT_SOURCE_DIR_SPDLOG=${spdlog_SOURCE_DIR}
+  -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON=${nlohmann_json_SOURCE_DIR})
 add_test(NAME test_tree_name
   COMMAND ${CMAKE_COMMAND}
     -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
     -DSCRATCH_DIR=${CMAKE_CURRENT_BINARY_DIR}/tree_name
     -DGENERATOR=${CMAKE_GENERATOR}
-    -DSPDLOG_SOURCE_DIR=${spdlog_SOURCE_DIR}
-    -DNLOHMANN_JSON_SOURCE_DIR=${nlohmann_json_SOURCE_DIR}
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/check_tree_name.cmake)
+    -DRECORD=FLYWHEEL_DAG_TREE_PLATFORM
+    -DKIND=relwithdebinfo
+    -DSANITIZE_OPTION=FLYWHEEL_DAG_SANITIZE
+    "-DCONFIGURE_ARGS=${_tree_name_configure_args}"
+    -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_tree_name.cmake)
 
 # The installed package. These tests are registered wherever the root promises
 # install rules, never from anything the install block itself sets. Everything
@@ -394,15 +404,21 @@ if(_flywheel_dag_top_level AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 # CMakePresets.json names one build tree per kind and platform and says which of
-# them a host can use. The check reads the file with string(JSON) and asks CMake
-# to list the presets for this host. Registered at the top level, where the file
-# means something, and never from anything the file itself decides.
+# them a host can use, and README.md names only those trees. The copy's
+# check_presets.cmake reads the file with string(JSON), holds it to one shape
+# for the kinds below (a sanitizer kind sets its FLYWHEEL_DAG_SANITIZE mode),
+# asks CMake to list the presets for this host, and reads README.md. A new kind
+# is an edit to KINDS as well as to the file. Registered at the top level, where
+# the file means something, and never from anything the file itself decides.
 if(_flywheel_dag_top_level)
   add_test(NAME test_presets
     COMMAND ${CMAKE_COMMAND}
       -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
       -DHOST_SYSTEM_NAME=${CMAKE_HOST_SYSTEM_NAME}
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_presets.cmake)
+      "-DKINDS=relwithdebinfo:RelWithDebInfo;release:Release;debug:Debug;asan:RelWithDebInfo:asan;tsan:RelWithDebInfo:tsan"
+      -DSANITIZE_OPTION=FLYWHEEL_DAG_SANITIZE
+      -DDOCS=README.md
+      -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_presets.cmake)
 endif()
 
 # One CMake floor. The root CMakeLists.txt states it, and every other minimum in
