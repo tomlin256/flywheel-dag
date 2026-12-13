@@ -6,10 +6,11 @@
 #   cmake -DSOURCE_DIR=<source> -DSCRATCH_DIR=<dir> -DGENERATOR=<generator>
 #         -DSPDLOG_SOURCE_DIR=<dir> -DNLOHMANN_JSON_SOURCE_DIR=<dir> -P check_sanitize_option.cmake
 #
-# It configures the real top-level project, as check_tree_name.cmake does, with the tests off, the examples and the benchmarks on
-# (their sources and spdlog's are the units) and the two dependencies taken from sources already on disk, so it needs no network and
-# compiles nothing. Every tree is made in SCRATCH_DIR/build/<name>, and the names claim no platform, so the build-tree guard does not
-# examine them. The generator must write compile_commands.json, which Makefiles and Ninja do.
+# It configures the real top-level project, as test_tree_name does (cmake/shared/checks/check_tree_name.cmake), with the tests off,
+# the examples and the benchmarks on (their sources and spdlog's are the units) and the two dependencies taken from sources already
+# on disk, so it needs no network and compiles nothing. Every tree is made in SCRATCH_DIR/build/<name>, and the names claim no
+# platform, so the build-tree guard does not examine them. The generator must write compile_commands.json, which Makefiles and
+# Ninja do.
 #
 # What it holds, from the compile_commands.json each tree writes:
 #
