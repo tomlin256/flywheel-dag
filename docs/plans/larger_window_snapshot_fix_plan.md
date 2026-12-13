@@ -90,7 +90,8 @@ snapshot (D1).
   `RollingStats` would have to recompute its stats from them at the restore, since the saved stats are the larger
   window's, where flywheel-dag#90 made the restore compute nothing; and `RollingSumNode`'s refusal would be reversed to
   match. A window made smaller under a live snapshot would then restore without a word. The refusal costs the program
-  its start from that snapshot, and with flywheel-dag#100 leaves the graph restored up to the node that refused.
+  its start from that snapshot, and until flywheel-dag#100 is fixed it leaves the graph restored up to the node that
+  refused.
 - **D2. `RollingMinMaxNode` keeps the entries in its window, and refuses nothing.** Its snapshot holds no samples to
   count and not the window it was saved at, so a check could only ask whether an entry is from before the window, and
   that depends on where the window's min and max fell. Over 1,000 seeds of 200 samples drawn uniformly (splitmix64),
@@ -144,6 +145,9 @@ one node's state back:
 | `JsonStoreTests.DelayNodeRefusesASnapshotThatLacksAKey` | the same, for its two keys |
 | `JsonStoreTests.RollingMinMaxRefusesASnapshotThatLacksAKey` | the same, for its five keys |
 | `JsonStoreTests.OutlierGateRefusesASnapshotThatLacksAKey` | the same, for `lastWasOutlier` and the `zscore` sub-bag; the flag stays false |
+
+The 81-case test holds its kinds of sample as function pointers, since a `std::function` that holds an empty lambda is
+not copied (`docs/engine_rules.md`).
 
 The tests run first against the headers as they are, where all nine fail. Measured on the prototype's tests:
 
