@@ -1,6 +1,6 @@
 # Take build-tools v0.4.0: the build-tree guard and the presets and tree-name checks come from the copy
 
-**Status: Approved (2026-12-13)** with build-tools'
+**Status: Done (2026-12-13).** Approved on 2026-12-13 with build-tools'
 [plan platform-guard](https://github.com/tomlin256/build-tools/blob/v0.4.0/docs/plans/platform-guard.md), whose step 6
 this is.
 
@@ -60,4 +60,17 @@ One step, one commit.
 
 ## Outcome
 
-(filled in when the step lands)
+As planned, in `eef49cc`. The copy is build-tools v0.4.0, commit `b679e3e`.
+
+- **Mac** (CMake 4.5.1): relwithdebinfo 144 of 144, with the clang-tidy gate on (LLVM 23.1.7); asan 95 of 95; tsan 94
+  of 94. Each tree lost `test_platform_name` and gained none, and kept `FLYWHEEL_DAG_TREE_PLATFORM` as `macos-arm64`.
+  `test_tree_name`'s 15 cases hold; `test_presets` holds the five kinds on three hosts, and `README.md`.
+- **`ubuntu-dev`** (CMake 4.4.5, GCC 13.3): relwithdebinfo 144 of 144, with the clang-tidy gate on; the benchmark's
+  invariants the same; asan 96 of 96; tsan 94 of 94.
+- **Every tree on disk** passes the copy's guard with its name, record and mode on its own host: the five
+  `macos-arm64` trees on the Mac, the five `linux-arm64` trees in `ubuntu-dev`. The guard refuses each tree of the
+  other host, `relwithdebinfo-linux-x86_64` on both, with its text.
+- **Hand-made changes:** the guard after `project()` (7 of 15 cases) and the guard without its mode (3 of 15) fail
+  `test_tree_name`; a `base` with `cacheVariables` and a `README.md` line that configures `build` fail `test_presets`.
+- `CMakePresets.json` and `README.md` did not change. `CLAUDE.md` is 6464 bytes. The plans of earlier work still name the
+  deleted files, as their records.
