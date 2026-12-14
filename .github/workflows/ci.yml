@@ -52,8 +52,9 @@ jobs:
     # runners' CMake, which Tool versions above prints; test_strict_flags holds
     # the spelling. A compiler warning in this project's own
     # code fails the run too, with no flag here: -Werror is the project's default,
-    # and test_warning_option holds the default and that no workflow names the
-    # option that relaxes it. The dependencies' sources keep their own flags. The
+    # test_warning_option holds the default, and test_workflow_options holds that
+    # no workflow names the option that relaxes it and that the run's tree has it
+    # on. The dependencies' sources keep their own flags. The
     # build type is the preset's: relwithdebinfo is RelWithDebInfo, the project's
     # own default, the configuration consumers get.
     - name: Configure

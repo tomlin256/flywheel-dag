@@ -279,11 +279,17 @@ if(_flywheel_dag_top_level)
     # This project's own targets build with -Wall -Wextra -Wpedantic, and any
     # use of a [[deprecated]] API is an error. Those targets are the tests, the
     # example and the benchmark: they are what compile the engine's headers.
-    # The flags are given to the targets of tests/, examples/ and benchmarks/
-    # alone ("Options for targets" below), so third-party sources are
-    # unaffected. Nothing goes on flywheel_dag's INTERFACE, and a subproject
-    # sets none of this, so a consumer's flags stay its own.
-    # test_warning_flags and test_consumer_subproject hold both halves.
+    # The list is build_tools_get_warning_flags', of
+    # cmake/shared/modules/build_tools_warnings.cmake, a copy of build-tools,
+    # where it is tested; its header has the flags, their order and the
+    # reasons. It gives them to GCC, Clang and Apple's Clang alone (the ids GNU,
+    # Clang and AppleClang, each matched whole), and a compiler that CMake
+    # cannot identify stops the configure there. The flags are given to the
+    # targets of tests/, examples/ and benchmarks/ alone ("Options for targets"
+    # below), so third-party sources are unaffected. Nothing goes on
+    # flywheel_dag's INTERFACE, and a subproject sets none of this, so a
+    # consumer's flags stay its own. test_warning_flags and
+    # test_consumer_subproject hold both halves.
     #
     # FLYWHEEL_DAG_WARNINGS_AS_ERRORS makes every warning an error, and it is on
     # by default, so that every build is as strict as CI's and no workflow has
@@ -292,17 +298,16 @@ if(_flywheel_dag_top_level)
     # tree keeps the value it was made with: a configure with the option off
     # says so, and cmake -UFLYWHEEL_DAG_WARNINGS_AS_ERRORS returns a tree to the
     # default. test_warning_option holds the default, the line, and that the
-    # option reaches neither a dependency, a consumer nor a workflow.
+    # option reaches neither a dependency nor a consumer; test_workflow_options
+    # holds that no workflow names it, and that a run of GitHub Actions has it
+    # on.
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/shared/modules/build_tools_warnings.cmake)
     option(FLYWHEEL_DAG_WARNINGS_AS_ERRORS
            "Make every compiler warning an error in this project's own targets" ON)
-    set(_flywheel_dag_warning_flags "")
-    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        set(_flywheel_dag_warning_flags -Wall -Wextra -Wpedantic -Werror=deprecated-declarations)
-        if(FLYWHEEL_DAG_WARNINGS_AS_ERRORS)
-            list(APPEND _flywheel_dag_warning_flags -Werror)
-        else()
-            message(STATUS "flywheel-dag: warnings are not errors in this tree (FLYWHEEL_DAG_WARNINGS_AS_ERRORS is OFF)")
-        endif()
+    build_tools_get_warning_flags(_flywheel_dag_warning_flags "${CMAKE_CXX_COMPILER_ID}"
+                                  "${FLYWHEEL_DAG_WARNINGS_AS_ERRORS}")
+    if(NOT FLYWHEEL_DAG_WARNINGS_AS_ERRORS)
+        message(STATUS "flywheel-dag: warnings are not errors in this tree (FLYWHEEL_DAG_WARNINGS_AS_ERRORS is OFF)")
     endif()
 endif()
 
