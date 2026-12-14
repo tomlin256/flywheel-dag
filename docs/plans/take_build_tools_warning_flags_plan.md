@@ -59,4 +59,26 @@ One step, one commit.
 
 ## Outcome
 
-(filled in when the step lands)
+As planned, in `e713461`, with one change to a parameter. The copy is build-tools v0.5.0, commit `68a8a2f`.
+
+- **Mac** (CMake 4.5.1, AppleClang 21.0.0): relwithdebinfo 145 of 145, with the clang-tidy gate on (LLVM 23.1.7);
+  release 93 of 93; debug 93 of 93; asan 96 of 96; tsan 95 of 95. Each tree gained `test_workflow_options` and lost
+  none. Every tree's `compile_commands.json` is byte for byte the one before the step: 68, 68, 68, 70 and 69 entries.
+- **`ubuntu-dev`** (CMake 4.4.5, GCC 13.3): relwithdebinfo 145 of 145, with the clang-tidy gate on; the benchmark's
+  invariants the same; asan 97 of 97; tsan 95 of 95.
+- **The copy's scan** reads 57 of the project's units in relwithdebinfo, release and debug (49 under `tests`, 4 each
+  under `examples` and `benchmarks`), 59 in asan and 58 in tsan, each with the five flags, and 11 of the dependencies',
+  with neither `-Wpedantic` nor `-Werror=deprecated-declarations`.
+- **Hand-made changes:** the flags given to `tests` alone, and a `-Wno-unused-parameter` given to the tests' targets,
+  fail `test_warning_flags`, naming the examples' and benchmarks' units and 48 of the tests', and fail
+  `test_warning_option`; `-DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=OFF` on `ci.yml`'s configure line fails
+  `test_workflow_options`, naming the line, and so does a tree with the option off run with `GITHUB_ACTIONS=true`, which
+  passes without it.
+- **`WARNINGS_AS_ERRORS` is `ON` or `OFF`,** the option's value as `if()` reads it: the copy's scan refuses an empty
+  value as not set, where the root and the copy's module read it as false
+  ([build-tools#11](https://github.com/tomlin256/build-tools/issues/11)). A tree configured with
+  `-DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=` passes `test_warning_flags`.
+- The line that a tree with the option off prints is printed for any compiler, and a compiler that CMake cannot
+  identify stops the configure, where before it got no flags. `test_strict_configure` keeps its match of ids that hold
+  `GNU` or `Clang`. `README.md` and `CLAUDE.md` did not change; `CLAUDE.md` is 6464 bytes. The plans of earlier work
+  still name the deleted check, as their records.
