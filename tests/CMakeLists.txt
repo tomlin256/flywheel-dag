@@ -192,30 +192,50 @@ if(FLYWHEEL_DAG_INSTALL)
     TIMEOUT 600)
 endif()
 
-# The warning flags reach every translation unit of this project and none of
-# its dependencies'. Registered wherever the root CMakeLists.txt promises the
-# flags (the top level, GCC or Clang), never from anything the code that sets
-# them decides: a slip there must fail this test, not unregister it. The check
-# reads compile_commands.json, which only the Makefile and Ninja generators
-# write.
-if(_flywheel_dag_top_level AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
+# The warning flags reach every translation unit of this project and none of its dependencies'. The scan is build-tools'
+# (cmake/shared/checks/check_warning_flags.cmake), where its cases are tested, and it takes the flags from the copy's
+# build_tools_get_warning_flags, which the root calls; its header has the rules. Every unit of this project carries every flag,
+# -Werror exactly where FLYWHEEL_DAG_WARNINGS_AS_ERRORS is on, and nothing that undoes one, and no unit of a dependency carries
+# -Wpedantic or -Werror=deprecated-declarations. Each of DIRECTORIES, those of tests/, examples/ and benchmarks/ that the tree
+# builds, holds a unit of this project, and the scan reads at least MIN_UNITS of them, 20, well under what a tree holds.
+# Registered wherever the root CMakeLists.txt promises the flags (the top level, for the ids GNU, Clang and AppleClang), never
+# from anything the code that sets them decides: a slip there must fail this test, not unregister it. The scan reads
+# compile_commands.json, which only the Makefile and Ninja generators write.
+if(_flywheel_dag_top_level AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$"
    AND (CMAKE_GENERATOR MATCHES "Makefiles" OR CMAKE_GENERATOR STREQUAL "Ninja"))
+  set(_warning_directories tests)
+  if(FLYWHEEL_DAG_BUILD_EXAMPLES)
+    list(APPEND _warning_directories examples)
+  endif()
+  if(FLYWHEEL_DAG_BUILD_BENCHMARKS)
+    list(APPEND _warning_directories benchmarks)
+  endif()
+  # The option's value as if() reads it, as the copy's module reads the value that the root gives it: ON or OFF, so that an empty
+  # value, which is false there, is not one that the scan refuses as not set.
+  set(_warnings_as_errors OFF)
+  if(FLYWHEEL_DAG_WARNINGS_AS_ERRORS)
+    set(_warnings_as_errors ON)
+  endif()
   add_test(NAME test_warning_flags
     COMMAND ${CMAKE_COMMAND}
-      -DCOMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json
-      -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
       -DBINARY_DIR=${CMAKE_BINARY_DIR}
-      -DWARNINGS_AS_ERRORS=${FLYWHEEL_DAG_WARNINGS_AS_ERRORS}
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_warning_flags.cmake)
+      -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+      -DCOMPILER_ID=${CMAKE_CXX_COMPILER_ID}
+      -DWARNINGS_AS_ERRORS=${_warnings_as_errors}
+      "-DDIRECTORIES=${_warning_directories}"
+      -DMIN_UNITS=20
+      -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_warning_flags.cmake)
 endif()
 
 # -Werror is the default. test_warning_flags reads the running tree, and a tree keeps the value of an option that it was once
 # given, so nothing there notices what the default is. The check configures the real root offline into scratch trees, with no
-# option and with the option off, and a parent project that pulls the engine in, and reads each tree's compile_commands.json
-# and cache: with no option every unit of this project has -Werror and no dependency's has, with the option off none has and
-# the configure says so, and a parent's units and cache are left alone. It also reads the workflows, none of which may name
-# the option, so that CI tests the default. It compiles nothing and needs no network. Registered as test_warning_flags is.
-if(_flywheel_dag_top_level AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
+# option and with the option off, and a parent project that pulls the engine in, and runs build-tools' scan over each tree's
+# compile_commands.json, a tree of the root as test_warning_flags runs it and the parent's in the scan's mode for a parent's
+# tree: with no option every unit of this project has -Werror, with the option off none has, and in a parent's tree neither the
+# parent's own unit nor this project's has a flag of the list. It reads each tree's cache and configure output too: the option
+# holds the value of the case, the flags are not in the cache, a configure with the option off says so, and a parent's cache is
+# left alone. It compiles nothing and needs no network. Registered as test_warning_flags is.
+if(_flywheel_dag_top_level AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$"
    AND (CMAKE_GENERATOR MATCHES "Makefiles" OR CMAKE_GENERATOR STREQUAL "Ninja"))
   add_test(NAME test_warning_option
     COMMAND ${CMAKE_COMMAND}
@@ -223,10 +243,25 @@ if(_flywheel_dag_top_level AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
       -DSCRATCH_DIR=${CMAKE_CURRENT_BINARY_DIR}/warning_option
       -DGENERATOR=${CMAKE_GENERATOR}
       -DCXX=${CMAKE_CXX_COMPILER}
+      -DCOMPILER_ID=${CMAKE_CXX_COMPILER_ID}
       -DSPDLOG_SOURCE_DIR=${spdlog_SOURCE_DIR}
       -DNLOHMANN_JSON_SOURCE_DIR=${nlohmann_json_SOURCE_DIR}
       -DGOOGLETEST_SOURCE_DIR=${googletest_SOURCE_DIR}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/check_warning_option.cmake)
+endif()
+
+# CI builds and tests what the default builds. No workflow, nor a local action that one uses, names
+# FLYWHEEL_DAG_WARNINGS_AS_ERRORS outside a YAML comment, so that no leg turns -Werror off, and in a run of GitHub Actions,
+# which sets GITHUB_ACTIONS=true, the running tree's cache has the option on: that holds the routes that name no option on a
+# line, as a repository variable or a script. The check is build-tools' (cmake/shared/checks/check_workflow_options.cmake), where
+# its cases are tested. Registered at the top level, where the checkout it reads is the engine's and the cache holds the option.
+if(_flywheel_dag_top_level)
+  add_test(NAME test_workflow_options
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+      -DOPTIONS=FLYWHEEL_DAG_WARNINGS_AS_ERRORS
+      -DBINARY_DIR=${CMAKE_BINARY_DIR}
+      -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_workflow_options.cmake)
 endif()
 
 # The option reaches the units. The check configures the real root offline into scratch trees, with no option and with each mode, and
@@ -485,7 +520,8 @@ endif()
 # root's demotion makes of them, and none may be for a file of this project. With no flags the configure says nothing about the
 # category. A parent project that pulls the engine in and then fetches a dependency of its own that makes the same call must still get
 # the error, since only the top level demotes. Before 4.5 it is skipped and says so. It compiles nothing and needs no network.
-# Registered as test_warning_option is, which also configures the real root.
+# Registered at the top level, under the Makefile and Ninja generators, for an id that holds GNU or Clang: it configures the
+# real root, as test_warning_option does.
 if(_flywheel_dag_top_level AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
    AND (CMAKE_GENERATOR MATCHES "Makefiles" OR CMAKE_GENERATOR STREQUAL "Ninja"))
   add_test(NAME test_strict_configure

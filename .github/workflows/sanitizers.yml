@@ -93,8 +93,8 @@ jobs:
     # -Werror=author -Werror=deprecated: any CMake author or deprecation warning fails the run, as in ci.yml;
     # test_strict_flags holds the spelling, and test_ci_sanitizers that this line carries them.
     # A compiler warning in this project's own code fails it too, with no flag here: -Werror is the project's default, and
-    # test_warning_option holds that no workflow names the option that relaxes it. The build type and the mode are the
-    # preset's, and nothing here sets them.
+    # test_workflow_options holds that no workflow names the option that relaxes it and that the run's tree has it on. The
+    # build type and the mode are the preset's, and nothing here sets them.
     - name: Configure
       run: cmake --preset ${{ env.PRESET }} -Werror=author -Werror=deprecated
 
