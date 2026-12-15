@@ -25,9 +25,9 @@ Measured at `7d5e656` with Apple clang 21, and on a prototype of flywheel-dag#88
 derive `StatefulNodeBase`, and the four templates at `int` as well as at `double` (18 rows), takes 20 samples and is
 saved to a `JsonFileStateStore`. The snapshot is changed and restored into a node of the same class that has taken
 samples of its own, beside a twin that is never restored, and the two are compared by the snapshot each then saves and
-by their next value. Rerun on a prototype of flywheel-dag#88's and #98's fixes, the three tables below and the
-in-memory figures come out the same. flywheel-dag#98's fix changes only the ticks a `RollingMinMaxNode` saves, and so
-the state a restored one saves and what one given `maxDeq.ticks` of `[2.5]` gives next, and the `warm` of a
+by their next value. Rerun on a prototype of flywheel-dag#88's and flywheel-dag#98's fixes, the three tables below and
+the in-memory figures come out the same. flywheel-dag#98's fix changes only the ticks a `RollingMinMaxNode` saves, and
+so the state a restored one saves and what one given `maxDeq.ticks` of `[2.5]` gives next, and the `warm` of a
 `DelayNode` restored with fewer samples than its delay.
 
 **A key that is absent.** Of the 51 keys and sub-bags, each dropped in turn, every restore throws `std::runtime_error`
@@ -103,11 +103,11 @@ thing changed, and runs 60 more pushes beside its twin. At `7d5e656`, and the sa
 **A 64-bit node's own greatest value.** A node at an integral type saves `static_cast<double>` of each value it holds. A
 double holds every value of a type of up to 53 bits, but `std::int64_t`'s greatest, 2^63 − 1, only rounded to 2^63,
 and `std::uint64_t`'s to 2^64, neither of which the type holds, and the restore's `static_cast<T>` of them is undefined.
-Measured on a prototype of flywheel-dag#88's and #98's fixes: the four templates at `std::int64_t`, holding the
-type's greatest value, saved to a `JsonFileStateStore` and restored into a node of their own. UBSan reports the
+Measured on a prototype of flywheel-dag#88's and flywheel-dag#98's fixes: the four templates at `std::int64_t`, holding
+the type's greatest value, saved to a `JsonFileStateStore` and restored into a node of their own. UBSan reports the
 conversion of 9.22337e+18 in each of the four restores. Apple clang on arm64 converts it to the greatest value, so the
-node restores what it saved; x86-64's conversion gives the least (read from the instruction's definition, not
-measured). Above 2^53 a 64-bit value is rounded when it is saved, which is flywheel-dag#103.
+node restores what it saved; x86-64's conversion gives the least (read from the instruction's definition, not measured).
+Above 2^53 a 64-bit value is rounded when it is saved, which is flywheel-dag#103.
 
 **A `RollingMinMaxNode` tick near 2^64.** A push evicts an entry once `idx + window <= tick`, and flywheel-dag#88's
 restore keeps an entry while `idx + max(window, 1) >= tick`: near 2^64 both sums wrap. flywheel-dag#98's save writes a
@@ -183,12 +183,12 @@ tested too.
 `bench_hot_path` runs; a snapshot of the right types that the node could have saved, which restores as before, `3.0`
 for a count included.
 
-A prototype on a scratch copy of the headers, flywheel-dag#88's and #98's fixes included, with the tests of Steps 1
-to 3 on scratch copies of `tests/test_json_state_store.cpp` and a new `tests/stateful_node_rows.hpp`:
+A prototype on a scratch copy of the headers, flywheel-dag#88's and flywheel-dag#98's fixes included, with the tests of
+Steps 1 to 3 on scratch copies of `tests/test_json_state_store.cpp` and a new `tests/stateful_node_rows.hpp`:
 
-- The 12 new tests fail on flywheel-dag#88's and #98's fixes, but for `AnIntegerNodeTakesBackWhatItSaves`, which fails
-  there under UBSan alone, and pass with this one; the 27 tests already in the suite pass with both. Each step's tests
-  fail on the step before it (the tables in Steps 1 to 3).
+- The 12 new tests fail on flywheel-dag#88's and flywheel-dag#98's fixes, but for `AnIntegerNodeTakesBackWhatItSaves`,
+  which fails there under UBSan alone, and pass with this one; the 27 tests already in the suite pass with both. Each
+  step's tests fail on the step before it (the tables in Steps 1 to 3).
 - The dropped-key survey: each of the 51 cases throws `std::runtime_error` naming the node, and none changes it. The
   type survey: 270 of the 332 throw `std::runtime_error` naming the node, and none changes it, the 9 of D6 among them;
   the other 62 restore.
@@ -221,7 +221,7 @@ three sessions' medians of 5 restores (six sessions for the mixed graph, whose m
 with the two builds alternating in each session; Apple clang 21, `-O2`. The 5 restores of one session spread over 1.5
 to 8.6 ms in memory, but for one session with a restore of 52.9 ms, and over 5.6 to 23.8 ms in JSON.
 
-| Graph | Store | flywheel-dag#88's and #98's fixes | With this plan |
+| Graph | Store | flywheel-dag#88's and flywheel-dag#98's fixes | With this plan |
 |---|---|---|---|
 | `RollingStats`, named `n0` to `n9999` | `InMemoryStateStore` | 15.9 ms | 16.2 ms |
 | | `JsonFileStateStore` | 1,349.8 ms | 1,353.7 ms |
@@ -363,7 +363,7 @@ reads the code from that line to the first closing brace in column 0. `tests/CMa
 rows, and fails on a copy without the `EWMATickRateNode` row: `inline std::vector<StatefulNodeRow> everyStatefulNode()
 does not build 1 of the 14 classes that derive StatefulNodeBase: EWMATickRateNode`.
 
-Measured on the prototype, against flywheel-dag#88's and #98's fixes:
+Measured on the prototype, against flywheel-dag#88's and flywheel-dag#98's fixes:
 
 | Test | Fails before the fix with |
 |---|---|
@@ -392,10 +392,10 @@ Then the fix.
 | `WindowNode<T>`: the samples converted with `static_cast` | as the top double converted: under UBSan alone |
 | `check_stateful_node_list.cmake`: `OPENER` ignored | `test_stateful_restore_list`: `found no TEST(StatefulDiscovery, CastWorksOnEveryStatefulNodeType) in` the rows' header |
 
-**Done when:** against flywheel-dag#88's and #98's fixes the new tests fail as in the first table, the round-trip test
-under UBSan, and the rest pass; with the fix all pass, and the suite runs clean under UBSan; each hand-made change fails
-the tests in its row that exist by this step, and the control none; the full build prints no warning and `ctest`
-passes, `test_stateful_restore_list`, `test_stateful_node_list` and `test_comment_refs` included;
+**Done when:** against flywheel-dag#88's and flywheel-dag#98's fixes the new tests fail as in the first table, the
+round-trip test under UBSan, and the rest pass; with the fix all pass, and the suite runs clean under UBSan; each
+hand-made change fails the tests in its row that exist by this step, and the control none; the full build prints no
+warning and `ctest` passes, `test_stateful_restore_list`, `test_stateful_node_list` and `test_comment_refs` included;
 `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt`.
 
 Commit: `fix: read every key first, name the node in an absent key's error, and take back a node's greatest value`.
