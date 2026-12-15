@@ -1,7 +1,8 @@
 # The checks the editor's clangd shows and the clang_tidy_ tests hold the code to. This is the only
-# list: .clangd carries none. The tool is one LLVM major everywhere, and clang_tidy_version holds it
-# (cmake/flywheel_dag_clang_tidy.cmake). WarningsAsErrors is not here: clangd would report every hint as an error. The tests pass
-# --warnings-as-errors=* themselves.
+# list: .clangd carries none, and every clang_tidy_ run names this file by --config-file. The tool is one LLVM major
+# everywhere, and clang_tidy_version holds it to _flywheel_dag_llvm_major, in the root CMakeLists.txt. WarningsAsErrors is not
+# here: clangd would report every hint as an error. The tests pass --warnings-as-errors=* themselves. test_clang_tidy_config
+# holds this file and .clangd to what the gate needs (cmake/shared/checks/check_clang_tidy_config.cmake, a copy of build-tools).
 Checks: >-
   -*,
   bugprone-*,
@@ -11,8 +12,11 @@ Checks: >-
   cppcoreguidelines-pro-type-member-init
 
 # This project's own code, the engine's headers included, and not spdlog, nlohmann/json, googletest or the SDK,
-# whose findings are not ours. It is matched against the path of each header; the dependencies sit under _deps.
+# whose findings are not ours. Both are matched against the path of each header, which is checked where the filter
+# matches and the exclusion does not. The dependencies sit under _deps, and the exclusion keeps their headers out even
+# below a directory that the filter admits, as a dependency's tests/ is.
 HeaderFilterRegex: '/(include/flywheel|tests|examples|benchmarks)/'
+ExcludeHeaderFilterRegex: '/_deps/'
 
 CheckOptions:
   # A positive literal shift count (x >> 30) is not a signed operand. A signed variable still is one.

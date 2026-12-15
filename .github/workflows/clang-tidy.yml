@@ -1,5 +1,6 @@
 # clang-tidy over this project's own sources, as a workflow of its own. The tests are the clang_tidy_ ones that
-# FLYWHEEL_DAG_CLANG_TIDY registers (cmake/flywheel_dag_clang_tidy.cmake).
+# FLYWHEEL_DAG_CLANG_TIDY registers (build_tools_add_clang_tidy_tests, of cmake/shared/modules/build_tools_clang_tidy.cmake, a
+# copy of build-tools).
 #
 # What it runs. Nothing is built: clang-tidy reads <tree>/compile_commands.json, so each leg configures a tree with the gate on
 # and runs the tests whose names begin clang_tidy_: one per translation unit that a target of the project compiles, through which
@@ -11,8 +12,9 @@
 # A workflow of its own, so that a red lint run cannot mask whether the build in ci.yml is green. It has no cache and no
 # concurrency group: nothing is built, and every push keeps its own result, so a red one names its commit.
 #
-# The LLVM major is written once, in the env below, and test_ci_clang_tidy holds it to the number beside the gate's registration
-# in cmake/flywheel_dag_clang_tidy.cmake; clang_tidy_version fails a run on any other major. On Ubuntu the tool comes from
+# The LLVM major is written once, in the env below, and test_ci_clang_tidy holds it to the major that the root CMakeLists.txt
+# registers the gate with, _flywheel_dag_llvm_major, and the rest of this file to what a run needs (the copy's
+# cmake/shared/checks/check_clang_tidy_workflow.cmake); clang_tidy_version fails a run on any other major. On Ubuntu the tool comes from
 # apt.llvm.org, the LLVM project's own apt repository, one per major and Ubuntu codename. Its signing key is checked against the
 # fingerprint LLVM publishes before apt is told to trust it, and if the repository has no source for a new codename, apt-get
 # update fails and there is no fallback to another major. On macOS the tool is Homebrew's llvm, keg-only and the latest major: when that moves past

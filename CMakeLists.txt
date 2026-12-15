@@ -75,27 +75,28 @@ option(FLYWHEEL_DAG_BUILD_EXAMPLES   "Build the examples"                       
 option(FLYWHEEL_DAG_BUILD_BENCHMARKS "Add the benchmarks, which build on demand"          ${_flywheel_dag_top_level})
 option(FLYWHEEL_DAG_INSTALL          "Generate the install rules and the package config" ${_flywheel_dag_top_level})
 
-# clang-tidy as a gate (cmake/flywheel_dag_clang_tidy.cmake registers the tests, at the end of this file). FLYWHEEL_DAG_CLANG_TIDY
-# names the tool that holds this project's own sources to .clang-tidy: a command on PATH, or a path. Empty, the default, leaves the
-# clang_tidy_ tests out. A tool that was asked for and cannot be run is an error here, never a gate that is silently
-# absent. FLYWHEEL_DAG_CLANG_TIDY_ARGS is a list of extra arguments for every run.
+# clang-tidy as a gate, registered at the end of this file. FLYWHEEL_DAG_CLANG_TIDY names the tool that holds this project's own
+# sources to .clang-tidy: a command on PATH, or a path. Empty, the default, leaves the clang_tidy_ tests out, and no other value
+# does: OFF, a true value, a tool that this host cannot run, a tool under a generator that writes no compile database of one
+# configuration (a Makefiles generator and Ninja do), and a tool with the tests off, since the clang_tidy_ tests are registered with
+# the tests, are each an error here, never a gate that is silently absent. FLYWHEEL_DAG_CLANG_TIDY_ARGS is a list of extra arguments
+# for every run. The gate is build_tools_get_clang_tidy and build_tools_add_clang_tidy_tests, of
+# cmake/shared/modules/build_tools_clang_tidy.cmake, a copy of build-tools, where they are tested; its header has the rules. The tool
+# is resolved here, at the top level and before the first fetch, so that a refusal needs no network; a subproject never reads the
+# option. _flywheel_dag_llvm_major is the tool's LLVM major, the one place in CMake that writes it: clang_tidy_version holds the tool
+# to it, and test_ci_clang_tidy the workflow's LLVM_MAJOR. test_clang_tidy_wiring holds the refusals and the subproject.
 set(FLYWHEEL_DAG_CLANG_TIDY "" CACHE STRING
     "clang-tidy command that holds the project's sources to .clang-tidy; empty leaves the clang_tidy_ tests out")
 set(FLYWHEEL_DAG_CLANG_TIDY_ARGS "" CACHE STRING "Extra arguments for every clang-tidy run, a list")
-if(_flywheel_dag_top_level AND FLYWHEEL_DAG_CLANG_TIDY)
-    if(NOT FLYWHEEL_DAG_BUILD_TESTS)
+set(_flywheel_dag_llvm_major 23)
+set(_flywheel_dag_clang_tidy "")
+if(_flywheel_dag_top_level)
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/shared/modules/build_tools_clang_tidy.cmake)
+    build_tools_get_clang_tidy(_flywheel_dag_clang_tidy REQUESTED "${FLYWHEEL_DAG_CLANG_TIDY}" GENERATOR "${CMAKE_GENERATOR}"
+                               OPTION_NAME FLYWHEEL_DAG_CLANG_TIDY)
+    if(NOT "${_flywheel_dag_clang_tidy}" STREQUAL "" AND NOT FLYWHEEL_DAG_BUILD_TESTS)
         message(FATAL_ERROR "FLYWHEEL_DAG_CLANG_TIDY is set, and the clang_tidy_ tests are registered with the "
                             "tests: turn FLYWHEEL_DAG_BUILD_TESTS on")
-    endif()
-    # The tests read compile_commands.json, which only these generators write.
-    if(NOT CMAKE_GENERATOR MATCHES "Makefiles|Ninja")
-        message(FATAL_ERROR "FLYWHEEL_DAG_CLANG_TIDY needs a generator that writes compile_commands.json "
-                            "(Makefiles or Ninja), not ${CMAKE_GENERATOR}")
-    endif()
-    find_program(_flywheel_dag_clang_tidy NAMES ${FLYWHEEL_DAG_CLANG_TIDY} NO_CACHE)
-    if(NOT _flywheel_dag_clang_tidy)
-        message(FATAL_ERROR "FLYWHEEL_DAG_CLANG_TIDY=${FLYWHEEL_DAG_CLANG_TIDY} is not a command or a path "
-                            "this host can run")
     endif()
 endif()
 
@@ -353,13 +354,41 @@ endif()
 # The clang-tidy gate. Its units are the sources of the targets made above:
 # the tests', the examples' and the benchmarks'. So it is registered here,
 # after the last add_subdirectory, and a target made below this line is a unit
-# that nothing registered (clang_tidy_units fails on it). The gate also compiles
-# each of the engine's headers alone, which needs the include directories of the
-# two libraries they include. test_clang_tidy_wiring holds this wiring.
+# that nothing registered (clang_tidy_units fails on it, and
+# test_clang_tidy_config on a call before an add_subdirectory).
+# build_tools_add_clang_tidy_tests, of the copy, registers a test for each unit,
+# named by its path (tests/test_dag.cpp is clang_tidy_tests_test_dag), and the
+# six that show the gate bites; the own header's canary goes below include/ at
+# flywheel, the engine's headers' directory. The sanitizer canaries, in
+# tests/sanitizer_canary, are left out: their defects are deliberate. The call
+# is made where the tests are on, since the gate's tests are registered with
+# them (a tool with the tests off is refused above) and EXCLUDE must name a
+# directory that exists; with an empty tool it registers nothing and still
+# checks the call. clang_tidy_headers_alone is this project's own: it compiles
+# each of the engine's headers alone, with a unit's arguments, which ARGS_OUT
+# gives, and the include directories of the two libraries they include.
+# test_clang_tidy_wiring holds this wiring, and test_strict_configure configures
+# a copy of this file with the tests off and no tests/ directory to read.
 # ─────────────────────────────────────────────────────────────────────────────
-if(_flywheel_dag_clang_tidy)
-    include(${CMAKE_CURRENT_LIST_DIR}/cmake/flywheel_dag_clang_tidy.cmake)
-    flywheel_dag_clang_tidy_add_tests("${_flywheel_dag_clang_tidy}" "${CMAKE_CURRENT_LIST_DIR}"
-                                      "${FLYWHEEL_DAG_CLANG_TIDY_ARGS}"
-                                      "${spdlog_SOURCE_DIR}/include;${nlohmann_json_SOURCE_DIR}/include")
+if(_flywheel_dag_top_level AND FLYWHEEL_DAG_BUILD_TESTS)
+    build_tools_add_clang_tidy_tests(TOOL "${_flywheel_dag_clang_tidy}" MAJOR ${_flywheel_dag_llvm_major}
+                                     OWN_HEADER_DIR flywheel ARGS ${FLYWHEEL_DAG_CLANG_TIDY_ARGS}
+                                     EXCLUDE tests/sanitizer_canary RESERVE clang_tidy_headers_alone
+                                     ARGS_OUT _flywheel_dag_clang_tidy_args)
+    if(NOT "${_flywheel_dag_clang_tidy}" STREQUAL "")
+        # The arguments and the directories go to the script bar-separated, one argument each. On an Apple host the script is told
+        # the tool's major, and stops unless the units met the libc++ of that LLVM: the SDK's is another, and may hide what this is
+        # for.
+        string(REPLACE ";" "|" _flywheel_dag_alone_args "${_flywheel_dag_clang_tidy_args}")
+        set(_flywheel_dag_alone_library "")
+        if(APPLE)
+            set(_flywheel_dag_alone_library -DLIBCXX_MAJOR=${_flywheel_dag_llvm_major})
+        endif()
+        add_test(NAME clang_tidy_headers_alone
+            COMMAND ${CMAKE_COMMAND} -DCLANG_TIDY=${_flywheel_dag_clang_tidy} "-DCLANG_TIDY_ARGS=${_flywheel_dag_alone_args}"
+                    -DINCLUDE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/include
+                    "-DDEPENDENCY_INCLUDE_DIRS=${spdlog_SOURCE_DIR}/include|${nlohmann_json_SOURCE_DIR}/include"
+                    -DWORK_DIR=${PROJECT_BINARY_DIR}/clang_tidy_headers_alone ${_flywheel_dag_alone_library}
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_headers_alone.cmake)
+    endif()
 endif()
