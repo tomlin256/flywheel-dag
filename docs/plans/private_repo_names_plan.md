@@ -1,6 +1,6 @@
 # Reword the text that names a private repository
 
-**Status: Proposed (2026-12-15).**
+**Status: Approved (2026-12-15).**
 
 Closes [flywheel-dag#110](https://github.com/tomlin256/flywheel-dag/issues/110).
 

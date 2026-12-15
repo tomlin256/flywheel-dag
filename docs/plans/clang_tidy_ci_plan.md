@@ -461,8 +461,8 @@ notes on running clang-tidy by hand and on where the editor's clangd comes from 
   - The 5 `bugprone-throwing-static-initialization` sites are the macOS SDK's alone (glibc declares `std::acos` and
     `std::exp` `noexcept`, the SDK does not), so the macOS leg is their only gate. Nothing on Ubuntu was missing from
     the Mac's list.
-- **Outside this repository.** The `ubuntu-dev` image has `clang-tidy-23` (docker-ubuntu#5, closed; its plan 005, its
-  suite green twice, three hand-made changes failing as stated). Homebrew's `llvm` 23.1.4 is on the Mac with `clangd`
+- **Outside this repository.** The `ubuntu-dev` image has `clang-tidy-23`, added in the image's own repository with its
+  suite green twice and three hand-made changes failing as stated. Homebrew's `llvm` 23.1.4 is on the Mac with `clangd`
   and `clang-tidy` linked into `/opt/homebrew/bin`, so the next Claude Code session starts clangd 23.
 - **Released, and the container recreated (2026-11-04).** You asked for both after the plan was done. v1.0.1 is
   `cebd14b` (`build: release v1.0.1`), tagged and published at
