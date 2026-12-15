@@ -1,50 +1,49 @@
-# check_clang_tidy_wiring.cmake — test_clang_tidy_wiring: the clang-tidy gate is registered for the units that the targets compile, and
-# for no other file.
+# check_clang_tidy_wiring.cmake — test_clang_tidy_wiring: the root registers the clang-tidy gate for the units that its targets
+# compile and for no other file, refuses a tool that it cannot run and a tool with the tests off, and leaves the gate to the top
+# level.
 #
 # Run by ctest as
 #
-#   cmake -DSOURCE_DIR=<source> -DSCRATCH_DIR=<dir> -DGENERATOR=<generator> -DSPDLOG_SOURCE_DIR=<dir>
+#   cmake -DSOURCE_DIR=<source> -DSCRATCH_DIR=<dir> -DGENERATOR=<generator> -DMAJOR=<n> -DSPDLOG_SOURCE_DIR=<dir>
 #         -DNLOHMANN_JSON_SOURCE_DIR=<dir> -DGOOGLETEST_SOURCE_DIR=<dir> -P check_clang_tidy_wiring.cmake
 #
-# SOURCE_DIR is the checkout whose root, module and script are under test: a hand-made change to a copy of any of them is passed here,
-# and must fail the case that names it. SCRATCH_DIR holds the trees and is emptied first. Each case configures a tree and asks it for
-# its tests with `ctest --show-only=json-v1`. The tool is sh, which a test lists and nothing runs, so no clang-tidy is needed; nothing
-# is compiled; the dependencies come from sources already on disk, so no network is needed. There are two kinds of tree:
+# SOURCE_DIR is the checkout whose root is under test: a hand-made change to a copy of it is passed here, and must fail the case that
+# names it. MAJOR is the LLVM major that the root registers the gate with. SCRATCH_DIR holds the trees and is emptied first. The gate
+# is build_tools_add_clang_tidy_tests, of the copy of build-tools in cmake/shared/, whose walk of the targets, units check and
+# canaries build-tools tests over stub projects; this holds the root's use of it. The tool is sh, which a test lists and nothing
+# runs, so no clang-tidy is needed; nothing is compiled; the dependencies come from sources already on disk, so no network is needed.
+# There are three kinds of case:
 #
-#   - A stub project laid out like a checkout (the module, the script and the canary fixtures, copied), with a target of every kind
-#     the gate reads and a source of every kind it must not: a unit in a subdirectory two levels down, one compiled by two targets,
-#     a .cc, a name with a dot in it; a generated source, one that only a custom target lists, one under a _deps and one outside the
-#     root. Two variants of it break a rule that clang_tidy_units exists to notice: a target made after the registration call, and a
-#     source inside a generator expression.
-#   - The real root, in the four combinations of the examples and the benchmarks. The expected units come from the checkout and not
-#     from the module: every .cpp directly in tests/, and in examples/ and benchmarks/ when their option is on. A .cpp there that no
-#     target compiles is expected and not registered, so it fails here, naming the file.
-#
-# For each tree the checks are the names of the gate's tests (the units, and version, checks, units, the three canaries and
-# headers_alone), the command of each unit's test, and the command and the properties of the others.
+#   - The real root, in the four combinations of the examples and the benchmarks, each tree asked for its tests with
+#     `ctest --show-only=json-v1`. The expected units come from the checkout and not from the copy: every .cpp directly in tests/,
+#     and in examples/ and benchmarks/ when their option is on, each a test named by its path below the root. A .cpp there that no
+#     target compiles is expected and not registered, so it fails here, naming the file. The checks are the names of the gate's
+#     tests (the units, the copy's six and clang_tidy_headers_alone), the command of each unit's test, the command and the
+#     properties of the others, the canaries laid out under the tree, and that clang_tidy_units passes.
+#   - The real root with a tool that is not there, and with a tool and the tests off. Each is refused, naming the options, before
+#     anything is fetched: the configure is offline and given no dependency's sources, so a root that went on to fetch would fail
+#     there, with another message.
+#   - The real root as a parent's subproject, with a tool that is not there: it configures, and registers no clang_tidy_ test.
 
 cmake_minimum_required(VERSION 4.0)
 
-foreach(var IN ITEMS SOURCE_DIR SCRATCH_DIR GENERATOR SPDLOG_SOURCE_DIR NLOHMANN_JSON_SOURCE_DIR GOOGLETEST_SOURCE_DIR)
+foreach(var IN ITEMS SOURCE_DIR SCRATCH_DIR GENERATOR MAJOR SPDLOG_SOURCE_DIR NLOHMANN_JSON_SOURCE_DIR GOOGLETEST_SOURCE_DIR)
     if(NOT ${var})
-        message(FATAL_ERROR "usage: cmake -DSOURCE_DIR=<dir> -DSCRATCH_DIR=<dir> -DGENERATOR=<name> -DSPDLOG_SOURCE_DIR=<dir> "
-                            "-DNLOHMANN_JSON_SOURCE_DIR=<dir> -DGOOGLETEST_SOURCE_DIR=<dir> -P check_clang_tidy_wiring.cmake")
+        message(FATAL_ERROR "usage: cmake -DSOURCE_DIR=<dir> -DSCRATCH_DIR=<dir> -DGENERATOR=<name> -DMAJOR=<n> "
+                            "-DSPDLOG_SOURCE_DIR=<dir> -DNLOHMANN_JSON_SOURCE_DIR=<dir> -DGOOGLETEST_SOURCE_DIR=<dir> "
+                            "-P check_clang_tidy_wiring.cmake")
     endif()
 endforeach()
-set(module "${SOURCE_DIR}/cmake/flywheel_dag_clang_tidy.cmake")
-set(script "${SOURCE_DIR}/tests/check_clang_tidy_units.cmake")
-set(canaries "${SOURCE_DIR}/tests/clang_tidy_canary")
-set(canary_files canary.cpp canary_engine.hpp canary_dep.hpp)
-foreach(file IN ITEMS "${module}" "${script}")
-    if(NOT EXISTS "${file}")
-        message(FATAL_ERROR "${file} does not exist")
-    endif()
-endforeach()
-foreach(name IN LISTS canary_files)
-    if(NOT EXISTS "${canaries}/${name}")
-        message(FATAL_ERROR "${canaries}/${name} does not exist")
-    endif()
-endforeach()
+if(NOT MAJOR MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "MAJOR is '${MAJOR}', and it is an LLVM major, a whole number such as 23")
+endif()
+
+# The copy that the root includes first, as its one-copy guard records it, and so the copy whose units check the gate runs.
+file(REAL_PATH "${SOURCE_DIR}/cmake/shared" copy)
+set(units_check "${copy}/checks/check_clang_tidy_units.cmake")
+if(NOT EXISTS "${units_check}")
+    message(FATAL_ERROR "${units_check} does not exist")
+endif()
 
 # The tool is a command that is never run.
 find_program(tool NAMES sh NO_CACHE)
@@ -52,29 +51,22 @@ if(NOT tool)
     message(FATAL_ERROR "no sh on this host: the cases need a command that a test names and nothing runs")
 endif()
 
-# The SDK that the registration hands clang-tidy on macOS, from the same question to the same tool.
+# The SDK that the gate hands clang-tidy on macOS, where the tree's CMAKE_OSX_SYSROOT is empty, from the same question to the same
+# tool, and the major of the libc++ that the headers-alone script must meet there.
 set(sysroot "")
+set(library "")
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     execute_process(COMMAND xcrun --show-sdk-path OUTPUT_VARIABLE sdk OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE status)
     if(NOT status EQUAL 0 OR "${sdk}" STREQUAL "")
         message(FATAL_ERROR "xcrun --show-sdk-path names no SDK on this host")
     endif()
-    set(sysroot --extra-arg=-isysroot "--extra-arg=${sdk}")
+    set(sysroot --extra-arg-before=-isysroot "--extra-arg-before=${sdk}")
+    set(library "-DLIBCXX_MAJOR=${MAJOR}")
 endif()
 
-# The tests that every tree has, whatever its units.
-set(fixed_names clang_tidy_version clang_tidy_checks clang_tidy_units clang_tidy_canary_source clang_tidy_canary_engine_header
+# The tests that every tree with the gate on has, whatever its units: the copy's six and the root's own.
+set(fixed_names clang_tidy_units clang_tidy_version clang_tidy_checks clang_tidy_canary_source clang_tidy_canary_own_header
                 clang_tidy_canary_dependency_header clang_tidy_headers_alone)
-
-# The major that the registration tells the headers-alone script on an Apple host: the one the module holds the tool to.
-set(library "")
-if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
-    file(READ "${module}" module_text)
-    if(NOT module_text MATCHES "set\\(_flywheel_dag_clang_tidy_major ([0-9]+)\\)")
-        message(FATAL_ERROR "${module} does not set _flywheel_dag_clang_tidy_major to a number")
-    endif()
-    set(library "-DLIBCXX_MAJOR=${CMAKE_MATCH_1}")
-endif()
 
 # The cases are counted and the failures kept in global properties, so that the functions below record them without macros.
 set_property(GLOBAL PROPERTY CASES 0)
@@ -175,7 +167,8 @@ function(test_index out tests name)
     endif()
 endfunction()
 
-# The command of the test called <name> as a list, empty when there is no such test.
+# The command of the test called <name> as a list, one item to an argument, a ; within an argument written as <semicolon>; empty
+# when there is no such test.
 function(test_command out tests name)
     set(${out} "" PARENT_SCOPE)
     test_index(at "${tests}" "${name}")
@@ -187,6 +180,7 @@ function(test_command out tests name)
     set(command "")
     foreach(j RANGE ${last})
         string(JSON item GET "${tests}" ${at} command ${j})
+        string(REPLACE ";" "<semicolon>" item "${item}")
         list(APPEND command "${item}")
     endforeach()
     set(${out} "${command}" PARENT_SCOPE)
@@ -221,12 +215,15 @@ function(test_property out tests name property)
 endfunction()
 
 # ── checks on one tree ───────────────────────────────────────────────────────
-# The name of the unit test of each path in ARGN.
+# The name of the test of each unit in ARGN, absolute paths below SOURCE_DIR: clang_tidy_ and the unit's path below the root,
+# without its extension and with / as _.
 function(unit_names out)
     set(names "")
     foreach(unit IN LISTS ARGN)
-        cmake_path(GET unit STEM LAST_ONLY stem)
-        list(APPEND names "clang_tidy_${stem}")
+        file(RELATIVE_PATH path "${SOURCE_DIR}" "${unit}")
+        cmake_path(REMOVE_EXTENSION path LAST_ONLY)
+        string(REPLACE "/" "_" name "${path}")
+        list(APPEND names "clang_tidy_${name}")
     endforeach()
     set(${out} "${names}" PARENT_SCOPE)
 endfunction()
@@ -296,7 +293,7 @@ function(expect_command label tests name expected)
     endif()
 endfunction()
 
-# The test called <name> has the property <property> with a value, and when <pattern> is given, one that matches it.
+# The test called <name> has the property <property> with a value, and when <value> is given, that value exactly.
 function(expect_property label tests name property)
     test_index(at "${tests}" "${name}")
     if(at EQUAL -1)
@@ -305,22 +302,28 @@ function(expect_property label tests name property)
     test_property(value "${tests}" "${name}" ${property})
     if("${value}" STREQUAL "")
         record_failure("${label}" "${name} has no ${property}")
-    elseif(NOT "${ARGN}" STREQUAL "" AND NOT "${value}" MATCHES "${ARGN}")
-        record_failure("${label}" "the ${property} of ${name} is '${value}', which does not match '${ARGN}'")
+    elseif(NOT "${ARGN}" STREQUAL "" AND NOT "${value}" STREQUAL "${ARGN}")
+        record_failure("${label}" "the ${property} of ${name} is '${value}', and should be '${ARGN}'")
     endif()
 endfunction()
 
-# The command of each unit's test is the tool on the unit, with the arguments the registration builds. One failure for the tree, naming
-# the first wrong command, because one slip in the registration gets every unit wrong.
-function(expect_unit_commands label tests tree extra)    # ARGN: the units
+# A unit's arguments, as the gate gives them: its own, the SDK, and the root's extra arguments, <extra>.
+function(unit_arguments out root extra)
+    set(${out} "--config-file=${root}/.clang-tidy" "--warnings-as-errors=*" "--extra-arg=-Wno-error=deprecated-declarations"
+               ${sysroot} ${extra} PARENT_SCOPE)
+endfunction()
+
+# The command of each unit's test is the tool on the unit, with a unit's arguments. One failure for the tree, naming the first wrong
+# command, because one slip in the registration gets every unit wrong.
+function(expect_unit_commands label tests root tree extra)    # ARGN: the units
     count_case()
+    unit_arguments(arguments "${root}" "${extra}")
+    unit_names(names ${ARGN})
     set(wrong 0)
     set(first "")
-    foreach(unit IN LISTS ARGN)
-        cmake_path(GET unit STEM LAST_ONLY stem)
-        set(expected "${tool}" -p "${tree}" --quiet "--warnings-as-errors=*" "--extra-arg=-Wno-error=deprecated-declarations"
-                     ${extra} ${sysroot} "${unit}")
-        command_problem(problem "${tests}" "clang_tidy_${stem}" "${expected}")
+    foreach(unit name IN ZIP_LISTS ARGN names)
+        set(expected "${tool}" -p "${tree}" --quiet ${arguments} "${unit}")
+        command_problem(problem "${tests}" "${name}" "${expected}")
         if(NOT "${problem}" STREQUAL "")
             math(EXPR wrong "${wrong} + 1")
             if("${first}" STREQUAL "")
@@ -335,48 +338,64 @@ function(expect_unit_commands label tests tree extra)    # ARGN: the units
 endfunction()
 
 # The tests that every tree has: the version, the checks, the three canaries, the units test and the headers-alone test.
-# <includes> is the list of include directories that the registration was given.
+# <includes> is the list of include directories of the libraries that the engine's headers include.
 function(expect_fixed_tests label tests root tree extra includes)    # ARGN: the units
     count_case()
-    set(config "--config-file=${root}/.clang-tidy")
+    unit_arguments(arguments "${root}" "${extra}")
 
     expect_command("${label}" "${tests}" clang_tidy_version "${tool};--version")
-    expect_property("${label}" "${tests}" clang_tidy_version PASS_REGULAR_EXPRESSION "^LLVM version [0-9]+")
+    expect_property("${label}" "${tests}" clang_tidy_version PASS_REGULAR_EXPRESSION "LLVM version ${MAJOR}\\.")
 
-    expect_command("${label}" "${tests}" clang_tidy_checks "${tool};${config};--list-checks")
+    expect_command("${label}" "${tests}" clang_tidy_checks "${tool};--config-file=${root}/.clang-tidy;--list-checks")
     expect_property("${label}" "${tests}" clang_tidy_checks PASS_REGULAR_EXPRESSION)
     expect_property("${label}" "${tests}" clang_tidy_checks FAIL_REGULAR_EXPRESSION)
 
-    # The canaries run one command, over copies of the fixtures under the tree.
+    # The canaries run one command, over the copy's canaries laid out under the tree, the own header below include/flywheel.
     set(canary "${tree}/clang_tidy_canary")
-    set(expected "${tool}" "${config}" "--warnings-as-errors=*" "--extra-arg=-Wno-error=deprecated-declarations" ${extra} ${sysroot}
-                 "${canary}/canary.cpp" -- -std=c++23 "-I${canary}/include" "-I${canary}/_deps/canary-src/include")
-    foreach(name IN ITEMS clang_tidy_canary_source clang_tidy_canary_engine_header clang_tidy_canary_dependency_header)
+    set(expected "${tool}" ${arguments} "${canary}/canary.cpp" -- -std=c++23 "-I${canary}/include/flywheel"
+                 "-I${canary}/outside" "-I${canary}/_deps/canary-src/tests")
+    foreach(name IN ITEMS clang_tidy_canary_source clang_tidy_canary_own_header clang_tidy_canary_dependency_header)
         expect_command("${label}" "${tests}" ${name} "${expected}")
         expect_property("${label}" "${tests}" ${name} PASS_REGULAR_EXPRESSION)
+        expect_property("${label}" "${tests}" ${name} FAIL_REGULAR_EXPRESSION)
     endforeach()
-    expect_property("${label}" "${tests}" clang_tidy_canary_dependency_header FAIL_REGULAR_EXPRESSION)
-    foreach(path IN ITEMS canary.cpp include/flywheel/canary_engine.hpp _deps/canary-src/include/canary_dep.hpp)
+    foreach(path IN ITEMS canary.cpp include/flywheel/canary_own.hpp outside/canary_outside.hpp
+                          _deps/canary-src/tests/canary_dep.hpp)
         if(NOT EXISTS "${canary}/${path}")
-            record_failure("${label}" "the fixture ${canary}/${path} was not copied into the tree")
+            record_failure("${label}" "the canary ${canary}/${path} was not laid out under the tree")
         endif()
     endforeach()
 
-    # The units test is the script, on the units, bar-separated, in order.
+    # The units test is the copy's units check, on the root, the tree, the units in order, each list one argument, and the sanitizer
+    # canaries' directory, which the root leaves out. The extensions of the units are the tree's, which build-tools holds: here they
+    # are an argument that names cpp and no extension of Objective-C.
     set(registered ${ARGN})
     list(SORT registered)
-    string(REPLACE ";" "|" registered "${registered}")
+    string(REPLACE ";" "<semicolon>" registered "${registered}")
+    test_command(actual "${tests}" clang_tidy_units)
+    set(extensions "")
+    foreach(item IN LISTS actual)
+        if(item MATCHES "^-DEXTENSIONS=(.*)$")
+            set(extensions "${item}")
+            string(REPLACE "<semicolon>" ";" kinds "${CMAKE_MATCH_1}")
+            if(NOT "cpp" IN_LIST kinds OR "m" IN_LIST kinds OR "mm" IN_LIST kinds OR "M" IN_LIST kinds)
+                record_failure("${label}" "clang_tidy_units is given the extensions '${kinds}', which should name cpp and no m, mm or M")
+            endif()
+        endif()
+    endforeach()
+    if("${extensions}" STREQUAL "" AND NOT "${actual}" STREQUAL "")
+        record_failure("${label}" "clang_tidy_units is given no -DEXTENSIONS=")
+    endif()
     expect_command("${label}" "${tests}" clang_tidy_units
-                   "${CMAKE_COMMAND};-DSOURCE_DIR=${root};-DBUILD_DIR=${tree};-DREGISTERED=${registered};-P;${root}/tests/check_clang_tidy_units.cmake")
+                   "${CMAKE_COMMAND};-DSOURCE_DIR=${root};-DBUILD_DIR=${tree};-DREGISTERED=${registered};${extensions};-DEXCLUDE=${root}/tests/sanitizer_canary;-P;${units_check}")
 
-    # The headers-alone test is its script, on the tool, with the arguments of a unit's run and the include directories, each
+    # The headers-alone test is its script, on the tool, with a unit's arguments and the include directories, each list
     # bar-separated, and on an Apple host the major of the libc++ that the units must meet.
-    set(alone_args "--warnings-as-errors=*" "--extra-arg=-Wno-error=deprecated-declarations" ${extra} ${sysroot})
-    string(REPLACE ";" "|" alone_args "${alone_args}")
+    string(REPLACE ";" "|" alone_args "${arguments}")
     string(REPLACE ";" "|" alone_includes "${includes}")
-    set(expected "${CMAKE_COMMAND}" "-DCLANG_TIDY=${tool}" "-DCONFIG_FILE=${root}/.clang-tidy" "-DCLANG_TIDY_ARGS=${alone_args}"
-                 "-DINCLUDE_DIR=${root}/include" "-DDEPENDENCY_INCLUDE_DIRS=${alone_includes}"
-                 "-DWORK_DIR=${tree}/clang_tidy_headers_alone" ${library} -P "${root}/tests/check_headers_alone.cmake")
+    set(expected "${CMAKE_COMMAND}" "-DCLANG_TIDY=${tool}" "-DCLANG_TIDY_ARGS=${alone_args}" "-DINCLUDE_DIR=${root}/include"
+                 "-DDEPENDENCY_INCLUDE_DIRS=${alone_includes}" "-DWORK_DIR=${tree}/clang_tidy_headers_alone" ${library}
+                 -P "${root}/tests/check_headers_alone.cmake")
     expect_command("${label}" "${tests}" clang_tidy_headers_alone "${expected}")
 endfunction()
 
@@ -389,150 +408,9 @@ function(expect_units_pass label tree)
     endif()
 endfunction()
 
-# The tree's clang_tidy_units test fails, and says <text>.
-function(expect_units_fail label tree text)
-    count_case()
-    run_units_test(rc text_out "${tree}")
-    if(rc EQUAL 0)
-        record_failure("${label}" "clang_tidy_units passed, and should fail")
-        return()
-    endif()
-    string(FIND "${text_out}" "${text}" at)
-    if(at EQUAL -1)
-        record_failure("${label}" "clang_tidy_units failed without saying '${text}': ${text_out}")
-    endif()
-endfunction()
-
-# ── the stub project ─────────────────────────────────────────────────────────
-# Writes a stub checkout into <root>: its tree is <root>/build, so that a generated source is under the root and under the tree.
-# <late> makes a target after the registration call, and <genex> a target whose source is inside a generator expression.
-set(outside "${SCRATCH_DIR}/outside")
-function(write_stub root late genex)
-    foreach(source IN ITEMS src/exe.cpp src/stat.cpp src/stat.hpp src/shared.cpp src/mod.cpp src/obj.cpp src/cc_unit.cc
-                            src/dotted.name.cpp src/twice.cpp src/listed.cpp src/late.cpp src/genex.cpp sub/deep.cpp
-                            sub/nested/inner.cpp _deps/dep-src/dep.cpp)
-        file(WRITE "${root}/${source}" "int unit() { return 0; }\n")
-    endforeach()
-    file(WRITE "${outside}/other.cpp" "int outside() { return 0; }\n")
-    file(COPY "${module}" DESTINATION "${root}/cmake")
-    file(COPY "${script}" DESTINATION "${root}/tests")
-    foreach(name IN LISTS canary_files)
-        file(COPY "${canaries}/${name}" DESTINATION "${root}/tests/clang_tidy_canary")
-    endforeach()
-    file(WRITE "${root}/sub/CMakeLists.txt" "add_library(stub_deep STATIC deep.cpp)\nadd_subdirectory(nested)\n")
-    file(WRITE "${root}/sub/nested/CMakeLists.txt" "add_library(stub_inner STATIC inner.cpp)\n")
-
-    set(TOOL "${tool}")
-    set(OUTSIDE "${outside}")
-    set(GENEX "")
-    set(LATE "")
-    if(genex)
-        set(GENEX [=[add_executable(stub_genex "src/$<1:genex>.cpp")]=])
-    endif()
-    if(late)
-        set(LATE "add_executable(stub_late src/late.cpp)")
-    endif()
-    file(CONFIGURE OUTPUT "${root}/CMakeLists.txt" @ONLY CONTENT [=[
-cmake_minimum_required(VERSION 4.0)
-project(wiring_stub LANGUAGES CXX)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-enable_testing()
-include(${CMAKE_CURRENT_LIST_DIR}/cmake/flywheel_dag_clang_tidy.cmake)
-
-# Units, one kind of target each; a header listed with a source; one source in two targets; a directory two levels down.
-add_executable(stub_exe src/exe.cpp)
-add_library(stub_static STATIC src/stat.cpp src/stat.hpp)
-add_library(stub_shared SHARED src/shared.cpp)
-add_library(stub_module MODULE src/mod.cpp)
-add_library(stub_object OBJECT src/obj.cpp src/cc_unit.cc src/dotted.name.cpp)
-add_executable(stub_twice_a src/twice.cpp)
-add_executable(stub_twice_b src/twice.cpp)
-add_subdirectory(sub)
-
-# Sources that are not units: one generated into the build tree, one that only a custom target lists, one under a _deps in the
-# root, one outside the root.
-add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/generated/gen.cpp
-                   COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
-                   COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/generated/gen.cpp)
-add_library(stub_generated OBJECT ${CMAKE_BINARY_DIR}/generated/gen.cpp)
-add_custom_target(stub_listing SOURCES src/listed.cpp)
-add_library(stub_dependency OBJECT _deps/dep-src/dep.cpp)
-add_library(stub_outside OBJECT @OUTSIDE@/other.cpp)
-
-@GENEX@
-flywheel_dag_clang_tidy_add_tests("@TOOL@" "${CMAKE_CURRENT_LIST_DIR}" "--extra-arg=-DWIRING_A;--extra-arg=-DWIRING_B"
-                                  "${CMAKE_CURRENT_LIST_DIR}/dep_a/include;${CMAKE_CURRENT_LIST_DIR}/dep_b/include")
-@LATE@
-]=])
-endfunction()
-
 file(REMOVE_RECURSE "${SCRATCH_DIR}")
 
-# The units of the stub, relative to its root.
-set(stub_units src/cc_unit.cc src/dotted.name.cpp src/exe.cpp src/mod.cpp src/obj.cpp src/shared.cpp src/stat.cpp src/twice.cpp
-               sub/deep.cpp sub/nested/inner.cpp)
-set(stub_extra "--extra-arg=-DWIRING_A;--extra-arg=-DWIRING_B")
-
-# Configures a stub into <SCRATCH_DIR>/<name> and sets <root>, <tree> and <tests> (empty, with the failure recorded, when it cannot).
-function(make_stub name late genex)
-    set(root "${SCRATCH_DIR}/${name}")
-    set(tree "${root}/build")
-    write_stub("${root}" ${late} ${genex})
-    count_case()
-    configure(rc text "${root}" "${tree}")
-    set(tests "")
-    if(NOT rc EQUAL 0)
-        record_failure("stub ${name}: configure" "the configure failed (${rc}): ${text}")
-    else()
-        gate_tests(tests problem "${tree}")
-        if(NOT "${problem}" STREQUAL "")
-            record_failure("stub ${name}: configure" "${problem}")
-        endif()
-    endif()
-    set(root "${root}" PARENT_SCOPE)
-    set(tree "${tree}" PARENT_SCOPE)
-    set(tests "${tests}" PARENT_SCOPE)
-endfunction()
-
-set(absolute_units "")
-make_stub(stub OFF OFF)
-foreach(unit IN LISTS stub_units)
-    list(APPEND absolute_units "${root}/${unit}")
-endforeach()
-list(SORT absolute_units)
-if(NOT "${tests}" STREQUAL "")
-    expect_listing("stub: the units are the sources of the targets, and no other file" "${tests}" ${absolute_units})
-    expect_unit_commands("stub: the command of a unit" "${tests}" "${tree}" "${stub_extra}" ${absolute_units})
-    expect_fixed_tests("stub: the fixed tests" "${tests}" "${root}" "${tree}" "${stub_extra}"
-                       "${root}/dep_a/include;${root}/dep_b/include" ${absolute_units})
-    expect_units_pass("stub: clang_tidy_units passes" "${tree}")
-endif()
-
-# A target made after the registration call is a unit in the compile database that nothing registered.
-make_stub(stub_late ON OFF)
-if(NOT "${tests}" STREQUAL "")
-    set(late_units "")
-    foreach(unit IN LISTS stub_units)
-        list(APPEND late_units "${root}/${unit}")
-    endforeach()
-    list(SORT late_units)
-    expect_listing("stub with a late target: the registration is of the targets made before it" "${tests}" ${late_units})
-    expect_units_fail("stub with a late target: clang_tidy_units names its source" "${tree}" "${root}/src/late.cpp")
-endif()
-
-# A source inside a generator expression is one the walk cannot read.
-make_stub(stub_genex OFF ON)
-if(NOT "${tests}" STREQUAL "")
-    set(genex_units "")
-    foreach(unit IN LISTS stub_units)
-        list(APPEND genex_units "${root}/${unit}")
-    endforeach()
-    list(SORT genex_units)
-    expect_listing("stub with a generator-expression source: the walk skips it" "${tests}" ${genex_units})
-    expect_units_fail("stub with a generator-expression source: clang_tidy_units names it" "${tree}" "${root}/src/genex.cpp")
-endif()
-
-# ── the real root ────────────────────────────────────────────────────────────
+# ── the real root with the gate on ───────────────────────────────────────────
 # The units of the checkout that the options leave on: every .cpp directly in the directories.
 function(real_units out examples benchmarks)
     file(GLOB sources "${SOURCE_DIR}/tests/*.cpp")
@@ -574,7 +452,7 @@ function(check_real_root name examples benchmarks)
     endif()
     real_units(units ${examples} ${benchmarks})
     expect_listing("real root ${name}: the gate is registered for the files of the options that are on" "${tests}" ${units})
-    expect_unit_commands("real root ${name}: the command of a unit" "${tests}" "${tree}" "${real_extra}" ${units})
+    expect_unit_commands("real root ${name}: the command of a unit" "${tests}" "${SOURCE_DIR}" "${tree}" "${real_extra}" ${units})
     expect_fixed_tests("real root ${name}: the fixed tests" "${tests}" "${SOURCE_DIR}" "${tree}" "${real_extra}"
                        "${SPDLOG_SOURCE_DIR}/include;${NLOHMANN_JSON_SOURCE_DIR}/include" ${units})
     expect_units_pass("real root ${name}: clang_tidy_units passes" "${tree}")
@@ -584,6 +462,59 @@ check_real_root(defaults ON ON)
 check_real_root(examples_off OFF ON)
 check_real_root(benchmarks_off ON OFF)
 check_real_root(both_off OFF OFF)
+
+# ── the root's refusals ──────────────────────────────────────────────────────
+# Configures the real root into <SCRATCH_DIR>/<name>/build offline, with no dependency's sources, and expects it to stop, saying each
+# of WORDS.
+function(expect_refused name)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "ARGS;WORDS")
+    count_case()
+    configure(rc text "${SOURCE_DIR}" "${SCRATCH_DIR}/${name}/build" -DFETCHCONTENT_FULLY_DISCONNECTED=ON ${arg_ARGS})
+    if(rc EQUAL 0)
+        record_failure("real root ${name}" "the root configured, and should refuse")
+        return()
+    endif()
+    foreach(word IN LISTS arg_WORDS)
+        string(FIND "${text}" "${word}" at)
+        if(at EQUAL -1)
+            record_failure("real root ${name}" "the root stopped without saying '${word}': ${text}")
+        endif()
+    endforeach()
+endfunction()
+
+expect_refused(missing_tool ARGS -DFLYWHEEL_DAG_CLANG_TIDY=no-such-clang-tidy-for-flywheel-dag
+               WORDS "FLYWHEEL_DAG_CLANG_TIDY=no-such-clang-tidy-for-flywheel-dag is not a command or a path")
+expect_refused(tests_off ARGS -DFLYWHEEL_DAG_CLANG_TIDY=sh -DFLYWHEEL_DAG_BUILD_TESTS=OFF
+               WORDS "FLYWHEEL_DAG_CLANG_TIDY is set" "turn FLYWHEEL_DAG_BUILD_TESTS on")
+
+# ── the root as a subproject ─────────────────────────────────────────────────
+# A parent that adds the root, with a tool that no host has: the root never reads the option there, so it configures and registers
+# no clang_tidy_ test. The two dependencies that it fetches come from the sources on disk.
+set(parent "${SCRATCH_DIR}/parent")
+file(WRITE "${parent}/CMakeLists.txt"
+     "cmake_minimum_required(VERSION 4.0)\n"
+     "project(parent LANGUAGES NONE)\n"
+     "add_subdirectory(\"${SOURCE_DIR}\" flywheel_dag)\n")
+count_case()
+configure(rc text "${parent}" "${parent}/build"
+          -DFETCHCONTENT_FULLY_DISCONNECTED=ON
+          -DFETCHCONTENT_SOURCE_DIR_SPDLOG=${SPDLOG_SOURCE_DIR}
+          -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON=${NLOHMANN_JSON_SOURCE_DIR}
+          -DFLYWHEEL_DAG_CLANG_TIDY=no-such-clang-tidy-for-flywheel-dag)
+if(NOT rc EQUAL 0)
+    record_failure("the root as a subproject" "the parent's configure failed (${rc}), and the root should ignore the option: ${text}")
+else()
+    gate_tests(tests problem "${parent}/build")
+    if(NOT "${problem}" STREQUAL "")
+        record_failure("the root as a subproject" "${problem}")
+    else()
+        listed_names(names "${tests}")
+        if(NOT "${names}" STREQUAL "")
+            string(REPLACE ";" ", " names "${names}")
+            record_failure("the root as a subproject" "the parent's tree has clang_tidy_ tests, and should have none: ${names}")
+        endif()
+    endif()
+endif()
 
 get_property(cases GLOBAL PROPERTY CASES)
 get_property(failed GLOBAL PROPERTY FAILED)

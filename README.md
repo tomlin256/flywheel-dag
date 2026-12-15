@@ -449,18 +449,28 @@ cmake --preset relwithdebinfo-macos-arm64 -DFLYWHEEL_DAG_CLANG_TIDY=clang-tidy
 ctest --preset relwithdebinfo-macos-arm64 -R '^clang_tidy_' -j8
 ```
 
-`FLYWHEEL_DAG_CLANG_TIDY` is a command on `PATH` or a path to one, and a configure that names a tool it cannot run
-fails; `FLYWHEEL_DAG_CLANG_TIDY_ARGS` adds arguments, as a list. There is one test per unit, a unit being a `.cpp`,
-`.cc` or `.cxx` that a target of the project compiles, so a switched-off example or benchmark has no test, and a few tests
-that prove the gate bites. `clang_tidy_headers_alone` runs the tool over each public header as the only include of a
-unit, with its flags after `--`: on a Mac that compiles the header against LLVM's own libc++, which keeps its headers
-apart, so a header that uses a name of the standard library and does not include its header fails there, where a build
-with the SDK's library passes. `clang_tidy_units` holds the list to the tree's `compile_commands.json` and names a file
-that is built and not checked, or the reverse. A dependency's sources are not units, so keep a local clone of one
-outside the checkout or under a directory called `_deps`. A `.cpp` in `tests/`, `examples/` or `benchmarks/` that no
-target compiles fails `test_clang_tidy_wiring`, which needs no clang-tidy. On a Mac, `brew install llvm` has LLVM 23; it
-is keg-only, so link its `clang-tidy` and `clangd` into a directory on your `PATH`. On Ubuntu, `clang-tidy-23` is in
-LLVM's own apt repository, apt.llvm.org, and `.github/workflows/clang-tidy.yml` shows the install.
+`FLYWHEEL_DAG_CLANG_TIDY` is a command on `PATH` or a path to one, and empty is the only value that leaves the tests
+out: a configure that names a tool it cannot run, `OFF`, a true value such as `ON`, or a tool under a generator that
+writes no compile database of one configuration (Ninja Multi-Config, Xcode) fails. `FLYWHEEL_DAG_CLANG_TIDY_ARGS` adds
+arguments, as a list. Every run reads the root's `.clang-tidy`. There is one test per unit, a unit being a C++ source
+that a target of the project compiles, so a switched-off example or benchmark has no test, and a unit's test is named by
+its path: `clang_tidy_tests_<stem>`, `clang_tidy_examples_<stem>` and `clang_tidy_benchmarks_<stem>`
+(`tests/test_dag.cpp` is `clang_tidy_tests_test_dag`). The gate is build-tools' module,
+`cmake/shared/modules/build_tools_clang_tidy.cmake`, whose header has the rules; beside the units it registers
+`clang_tidy_units`, which holds the list to the tree's `compile_commands.json` and names a file that is built and not
+checked, or the reverse, `clang_tidy_version`, `clang_tidy_checks`, and three canaries that prove the gate bites:
+`clang_tidy_canary_source`, `clang_tidy_canary_own_header` and `clang_tidy_canary_dependency_header`. The canaries are laid
+out under the tree, and the header filter admits a header below any directory called `tests`, `examples` or
+`benchmarks`, so a tree below one of those fails `clang_tidy_canary_own_header`: keep the trees in `build/`.
+`clang_tidy_headers_alone`, the project's own, runs the tool over each public header as the only include of a unit, with
+a unit's arguments and its flags after `--`: on a Mac that compiles the header against LLVM's own libc++, which keeps its
+headers apart, so a header that uses a name of the standard library and does not include its header fails there, where a
+build with the SDK's library passes. A dependency's sources are not units, so keep a local clone of one outside the
+checkout or under a directory called `_deps`. A `.cpp` in `tests/`, `examples/` or `benchmarks/` that no target
+compiles fails `test_clang_tidy_wiring`, and `test_clang_tidy_config` holds `.clang-tidy` and `.clangd` to what the gate
+needs; neither needs clang-tidy. On a Mac, `brew install llvm` has LLVM 23; it is keg-only, so link its `clang-tidy` and
+`clangd` into a directory on your `PATH`. On Ubuntu, `clang-tidy-23` is in LLVM's own apt repository, apt.llvm.org, and
+`.github/workflows/clang-tidy.yml` shows the install.
 
 ### Sanitizers
 

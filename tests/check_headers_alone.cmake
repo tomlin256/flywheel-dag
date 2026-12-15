@@ -5,7 +5,7 @@
 #
 #   cmake -DCXX=<compiler> -DINCLUDE_DIR=<source>/include "-DDEPENDENCY_INCLUDE_DIRS=<dir>|<dir>" -DWORK_DIR=<dir>
 #         -P check_headers_alone.cmake
-#   cmake -DCLANG_TIDY=<tool> -DCONFIG_FILE=<source>/.clang-tidy ["-DCLANG_TIDY_ARGS=<arg>|<arg>"] [-DLIBCXX_MAJOR=<major>]
+#   cmake -DCLANG_TIDY=<tool> "-DCLANG_TIDY_ARGS=<arg>|<arg>" [-DLIBCXX_MAJOR=<major>]
 #         -DINCLUDE_DIR=<source>/include "-DDEPENDENCY_INCLUDE_DIRS=<dir>|<dir>" -DWORK_DIR=<dir>
 #         -P check_headers_alone.cmake
 #
@@ -14,13 +14,16 @@
 # of its own that includes nothing else, compiled at C++23, and every one must compile. The glob is the list of headers,
 # so a header added later is covered, and finding none is an error, so a wrong path cannot pass by checking nothing.
 # DEPENDENCY_INCLUDE_DIRS holds the include directories of the libraries the headers include, bar-separated.
+# CLANG_TIDY_ARGS holds a unit's arguments of the clang-tidy gate, as build_tools_add_clang_tidy_tests gives them by
+# ARGS_OUT, bar-separated: one of them is --config-file=<source>/.clang-tidy, without which a run is refused, so that
+# every run reads the checks that the units are held to.
 #
 # What a compile can show depends on the standard library it meets. A library whose headers include one another hides a
 # missing #include, and one that keeps them apart shows it. So there are two callers:
 #
 #   test_headers_alone        the tree's compiler, -fsyntax-only, in every tree. It sees a header that leans on another
 #                             engine header, and whatever the tree's library does not hide.
-#   clang_tidy_headers_alone  clang-tidy, with .clang-tidy and the flags after "--". A unit run that way is compiled
+#   clang_tidy_headers_alone  clang-tidy, with a unit's arguments and the flags after "--". A unit run that way is compiled
 #                             against the standard library that the tool's own LLVM carries, where it carries one, and
 #                             not against the library of the compiler that a compile database names. Homebrew's LLVM
 #                             carries its libc++, which keeps its headers apart. With LIBCXX_MAJOR, which the gate
@@ -35,15 +38,16 @@
 
 cmake_minimum_required(VERSION 4.0)
 
-set(usage "usage: cmake (-DCXX=<compiler> | -DCLANG_TIDY=<tool> -DCONFIG_FILE=<file> [-DCLANG_TIDY_ARGS=<arg>|<arg>] "
+set(usage "usage: cmake (-DCXX=<compiler> | -DCLANG_TIDY=<tool> -DCLANG_TIDY_ARGS=<arg>|<arg> "
           "[-DLIBCXX_MAJOR=<major>]) -DINCLUDE_DIR=<dir> -DDEPENDENCY_INCLUDE_DIRS=<dir>|<dir> -DWORK_DIR=<dir> "
-          "-P check_headers_alone.cmake")
+          "-P check_headers_alone.cmake, where one <arg> is --config-file=<file>")
 foreach(var IN ITEMS INCLUDE_DIR DEPENDENCY_INCLUDE_DIRS WORK_DIR)
     if(NOT ${var})
         message(FATAL_ERROR ${usage})
     endif()
 endforeach()
-if((CXX AND CLANG_TIDY) OR (NOT CXX AND NOT CLANG_TIDY) OR (CLANG_TIDY AND NOT CONFIG_FILE))
+if((CXX AND CLANG_TIDY) OR (NOT CXX AND NOT CLANG_TIDY)
+   OR (CLANG_TIDY AND NOT "|${CLANG_TIDY_ARGS}" MATCHES "\\|--config-file=[^|]"))
     message(FATAL_ERROR ${usage})
 endif()
 
@@ -68,7 +72,7 @@ if(CXX)
 else()
     set(with "${CLANG_TIDY}")
     string(REPLACE "|" ";" tool_args "${CLANG_TIDY_ARGS}")
-    set(before "${CLANG_TIDY}" "--config-file=${CONFIG_FILE}" --quiet ${tool_args})
+    set(before "${CLANG_TIDY}" --quiet ${tool_args})
     set(after -- ${flags})
 endif()
 

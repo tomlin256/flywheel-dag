@@ -536,17 +536,22 @@ if(_flywheel_dag_top_level AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
       -P ${CMAKE_CURRENT_SOURCE_DIR}/check_strict_configure.cmake)
 endif()
 
-# The clang-tidy workflow cannot be run here, so this holds what a run would find out late
-# or not at all: that it names the LLVM major the gate registers (cmake/flywheel_dag_clang_tidy.cmake), in one place; that
-# it turns the gate on, with the strict configure flags; that it runs only the clang_tidy_
-# tests; that nothing lets it pass by failing; and that its matrix names real presets, for a
-# Linux and a macOS leg. Registered at the top level, where the checkout it reads is the
-# engine's.
+# The clang-tidy workflow cannot be run here, so this holds what a run would find out late or not at all. The check is
+# build-tools' (cmake/shared/checks/check_clang_tidy_workflow.cmake), where its cases are tested; its header has the rules: the
+# workflow names the LLVM major that the root registers the gate with, _flywheel_dag_llvm_major, in one place; it turns the gate
+# on, with the strict configure flags; it runs only the clang_tidy_ tests; nothing lets it pass by failing; and its matrix is the
+# two legs below, a Linux and a macOS one, each a configure and a test preset. Registered at the top level, where the checkout it
+# reads is the engine's.
 if(_flywheel_dag_top_level)
   add_test(NAME test_ci_clang_tidy
     COMMAND ${CMAKE_COMMAND}
       -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_ci_clang_tidy.cmake)
+      -DWORKFLOW=.github/workflows/clang-tidy.yml
+      -DOPTION_NAME=FLYWHEEL_DAG_CLANG_TIDY
+      -DMAJOR=${_flywheel_dag_llvm_major}
+      "-DLEGS=ubuntu-latest:relwithdebinfo-linux-x86_64;macos-latest:relwithdebinfo-macos-arm64"
+      "-DCONFIGURE_WITH=-Werror=author;-Werror=deprecated"
+      -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_clang_tidy_workflow.cmake)
 endif()
 
 # The sanitizer workflow cannot be run here either, so this holds what a run would find out late or not at all: that every mode
@@ -562,22 +567,28 @@ if(_flywheel_dag_top_level)
       -P ${CMAKE_CURRENT_SOURCE_DIR}/check_ci_sanitizers.cmake)
 endif()
 
-# The unit filter of cmake/flywheel_dag_clang_tidy.cmake, and tests/check_clang_tidy_units.cmake, which compares a list of
-# registered units with a tree's compile database. The filter is held to a table of invented paths and the script to databases that
-# the driver writes, so neither needs clang-tidy, a configure or a build, and both run in every tree. Registered at the top level,
-# where the checkout they read is the engine's.
+# .clang-tidy and .clangd are the one configuration that the clang-tidy gate and the editor share, and the root registers the gate
+# after its last add_subdirectory. The check is build-tools' (cmake/shared/checks/check_clang_tidy_config.cmake), where its cases are
+# tested; its header has the rules: the header filter admits every header below HEADER_DIRS and the own header's canary below
+# include/ at OWN_HEADER_DIR, the root's call's, and no other place of the canaries; the exclusion keeps out every fetched
+# dependency's header; .clang-tidy sets no WarningsAsErrors; and .clangd names a compile database and no checks of its own. It needs
+# no clang-tidy and no build, since the editor reads the files whether or not the gate is on, so it runs in every tree. Registered
+# at the top level, where the checkout it reads is the engine's.
 if(_flywheel_dag_top_level)
-  add_test(NAME test_clang_tidy_module
+  add_test(NAME test_clang_tidy_config
     COMMAND ${CMAKE_COMMAND}
       -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
-      -DSCRATCH_DIR=${CMAKE_CURRENT_BINARY_DIR}/clang_tidy_module
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_clang_tidy_module.cmake)
+      "-DHEADER_DIRS=include;tests;examples;benchmarks"
+      -DOWN_HEADER_DIR=flywheel
+      -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_clang_tidy_config.cmake)
 endif()
 
-# That the gate is registered for the units the targets compile, and for no other file. The check configures a stub project and the
-# real root in the four combinations of the examples and the benchmarks, with sh for the tool, and asks each tree for its tests with
-# `ctest --show-only=json-v1`: it compiles nothing, runs no clang-tidy and needs no network. It reads a compile database, which only
-# the Makefile and Ninja generators write, so it is registered for those at the top level, like test_warning_flags.
+# That the root registers the gate for the units the targets compile, and for no other file, and leaves it to the top level. The
+# check configures the real root in the four combinations of the examples and the benchmarks, with sh for the tool, and asks each
+# tree for its tests with `ctest --show-only=json-v1`; it configures the root with a tool that is not there and with the tests off,
+# which the root must refuse before it fetches anything, and as a parent's subproject, which must register no clang_tidy_ test. It
+# compiles nothing, runs no clang-tidy and needs no network. It reads a compile database, which only the Makefile and Ninja
+# generators write, so it is registered for those at the top level, like test_warning_flags.
 if(_flywheel_dag_top_level
    AND (CMAKE_GENERATOR MATCHES "Makefiles" OR CMAKE_GENERATOR STREQUAL "Ninja"))
   add_test(NAME test_clang_tidy_wiring
@@ -585,6 +596,7 @@ if(_flywheel_dag_top_level
       -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
       -DSCRATCH_DIR=${CMAKE_CURRENT_BINARY_DIR}/clang_tidy_wiring
       -DGENERATOR=${CMAKE_GENERATOR}
+      -DMAJOR=${_flywheel_dag_llvm_major}
       -DSPDLOG_SOURCE_DIR=${spdlog_SOURCE_DIR}
       -DNLOHMANN_JSON_SOURCE_DIR=${nlohmann_json_SOURCE_DIR}
       -DGOOGLETEST_SOURCE_DIR=${googletest_SOURCE_DIR}
@@ -594,7 +606,8 @@ endif()
 # What CI ignores. A workflow that skips a push because it changed only documentation is right
 # when its run reads none of it, and silently wrong when it reads some. This holds every
 # paths-ignore list to the checkout: the two triggers of a workflow agree, each entry matches a
-# file, no entry covers what the build or the lint reads (INPUTS names the lint's canaries), and
+# file, no entry covers what the build or the lint reads (the lint's canaries, in the copy's
+# checks/clang_tidy_canary/, are build inputs by their extensions), and
 # a workflow that runs more than the lint (LINT_TESTS, the clang_tidy_ tests) ignores nothing
 # that a check reads. A check reads each file that a script in CHECK_DIRS names by its path in
 # the checkout, and the files of READS, which the checks read through a parameter or a glob,
@@ -607,7 +620,6 @@ if(_flywheel_dag_top_level)
       "-DCHECK_DIRS=tests;cmake/shared/checks"
       "-DREADS=CLAUDE.md;docs/engine_rules.md"
       -DLINT_TESTS=^clang_tidy_
-      -DINPUTS=tests/clang_tidy_canary
       -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_ci_paths.cmake)
 endif()
 
@@ -707,5 +719,6 @@ if(_flywheel_dag_top_level)
 endif()
 
 # The clang-tidy gate (the clang_tidy_ tests) is not registered here. Its units are the sources of every target of the project, those
-# of examples/ and benchmarks/ too, so the root registers it after its last add_subdirectory, through
-# cmake/flywheel_dag_clang_tidy.cmake. The canary fixtures it copies into the build tree are in tests/clang_tidy_canary.
+# of examples/ and benchmarks/ too, so the root registers it after its last add_subdirectory, through build_tools_add_clang_tidy_tests
+# of the copy of build-tools (cmake/shared/modules/build_tools_clang_tidy.cmake). The canaries that it copies into the build tree are
+# the copy's, in cmake/shared/checks/clang_tidy_canary.
