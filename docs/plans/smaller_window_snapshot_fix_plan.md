@@ -208,7 +208,8 @@ The tests run first against flywheel-dag#88's fix alone, where five of them fail
 Then the fix: `DelayNode<T>::doRestoreState()` and `RollingMinMaxNode::doSaveState()`, and the comments at them.
 
 Hand-made changes, each on a scratch copy of the fixed headers with the two suites compiled against it and run whole
-under a 60 s watchdog, with a control that changes nothing. Measured on the prototype:
+under a 60 s watchdog, with a control that changes nothing. Measured on the prototype, this plan's change on
+flywheel-dag#88's (`149b8be` on branch `restore-protos`):
 
 | Change | Fails |
 |---|---|
@@ -229,9 +230,34 @@ under a 60 s watchdog, with a control that changes nothing. Measured on the prot
 flywheel-dag#88's other fourteen changes, made again on the fixed headers, each still fail the tests of their row in its
 plan; three fail one or two of this step's tests as well.
 
+On the final stack, all five prototypes in the landing order (`da9d88e` on branch `restore-protos`), the two suites hold
+42 and 59 tests and pass. There the first four `DelayNode` changes are made on `warmNow`, which also sets what the node
+keeps for its first cycle (flywheel-dag#101), and the fifth moves the buffer's change ahead of the read of `warm`. Each
+change fails the tests of its row above and those below, except `warm` read after the buffer changes, which fails none
+(self-review). The JSON suite's six `EveryStatefulNode…` tests are `…RefusesASnapshotThatLacksAKey`,
+`…RefusesAValueOfAnotherType`, `…TakesNoSampleAtAnEvaluationThatBringsItNone`, `…GivenItsOwnSnapshotIsAsItWas`,
+`…GivenBackItsStateAloneIsAsItWas` and `…SavedBeforeItsNextSampleSavesWhatItWasGiven`.
+
+| Change | Fails on the final stack as well |
+|---|---|
+| none (the control) | none |
+| `DelayNode`: `warm` as saved | none |
+| `DelayNode`: `warm` from the buffer alone, the key read and not used | `EveryStatefulNodeTakesBackWhatItSaved`, `AnIntegerNodeTakesBackWhatItSaves`, and the six but `…GivenBackItsStateAloneIsAsItWas` |
+| `DelayNode`: warm one sample short of the delay | none |
+| `DelayNode`: warm with any sample | `EveryStatefulNodeTakesBackWhatItSaved`, `AnIntegerNodeTakesBackWhatItSaves` |
+| `DelayNode`: `warm` read after the buffer changes | none, and its row's `DelayNodeRefusesASnapshotThatLacksAKey` passes |
+| `RollingMinMaxNode`: ticks and `tick` saved from the first sample, as before | `EveryStatefulNodeTakesBackWhatItSaved`, `RollingMinMaxTakesASnapshotOfALargerWindowAtItsOwn`, `RollingMinMaxContinuesFromASnapshotOfItsOwnWindow` and the six |
+| `RollingMinMaxNode`: a window of 0 covers nothing | `EveryStatefulNodeTakesBackWhatItSaved` |
+| `RollingMinMaxNode`: the window covered, however few samples were taken | `RollingMinMaxRefusesASnapshotThatLacksAKey`, `RollingMinMaxRefusesADequeItCouldNotHaveSaved` |
+| `RollingMinMaxNode`: the ticks from the oldest sample, `tick` as taken | `EveryStatefulNodeTakesBackWhatItSaved` and the six |
+| `RollingMinMaxNode`: `tick` from the oldest sample, the ticks as taken | the same seven |
+| `RollingMinMaxNode`: the max deque's ticks as taken | `NodeStateTests.RollingMinMaxFillsOnFromASnapshotOfASmallerWindow`, `AGateOnFilledOrIsWarmWaitsForARestoredNode`, `EveryStatefulNodeTakesBackWhatItSaved` and the six |
+| `RollingMinMaxNode`: one sample more than the window covered | `EveryStatefulNodeTakesBackWhatItSaved`, `RollingMinMaxTakesASnapshotOfALargerWindowAtItsOwn`, `RollingMinMaxContinuesFromASnapshotOfItsOwnWindow`, and the six but `…GivenBackItsStateAloneIsAsItWas` |
+
 **Done when:** against flywheel-dag#88's fix alone the five tests fail and the rest pass; with the fix all pass and no
-other test changes its result; each hand-made change fails exactly the tests in its row, and the control none; the full
-build prints no warning and `ctest` passes; `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt`.
+other test changes its result; each hand-made change fails exactly the tests in its row on the prototype, and the
+control none; the full build prints no warning and `ctest` passes; `bench_hot_path --invariants` matches
+`benchmarks/expected_invariants.txt`.
 
 Commit: `fix: a restored DelayNode is warm only with a full buffer, and RollingMinMaxNode counts what it covers`.
 
@@ -276,7 +302,8 @@ Commit: `docs: record the outcome`.
   `ZScoreNode`'s stats' status at the sample scored against window − 1 samples, in a node never restored as in one
   restored (Problem). It gets a plan of its own.
 - **flywheel-dag#99:** a snapshot that lacks a key, for `EWMANode`, `DeltaNode`, `RateLimiterNode` and
-  `LatchedDebounceNode`, and a `RollingMinMaxNode` snapshot whose values and ticks differ in length.
+  `LatchedDebounceNode`, and a `RollingMinMaxNode` snapshot whose values and ticks differ in length, or whose ticks are
+  not whole numbers below `tick`, each greater than the one before.
 - **flywheel-dag#100:** a store's restore that throws part-way leaves the nodes before the throw restored and the rest
   cold.
 
@@ -302,11 +329,26 @@ Commit: `docs: record the outcome`.
   which no restore can avoid: the snapshot does not hold the samples that left the smaller window. The issue says the
   two agree from push 25; they agree from 24, where both read 17.
 - **flywheel-dag#99 lands after this plan,** in the order flywheel-dag#88, flywheel-dag#98, flywheel-dag#99,
-  flywheel-dag#101, flywheel-dag#100. It adds to `RollingMinMaxNode::doRestoreState()` a check that each deque's values
-  and ticks are the same length, and makes four other nodes read every key first; this plan changes `doSaveState()`, and
-  leaves that restore and the lists' lengths as they are. On a merge of the prototypes of flywheel-dag#88,
-  flywheel-dag#98, flywheel-dag#99 and flywheel-dag#100, this plan's header change applies with no conflict, and its
-  hand-made changes fail exactly their rows.
+  flywheel-dag#101, flywheel-dag#100. It makes four other nodes read every key first. Its D5 makes
+  `RollingMinMaxNode::doRestoreState()` refuse a deque whose values and ticks differ in length, or whose ticks are not
+  whole numbers below `tick`, each greater than the one before; the restore then counts the ticks it keeps from the
+  oldest sample its window covers, as D2 saves them, and goes on from a `tick` of the count covered. This plan changes
+  the node's `doSaveState()`, not its restore, and the snapshots it saves pass those checks. The rebase moves every tick
+  the node keeps by one amount, and the pushes compare ticks only by their difference; it leaves `filled()` as it was
+  too, so it changes no restored node's `filled()`, min or max. Measured on the final stack, D3's 75 cases restore as D3
+  says, 51 right and 24 early, and the same 75 saved by the fix all right. A snapshot written before the fix is rebased
+  too: ticks 16 to 19 and `tick` 20, from a node of 4 that took 20 samples, restore into a node of 4 as ticks 0 to 3 and
+  `tick` 4, with `filled()` 4, as `RollingMinMaxSnapshotCountsItsTicksFromTheOldestSampleItCovers` checks.
+- **On the final stack,** all five prototypes in the landing order (`da9d88e` on branch `restore-protos`), this plan's
+  `doSaveState()` stands as written, and its `DelayNode` rule as `warmNow`, which flywheel-dag#101 also reads for what
+  the node keeps for its first cycle. The two suites pass, and every hand-made change but one fails the tests of its
+  row, most of them more as well, as Step 1 records. `warm` read after the buffer changes fails nothing there:
+  flywheel-dag#100's `IStateStore::restoreEach()` saves every node before the restore and puts back the one whose
+  restore throws, so `DelayNodeRefusesASnapshotThatLacksAKey`, which restores through a store, finds the node as it was.
+  A direct `restoreState()` call still sees the change: given three samples and no `warm`, a node of 4 that took two
+  holds three after the throw, where the fix leaves it its two. No test in the two suites makes that call with a
+  snapshot that lacks a key. The rule that a restore reads every key before anything changes is flywheel-dag#99's, and
+  this plan leaves it as it is.
 - **The tests compare to the bit** nodes that run the same code on the same samples, so they hold under any compiler.
   The snapshots hold integer ticks and the samples, which JSON carries exactly.
 - **Assumptions:** flywheel-dag#88's fix is committed; `build/relwithdebinfo-macos-arm64` is configured and current,
