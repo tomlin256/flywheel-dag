@@ -202,8 +202,11 @@ Commit: `fix: refuse a snapshot of a larger window, and keep RollingMinMaxNode's
 - `RollingStats`' class comment says, in its snapshot paragraph, what `RollingSumNode`'s says of the refusal.
   `RollingMinMaxNode`'s says what its snapshot holds and what it keeps of a larger window's (D2). `DelayNode`'s and
   `WindowNode`'s say what they refuse.
-- `IStatefulNode::restoreState()` (`dag_state_store.hpp`) says that it throws `std::runtime_error`, and changes
-  nothing, for a key that is absent and for a snapshot the node cannot take.
+- `IStatefulNode::restoreState()`'s comment (`dag_state_store.hpp`) does not change here. At this plan's landing four
+  other classes still change their state before an absent key throws (`EWMANode`, `DeltaNode`, `LatchedDebounceNode`
+  and `RateLimiterNode`), and a value of another type throws nlohmann's `type_error` or `std::bad_any_cast`, so a
+  contract that a refused restore changes nothing would not yet be true of every node. flywheel-dag#99's plan
+  (`docs/plans/malformed_snapshot_fix_plan.md`) writes it in its Step 4, once it is.
 - `README.md`, `CLAUDE.md` and `docs/engine_rules.md` do not change: none describes a node's restore.
 
 **Done when:** each comment states what is true after Step 1, and `test_comment_refs` passes.
