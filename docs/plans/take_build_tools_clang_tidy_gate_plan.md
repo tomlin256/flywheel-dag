@@ -66,3 +66,37 @@ untagged, as build-tools' step 6 rehearses it; only `test_copy` refuses that cop
 - **`CLAUDE.md` is 6464 of its 6500 bytes.** Its edits replace text; `test_claude_md_budget` is the judge.
 
 ## Outcome
+
+As planned, in `e6aa2a4`, with three changes to the plan's wiring. The copy is build-tools v1.0.0, commit `380be2b`.
+
+- **Mac** (CMake 4.5.1, AppleClang 21.0.0): relwithdebinfo 145 of 145, with the clang-tidy gate on (LLVM 23.1.7);
+  release 93 of 93; debug 93 of 93; asan 96 of 96; tsan 95 of 95. Each tree lost `test_clang_tidy_module`, gained
+  `test_clang_tidy_config`, and lost nothing else.
+- **`ubuntu-dev`** (CMake 4.4.5, GCC 13.3): relwithdebinfo 144 of 144, with the clang-tidy gate on (LLVM 23.1.6); the
+  benchmark's invariants the same; asan 96 of 96; tsan 94 of 94. Those runs held the release's commit untagged, so they
+  left out `test_build_tools_copy`, which refuses an untagged copy; with the tag's copy it passes in every tree on both
+  hosts.
+- **The gate** has 52 tests on both hosts, before and after: the same 45 units, each named by its path
+  (`clang_tidy_tests_<stem>` for 38, `clang_tidy_examples_<stem>` for 4, `clang_tidy_benchmarks_<stem>` for 3),
+  `clang_tidy_canary_own_header` where `clang_tidy_canary_engine_header` was, and `clang_tidy_headers_alone`. A unit's
+  command differs only in `--config-file=<root>/.clang-tidy` and the SDK given by `--extra-arg-before`; no unit has a
+  finding.
+- **Hand-made changes:** `.clang-tidy` without `ExcludeHeaderFilterRegex` fails `test_clang_tidy_config` and, with the
+  tool, `clang_tidy_canary_dependency_header`; `benchmarks` or `tests` left out of the header filter fails
+  `test_clang_tidy_config`, naming the headers; `|| true` after the workflow's ctest run fails `test_ci_clang_tidy`; the
+  call moved above the benchmarks' `add_subdirectory` fails `test_clang_tidy_config` and six cases of
+  `test_clang_tidy_wiring`; the tool resolved after the fetches, the tests-off refusal removed, the tool resolved or the
+  call made in a subproject, `EXCLUDE` dropped, another `OWN_HEADER_DIR` and `MAJOR 22` each fail
+  `test_clang_tidy_wiring`; the root's major alone moved to 22 fails `test_ci_clang_tidy`; the call made with the tests
+  off fails `test_strict_configure`.
+- **The call is made where the tests are on** (`_flywheel_dag_top_level AND FLYWHEEL_DAG_BUILD_TESTS`), not at the top
+  level alone: the copy refuses an `EXCLUDE` directory that does not exist, whatever the tool, and
+  `test_strict_configure` configures a copy of the root with the tests off and no `tests/sanitizer_canary`. A configure
+  with the tests off does not check the call's arguments; every other configure and `test_clang_tidy_wiring` do.
+- **`clang_tidy_headers_alone`** takes a unit's arguments from `ARGS_OUT`, which carry `--config-file`, and refuses a
+  run without one; `tests/check_headers_alone.cmake` takes no `CONFIG_FILE`, since clang-tidy refuses `--config-file`
+  given twice. The LLVM major is `_flywheel_dag_llvm_major`, set in the root's top block before the fetches, and
+  `tests/CMakeLists.txt` passes it as `MAJOR` to the workflow and wiring checks.
+- The workflow's steps did not change, since the copy's check passes on them; its comments name the copy's files.
+  `README.md`'s clang-tidy paragraph and `CLAUDE.md` name the copy's module; `CLAUDE.md` is 6473 bytes. The plans of
+  earlier work still name the deleted files, as their records.
