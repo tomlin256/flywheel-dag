@@ -199,8 +199,8 @@ protected:
     /// A two-phase node keeps its held value and dirty state; its restored state
     /// remains unfinished until published, replaced by a restore, or sampled.
     /// The next Engine restore discards old marks, so it won't finish a node
-    /// just because it was put back. Window reconstruction and integral
-    /// conversion have the same rounding limits as an ordinary restore.
+    /// just because it was put back. Window reconstruction has the same
+    /// rounding limits as an ordinary restore.
     /// On success finishRestore() publishes and settles only the restored nodes.
     template<typename RestoreOne>
     static void restoreEach(const std::vector<StatefulNodePtr>& nodes, const RestoreOne& restoreOne);

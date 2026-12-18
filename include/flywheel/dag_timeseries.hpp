@@ -111,6 +111,7 @@
 #include "dag_window_status.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <deque>
 #include <format>
 #include <optional>
@@ -132,8 +133,7 @@
 namespace dag::ts {
 
 namespace detail {
-// A 64-bit integral value beyond double's 53 bits of precision restores rounded
-// (flywheel-dag#103). The double its maximum rounds to restores as the maximum.
+// The double an integral maximum rounds to restores as that maximum in a legacy snapshot.
 template<typename T> T fromSnapshot(double value);
 
 enum class RestoreKept : std::uint8_t { None, Value, StandIn, NoSample };
@@ -244,7 +244,7 @@ protected:
     /// Whether the node sampled, from the bag itself between restore halves.
     bool snapshotSampled() const;
     /// The published value (the snapshot's between restore halves), or null for
-    /// a stand-in, no sample, or a number its saved double cannot give back.
+    /// a stand-in, no sample, or a floating-point number its saved double cannot give back.
     ValuePtr snapshotValue() const;
 
     State   state_{};
@@ -392,8 +392,9 @@ static_assert(sizeof(RateLimiterNodeState<double>)
 // WindowNode<T>
 // Keeps the last `capacity` values. Output: std::deque<T>.
 // A snapshot with more than `capacity` samples is refused without changing the window.
-// At integral T, samples must be whole and within the saved range of T;
-// the double T's greatest value rounds to restores as that greatest value.
+// Integral samples are saved losslessly as pairs of 32-bit limbs. Legacy
+// double samples must be whole and within T's range; the double T's greatest
+// value rounds to restores as that greatest value.
 // ─────────────────────────────────────────────────────────────────────────────
 template<typename T>
 class WindowNode
@@ -744,9 +745,10 @@ public:
 
     T    doCompute(const T& x, State& s);
     std::optional<T> doRestoredValue(const State& st) const;
-    /// With a previous sample, save the published difference under `delta`.
-    /// Write `standIn` instead for a stand-in or a value its double cannot
-    /// give back (flywheel-dag#103).
+    /// With a previous sample, save the published difference under `delta`
+    /// (or `deltaExact` for integral T).
+    /// Write `standIn` instead for a stand-in or a floating-point value its
+    /// double cannot give back.
     void doSaveState(INodeState& s, const State& st) const;
     /// Without a saved difference, keep the value held or use zero. Refuse
     /// `standIn` true beside `delta` before changing the node.
@@ -1064,8 +1066,8 @@ public:
 
     T    doCompute(const T& x, State& s);
     std::optional<T> doRestoredValue(const State& st) const;
-    /// When warm, save `delayed`, or `standIn` for a stand-in or a sample
-    /// that cannot round-trip, under the same rules as DeltaNode.
+    /// When warm, save `delayed` (or `delayedExact` for integral T), or
+    /// `standIn` under the same rules as DeltaNode.
     void doSaveState(INodeState& s, const State& st) const;
     /// Warm without a saved value, keep the value held or use initialValue.
     /// Refuse `standIn` true beside `delayed` before changing the node.
