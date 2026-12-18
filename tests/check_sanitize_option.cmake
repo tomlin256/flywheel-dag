@@ -51,7 +51,6 @@ set(min_units 5)
 file(REMOVE_RECURSE "${SCRATCH_DIR}")
 file(MAKE_DIRECTORY "${SCRATCH_DIR}/build")
 
-set(cases 0)
 set(failures "")
 
 # Configure <source> into SCRATCH_DIR/build/<name>. Sets <prefix>_rc, <prefix>_text (the output and the error output, runs of
