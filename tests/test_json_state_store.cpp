@@ -17,7 +17,9 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -35,9 +37,12 @@ using namespace dag::ts;
 class TempDir {
 public:
     TempDir() {
-        dir_ = std::filesystem::temp_directory_path()
-             / ("flywheel_test_" + std::to_string(std::rand()));
-        std::filesystem::create_directories(dir_);
+        std::string pattern = (std::filesystem::temp_directory_path()
+                             / "flywheel_test_XXXXXX").string();
+        if (mkdtemp(pattern.data()) == nullptr) {
+            throw std::system_error(errno, std::generic_category(), "mkdtemp");
+        }
+        dir_ = pattern;
     }
     ~TempDir() { std::filesystem::remove_all(dir_); }
     std::filesystem::path path() const { return dir_; }
