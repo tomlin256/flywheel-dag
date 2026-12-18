@@ -31,7 +31,9 @@
 //  • RollingStats, RollingSumNode, DelayNode and WindowNode reject a snapshot
 //    with more samples than their window: restoreState() throws std::runtime_error,
 //    naming the node, before changing it. RollingMinMaxNode keeps only the
-//    candidates its own window would retain.
+//    candidates its own window would retain. When the window grows, the node
+//    fills on from the samples the snapshot covers. A delay is not warm while
+//    it is still returning its initial value instead of a delayed sample.
 //
 // Node catalogue
 // ──────────────
@@ -519,7 +521,10 @@ using RollingSumNodePtr = std::shared_ptr<RollingSumNode>;
 // RollingMinMaxNode
 // Sliding min and max via two monotonic deques, O(1) amortized.
 // Output: std::pair<double,double>  {min, max}
-// A snapshot holds the tick and both deques' candidates with their ticks.
+// Snapshot ticks count from the oldest sample covered: `tick` is the number
+// covered, so a larger window fills on from that count. Legacy snapshots
+// (e.g. v1.4.0) count from the first sample taken; when the window grows,
+// filled() can therefore report full before the missing history is replaced.
 // Restore drops candidates older than this window; even at zero, the newest remains.
 // `window` is less than SIZE_MAX: make() throws std::invalid_argument for
 // SIZE_MAX.
@@ -536,7 +541,7 @@ public:
     static std::shared_ptr<RollingMinMaxNode> make(
         std::string name, NodePtr upstream, std::size_t window);
 
-    // IWindowed — filled = min(tick, window) because each push advances state_.tick
+    // Each push advances tick, starting at the snapshot's count after restore.
     std::size_t capacity() const noexcept override { return window_; }
     std::size_t filled()   const noexcept override {
         return state_.tick < window_ ? state_.tick : window_;
@@ -887,6 +892,8 @@ private:
 // N-tick ring buffer.  Returns the value from exactly N ticks ago.
 // On the first N ticks the output is `initialValue` (default T{}).
 // A snapshot of more than N samples is refused without changing the buffer or warm flag.
+// With fewer than N restored samples, the node gives initialValue until its
+// buffer fills and it takes one more sample.
 // Output: T
 // `delay` is less than SIZE_MAX: make() throws std::invalid_argument for
 // SIZE_MAX.
@@ -905,7 +912,8 @@ public:
 
     /// How many ticks have been buffered so far.
     std::size_t bufferedCount() const;
-    /// True once the first real delayed value has been emitted (i.e., delay+1 ticks seen).
+    /// True from the push that emits a real delayed sample. A restore keeps
+    /// this flag only if the saved node was warm and held exactly delay samples.
     bool isWarm() const;
 
     // IWindowed
