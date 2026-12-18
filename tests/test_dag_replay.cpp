@@ -26,6 +26,8 @@
 #include <flywheel/dag_replay.hpp>
 #include <flywheel/dag_engine.hpp>
 
+#include "allocation_counter.hpp"
+
 #include <chrono>
 
 namespace {
@@ -271,6 +273,54 @@ TEST(ReplayQueue, BatchBoundariesPreserved) {
     ASSERT_EQ(batches.size(), 2u);
     EXPECT_EQ(batches[0], (std::vector<int>{10, 11, 12}));   // 3-item batch intact
     EXPECT_EQ(batches[1], (std::vector<int>{20}));           // never merged
+}
+
+TEST(ReplayQueue, EmptyFlushesReuseEmptyValueWithoutAllocating) {
+    auto coord = ReplayCoordinator::make(scheduleFromSeqs({1, 2, 3, 4, 5}));
+    auto queue = ReplayQueue<int>::make("q", {{2, {10, 11}}, {4, {}}, {5, {20}}}, coord);
+    dag::EvalContext ctx;
+
+    coord->flush();
+    std::size_t delivered = 0;
+    const long idleAllocations = allocation_counter::allocations_during([&] {
+        for (int i = 0; i < 100; ++i) delivered += queue->flush();
+    });
+    EXPECT_EQ(idleAllocations, 0);
+    EXPECT_EQ(delivered, 0u);
+    EXPECT_EQ(queue->pendingCount(), 3u);
+    const auto empty = queue->eval(ctx);
+    EXPECT_TRUE(dag::get_value<std::vector<int>>(empty).empty());
+    EXPECT_FALSE(queue->dirty());
+
+    coord->flush();
+    EXPECT_EQ(queue->flush(), 2u);
+    EXPECT_TRUE(queue->dirty());
+    const auto batch = queue->eval(ctx);
+    EXPECT_EQ(dag::get_value<std::vector<int>>(batch), (std::vector<int>{10, 11}));
+    EXPECT_TRUE(queue->givenSince(empty));
+
+    coord->flush();
+    EXPECT_EQ(allocation_counter::allocations_during([&] { delivered = queue->flush(); }), 0);
+    EXPECT_EQ(delivered, 0u);
+    EXPECT_FALSE(queue->dirty());
+    EXPECT_FALSE(queue->givenSince(batch));
+    EXPECT_TRUE(dag::get_value<std::vector<int>>(queue->eval(ctx)).empty());
+
+    coord->flush();
+    EXPECT_EQ(allocation_counter::allocations_during([&] { delivered = queue->flush(); }), 0);
+    EXPECT_EQ(delivered, 0u);
+    EXPECT_EQ(queue->pendingCount(), 1u);
+    EXPECT_FALSE(queue->dirty());
+    EXPECT_TRUE(dag::get_value<std::vector<int>>(queue->eval(ctx)).empty());
+
+    coord->flush();
+    EXPECT_EQ(queue->flush(), 1u);
+    EXPECT_EQ(dag::get_value<std::vector<int>>(queue->eval(ctx)), (std::vector<int>{20}));
+    coord->flush();
+    EXPECT_EQ(allocation_counter::allocations_during([&] { delivered = queue->flush(); }), 0);
+    EXPECT_EQ(delivered, 0u);
+    EXPECT_EQ(queue->pendingCount(), 0u);
+    EXPECT_TRUE(dag::get_value<std::vector<int>>(queue->eval(ctx)).empty());
 }
 
 TEST(ReplayAlignment, TwoInputsOneQueueInterleavedSeqs) {

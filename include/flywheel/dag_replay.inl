@@ -157,6 +157,7 @@ ReplayQueue<T>::ReplayQueue(std::string n,
                             ReplayCoordinatorPtr coord)
     : name_(std::move(n))
     , value_(make_value(std::vector<T>{}))
+    , emptyValue_(value_)
     , batches_(std::move(batches))
     , coord_(std::move(coord)) {}
 
@@ -171,17 +172,19 @@ std::shared_ptr<ReplayQueue<T>> ReplayQueue<T>::make(
 
 template<typename T>
 std::size_t ReplayQueue<T>::flush() {
-    std::vector<T> batch;   // empty on a non-matching cycle
     if (cursor_ < batches_.size() && batches_[cursor_].seq == coord_->currentSeq()) {
-        batch = batches_[cursor_].value;
+        auto batch = batches_[cursor_].value;
         ++cursor_;
+        if (!batch.empty()) {
+            const std::size_t n = batch.size();
+            value_ = make_value(std::move(batch));
+            markDirty();
+            notifyDownstream();
+            return n;
+        }
     }
-    const std::size_t n = batch.size();
-    value_ = make_value(std::move(batch));   // always refresh (mirrors AsyncQueue)
-    if (n == 0) return 0;
-    markDirty();
-    notifyDownstream();
-    return n;
+    value_ = emptyValue_;
+    return 0;
 }
 
 template<typename T>

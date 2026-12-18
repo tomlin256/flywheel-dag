@@ -53,6 +53,7 @@ set(FLYWHEEL_DAG_COUNTING_TESTS
   test_dag_reduce_choice
   test_dag_reduce_roots
   test_dag_reduce_timeseries
+  test_dag_replay
   test_reduction_node
   test_value_slot
 )
