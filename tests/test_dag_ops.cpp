@@ -26,6 +26,57 @@ T evalAs(const std::shared_ptr<Node>& n) {
     return get_value<T>(n->eval(ctx));
 }
 
+namespace {
+
+class CountingInput : public NodeBase {
+public:
+    explicit CountingInput(double value) : value_(make_value(value)) {}
+    ValuePtr eval(EvalContext&) override {
+        ++pulls;
+        markClean();
+        return value_;
+    }
+    std::string name() const override { return "counting"; }
+    std::vector<NodePtr> inputs() const override { return {}; }
+    NodeKind kind() const override { return NodeKind::Input; }
+    void set(double value) {
+        value_ = make_value(value);
+        notifyDownstream();
+    }
+    int pulls = 0;
+
+private:
+    ValuePtr value_;
+};
+
+template<typename Op>
+void checkSinglePass(double initial, double changed) {
+    auto a = std::make_shared<CountingInput>(2.0);
+    auto b = std::make_shared<CountingInput>(3.0);
+    auto fold = ops::NAryOpNode<double, Op>::make("fold", {a, b});
+    EvalContext ctx;
+    EXPECT_DOUBLE_EQ(get_value<double>(fold->eval(ctx)), initial);
+    EXPECT_EQ(a->pulls, 1);
+    EXPECT_EQ(b->pulls, 1);
+
+    a->set(4.0);
+    EXPECT_DOUBLE_EQ(get_value<double>(fold->eval(ctx)), changed);
+    EXPECT_EQ(a->pulls, 2);
+    EXPECT_EQ(b->pulls, 2);
+
+    ctx.forceRecompute = true;
+    EXPECT_DOUBLE_EQ(get_value<double>(fold->eval(ctx)), changed);
+    EXPECT_EQ(a->pulls, 3);
+    EXPECT_EQ(b->pulls, 3);
+}
+
+} // namespace
+
+TEST(DagOpsTests, FloatingPointFoldsPullEachInputOnce) {
+    checkSinglePass<ops::PlusOp<double>>(5.0, 7.0);
+    checkSinglePass<ops::MultipliesOp<double>>(6.0, 12.0);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // SumNode<T>
 // ─────────────────────────────────────────────────────────────────────────────
