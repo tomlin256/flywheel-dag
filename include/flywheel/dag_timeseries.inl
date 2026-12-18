@@ -627,6 +627,7 @@ inline void RollingStats::doSaveState(INodeState& s, const State& st) const {
     s["prevMean"]   = st.prevMean;
     s["prevStddev"] = st.prevStddev;
     s["count"]      = st.count;
+    s["frontSize"]  = st.frontEnd - st.frontHead;
 }
 
 inline void RollingStats::doRestoreState(const INodeState& s, State& st) {
@@ -641,27 +642,33 @@ inline void RollingStats::doRestoreState(const INodeState& s, State& st) {
     const double prevMean   = s["prevMean"].as<double>();
     const double prevStddev = s["prevStddev"].as<double>();
     const auto count        = s["count"].as<std::size_t>();
+    const auto frontSize    = s.contains("frontSize")
+        ? s["frontSize"].as<std::size_t>() : 0;
     if (count != vec.size())
         throw std::runtime_error(std::format(
             "RollingStats '{}': the snapshot's 'count' is {}, where the number of samples in its 'buf' is {}",
             name(), count, vec.size()));
+    if (frontSize > vec.size())
+        throw std::runtime_error(std::format(
+            "RollingStats '{}': the snapshot's 'frontSize' is {}, where the number of samples in its 'buf' is {}",
+            name(), frontSize, vec.size()));
     st.buf.clear();
-    for (double v : vec) st.buf.push_back(v);
+    for (std::size_t i = 0; i < frontSize; ++i) st.buf.push_back(vec[i]);
+    flip(st);
+    for (std::size_t i = frontSize; i < vec.size(); ++i) {
+        st.buf.push_back(vec[i]);
+        if (frontSize > 0) pushBack(vec[i], st);
+    }
     st.mean       = mean;
     st.M2         = M2;
     st.prevMean   = prevMean;
     st.prevStddev = prevStddev;
     st.count      = count;
-    // The snapshot holds the samples and not the front and back: every sample
-    // goes to the back, which takes the stats as saved. Until the window first
-    // fills they are the back's own, so the back is the saved node's to the bit,
-    // with nothing recomputed that a compiler could round another way. A full
-    // window flips at the next sample, which empties the back.
-    st.frontHead = 0;
-    st.frontEnd  = 0;
-    st.backCount = vec.size();
-    st.backMean  = st.mean;
-    st.backM2    = st.M2;
+    if (frontSize == 0) {
+        st.backCount = count;
+        st.backMean  = mean;
+        st.backM2    = M2;
+    }
 }
 
 // The window's stats are the front's oldest suffix and the back, combined by
