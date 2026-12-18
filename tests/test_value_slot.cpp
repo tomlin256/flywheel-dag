@@ -115,11 +115,8 @@ TEST(ValueSlot, WindowedNodesAllocateNothingInSteadyState) {
     EXPECT_NE(sink, 0.0);
 }
 
-// dag::Input<T>::set() is deliberately NOT slotted: Engine::makeInput documents
-// it as callable from application code, which may be off the eval thread, where
-// use_count() is not a sound ownership test (flywheel-dag#31). This pins that
-// exclusion so it cannot be "optimised" away without someone deciding to.
-TEST(ValueSlot, InputSetStillAllocatesByDesign) {
+// Input<T>::set() currently allocates a fresh value for every call.
+TEST(ValueSlot, InputSetAllocates) {
     auto in     = Input<double>::make("in", 0.0);
     auto square = ComputeNode<double, double>::make(
         "square", std::make_tuple(std::static_pointer_cast<INode>(in)),
