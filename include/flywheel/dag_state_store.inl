@@ -30,6 +30,37 @@
 
 namespace dag {
 
+inline detail::StatefulNodeRegistry& detail::statefulNodeRegistry() {
+    static StatefulNodeRegistry registry;
+    return registry;
+}
+
+inline void detail::StatefulNodeRegistry::add(const StatefulNodePtr& node) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (nodes_.size() == nodes_.capacity())
+        std::erase_if(nodes_, [](const auto& entry) { return entry.expired(); });
+    nodes_.push_back(node);
+}
+
+inline std::vector<StatefulNodePtr> detail::StatefulNodeRegistry::live() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<StatefulNodePtr> result;
+    std::erase_if(nodes_, [&](const auto& entry) {
+        if (auto node = entry.lock()) {
+            result.push_back(std::move(node));
+            return false;
+        }
+        return true;
+    });
+    return result;
+}
+
+template<typename T> requires std::derived_from<T, IStatefulNode> && std::derived_from<T, INode>
+void wire(const std::shared_ptr<T>& self, const std::vector<NodePtr>& ins) {
+    wire(std::static_pointer_cast<INode>(self), ins);
+    detail::statefulNodeRegistry().add(self);
+}
+
 inline RestoreSources::ListPtr RestoreSources::behind(const NodePtr& node) {
     const auto [it, fresh] = visited_.try_emplace(node.get());
     if (!fresh) return it->second;

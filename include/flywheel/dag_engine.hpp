@@ -343,6 +343,17 @@ public:
     /// thread while it runs is not supported, as addOutput() says.
     std::vector<dag::StatefulNodePtr> discoverStatefulNodes() const;
 
+    /// Warn for each live, persistable node registered by stateful dag::wire()
+    /// that no output of this engine reaches. Call after installing all modules.
+    /// The registry is process-wide: nodes belonging to other engines are also
+    /// reported. Nodes opting out of persistence are ignored. A composite can
+    /// save an owned node's state itself even if the walk does not reach it;
+    /// such a node is reported too.
+    /// Like saveState(), this excludes cycles and throws when called inside one.
+    /// Callers must synchronize node access, including persistState(), with
+    /// cycles and other graph access in any other engine.
+    void checkOrphans() const;
+
     // ── Run control ───────────────────────────────────────────────────────────
 
     /// Block and run until stop() is called.
