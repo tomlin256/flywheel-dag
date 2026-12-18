@@ -116,9 +116,15 @@
 #include <span>
 #include <cmath>
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace dag::ts {
