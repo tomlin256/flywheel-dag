@@ -13,6 +13,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <spdlog/spdlog.h>
 
 #include "dag_thread_fence.hpp"
@@ -166,13 +167,27 @@ inline Engine::StatefulList Engine::snapshotNodes() const {
     return nodes;
 }
 
+inline Engine::SnapshotScope::SnapshotScope(const Engine& engine, std::string_view call)
+    : engine_(engine), lock_(engine.cycleMu_)
+{
+    engine.refuseInCycle(call);
+    if (engine.snapshotInFlight_)
+        throw std::runtime_error("Engine snapshot called during a snapshot");
+    engine.snapshotInFlight_ = true;
+}
+
+inline Engine::SnapshotScope::~SnapshotScope() {
+    engine_.snapshotInFlight_ = false;
+}
+
 inline void Engine::saveState() const {
+    const SnapshotScope scope(*this, "saveState");
     if (!store_) return;
     store_->save(snapshotNodes());
 }
 
 inline bool Engine::restoreState() {
-    refuseInCycle("restoreState");
+    const SnapshotScope scope(*this, "restoreState");
     if (!store_) return false;
     auto nodes = snapshotNodes();
     // A previous restore may have thrown or returned false. Only marks made
@@ -499,6 +514,7 @@ inline CycleSeqLockPtr Engine::cycleSeqLock() const { return cycleSeqLock_; }
 }
 
 inline void Engine::cycle() {
+    const std::lock_guard<std::recursive_mutex> cycleLock(cycleMu_);
     // A step() or run() made inside a cycle would flush every source a second
     // time, which drops an AsyncQueue's batch, and open a second scope on the lock: while it lasts a
     // reader on another thread sees no cycle open, and its end clears the record of the cycle's
@@ -506,6 +522,8 @@ inline void Engine::cycle() {
     // guard, so a refused call begins nothing. The throw is out of line: the check is two loads, a
     // compare and a branch.
     if (cycleInFlight()) throwNestedCycle();
+    if (snapshotInFlight_)
+        throw std::runtime_error("Engine::step() or Engine::run() called during a snapshot");
     const CycleSeqLock::WriteScope writeScope(*cycleSeqLock_);
     cycles_.fetch_add(1, std::memory_order_relaxed);
 

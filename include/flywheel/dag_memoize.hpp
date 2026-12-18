@@ -12,7 +12,15 @@
 
 #pragma once
 #include "dag.hpp"
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <string>
+#include <tuple>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace dag {
 

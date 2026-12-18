@@ -88,6 +88,7 @@ option(FLYWHEEL_DAG_INSTALL          "Generate the install rules and the package
 set(FLYWHEEL_DAG_CLANG_TIDY "" CACHE STRING
     "clang-tidy command that holds the project's sources to .clang-tidy; empty leaves the clang_tidy_ tests out")
 set(FLYWHEEL_DAG_CLANG_TIDY_ARGS "" CACHE STRING "Extra arguments for every clang-tidy run, a list")
+set(FLYWHEEL_DAG_INCLUDE_CLEANER "" CACHE STRING "clang-include-cleaner command; empty leaves its tests out")
 set(_flywheel_dag_llvm_major 23)
 set(_flywheel_dag_clang_tidy "")
 if(_flywheel_dag_top_level)
@@ -97,6 +98,9 @@ if(_flywheel_dag_top_level)
     if(NOT "${_flywheel_dag_clang_tidy}" STREQUAL "" AND NOT FLYWHEEL_DAG_BUILD_TESTS)
         message(FATAL_ERROR "FLYWHEEL_DAG_CLANG_TIDY is set, and the clang_tidy_ tests are registered with the "
                             "tests: turn FLYWHEEL_DAG_BUILD_TESTS on")
+    endif()
+    if(NOT "${FLYWHEEL_DAG_INCLUDE_CLEANER}" STREQUAL "" AND NOT FLYWHEEL_DAG_BUILD_TESTS)
+        message(FATAL_ERROR "FLYWHEEL_DAG_INCLUDE_CLEANER is set: turn FLYWHEEL_DAG_BUILD_TESTS on")
     endif()
 endif()
 
@@ -390,5 +394,20 @@ if(_flywheel_dag_top_level AND FLYWHEEL_DAG_BUILD_TESTS)
                     "-DDEPENDENCY_INCLUDE_DIRS=${spdlog_SOURCE_DIR}/include|${nlohmann_json_SOURCE_DIR}/include"
                     -DWORK_DIR=${PROJECT_BINARY_DIR}/clang_tidy_headers_alone ${_flywheel_dag_alone_library}
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_headers_alone.cmake)
+    endif()
+    if(NOT "${FLYWHEEL_DAG_INCLUDE_CLEANER}" STREQUAL "")
+        set(_flywheel_dag_cleaner_args
+            -DTOOL=${FLYWHEEL_DAG_INCLUDE_CLEANER} -DMAJOR=${_flywheel_dag_llvm_major}
+            -DINCLUDE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/include
+            "-DDEPENDENCY_INCLUDE_DIRS=${spdlog_SOURCE_DIR}/include|${nlohmann_json_SOURCE_DIR}/include")
+        add_test(NAME clang_tidy_include_cleaner
+            COMMAND ${CMAKE_COMMAND} ${_flywheel_dag_cleaner_args} -DWORK_DIR=${PROJECT_BINARY_DIR}/include_cleaner
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_include_cleaner.cmake)
+        set_tests_properties(clang_tidy_include_cleaner PROPERTIES TIMEOUT 600)
+        add_test(NAME clang_tidy_include_cleaner_canary
+            COMMAND ${CMAKE_COMMAND} -DTOOL=${FLYWHEEL_DAG_INCLUDE_CLEANER} -DMAJOR=${_flywheel_dag_llvm_major}
+                    -DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/check_include_cleaner.cmake
+                    -DWORK_DIR=${PROJECT_BINARY_DIR}/include_cleaner_canary
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_include_cleaner_canary.cmake)
     endif()
 endif()
