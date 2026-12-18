@@ -559,6 +559,10 @@ if(_flywheel_dag_top_level)
       "-DLEGS=ubuntu-latest:relwithdebinfo-linux-x86_64;macos-latest:relwithdebinfo-macos-arm64"
       "-DCONFIGURE_WITH=-Werror=author;-Werror=deprecated"
       -P ${PROJECT_SOURCE_DIR}/cmake/shared/checks/check_clang_tidy_workflow.cmake)
+  add_test(NAME test_ci_include_cleaner
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_ci_include_cleaner.cmake)
 endif()
 
 # The sanitizer workflow cannot be run here either, so this holds what a run would find out late or not at all: that every mode
