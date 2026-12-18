@@ -531,6 +531,7 @@ It is built on demand and is not a ctest test:
 cmake --build --preset relwithdebinfo-macos-arm64 --target bench_hot_path
 ./build/relwithdebinfo-macos-arm64/bin/bench_hot_path                # 200000 measured cycles per row
 ./build/relwithdebinfo-macos-arm64/bin/bench_hot_path --invariants   # the exact columns only
+./build/relwithdebinfo-macos-arm64/bin/bench_hot_path --queue-arrivals  # also time an arriving queue
 ```
 
 On Linux it is `relwithdebinfo-linux-arm64` or `relwithdebinfo-linux-x86_64`, the tree CI builds.
@@ -541,6 +542,10 @@ machine. The other columns are exact, and the same on every platform:
 - `allocs/cycle` counts calls to any of the global allocation functions, and is 0 in every row;
 - `callbacks` counts the output callbacks that fired;
 - `checksum` is the sum of the values they received.
+
+The opt-in `queue-arrivals` row posts one value to an `AsyncQueue<double>` on every cycle.
+It allocates batches, and its allocation count can differ between standard libraries; it is
+therefore excluded from `--invariants`.
 
 CI prints the timings and fails if `--invariants` differs from
 [`benchmarks/expected_invariants.txt`](benchmarks/expected_invariants.txt). A test,
