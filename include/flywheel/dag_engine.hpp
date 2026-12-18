@@ -173,7 +173,7 @@ using CycleSeqLockPtr = std::shared_ptr<const CycleSeqLock>;
 namespace detail {
 
 // BasicWakeState — what Engine::run() waits on and everything that wakes it: the flag that says there
-// is work, the flag that says a run is going, and the mutex and condition variable that carry them.
+// is work, the run and stop state, and the mutex and condition variable that carry them.
 // A source's wake hook and poke() call signalWork(), stop() calls requestStop(), and run() calls
 // beginRun(), waitForWork() and endRun(). The Engine and every hook it hands out share one through a
 // shared_ptr, so a source can still be posted to after its Engine is gone.
@@ -183,18 +183,17 @@ namespace detail {
 // across both. A writer that stored without mu_ could land between them:
 //
 //     waiter:  lock mu_, test (no work, running) ........................ block
-//     writer:                     running_ = false; notify_all() ......... (nobody waiting yet: dropped)
+//     writer:                     stop; notify_all() ..................... (nobody waiting yet: dropped)
 //
 // and the waiter would block on a predicate that is already true, with no one left to say so: run()
 // would sleep until a post or a poke() reached it, and stop() was the call meant to end it.
 // With the store made under mu_, the writer comes either before the waiter's test,
 // which then sees it, or after the waiter's block, which the notification then reaches.
 //
-// signalWork() and requestStop() are the only writers of hasWork_ and running_ that a waiter's
-// predicate can see while it waits, and both take mu_. The members are out of the Engine's reach, so
-// no other code can write them without it. beginRun() and endRun() store running_ without the lock:
-// they run on the run thread, outside any wait, and endRun() runs in a destructor, where a lock that
-// throws would terminate.
+// signalWork() and requestStop() are the only writers a waiter's predicate can see while it waits,
+// and both take mu_. beginRun() and endRun() change the atomic state outside a wait, without the
+// lock; endRun() runs in a destructor, where a lock that throws would terminate. The state keeps a
+// stopping run owned until endRun(), and orders a stop against both startup and exit.
 //
 // Mutex and CondVar are std::mutex and std::condition_variable in the Engine. A test gives the class a
 // mutex that reports contention and a condition variable that pauses between its predicate and its
@@ -203,7 +202,7 @@ namespace detail {
 template<typename Mutex, typename CondVar>
 class BasicWakeState {
 public:
-    /// run() claims the run flag. False, with the flag untouched, when a run already holds it.
+    /// run() claims the run, including a pending stop. False when another run still owns it.
     bool beginRun();
     /// run()'s exit, a throw included. It takes no lock, so it cannot throw from a destructor.
     void endRun();
@@ -211,7 +210,7 @@ public:
 
     /// A source's wake hook and poke(): there is work for run().
     void signalWork();
-    /// stop(): ends the run in progress once its current cycle is over.
+    /// stop(): ends the run in progress or cancels the next run.
     void requestStop();
     /// run(): blocks until there is work or a stop. True: work, and the flag is consumed. False: stopped.
     bool waitForWork();
@@ -222,7 +221,8 @@ protected:
     Mutex             mu_;
     CondVar           cv_;
     bool              hasWork_ = false;   // guarded by mu_
-    std::atomic<bool> running_{false};    // stored under mu_ by requestStop(); the others use it without
+    enum class RunState { idle, running, stopping, stopPending };
+    std::atomic<RunState> runState_{RunState::idle};
 };
 
 } // namespace detail
@@ -356,7 +356,8 @@ public:
 
     // ── Run control ───────────────────────────────────────────────────────────
 
-    /// Block and run until stop() is called.
+    /// Block and run until stop() is called. A stop made while idle cancels this run without a cycle;
+    /// repeated stops before the run coalesce. A subsequent run starts normally.
     /// Must be called from exactly one thread.
     /// An exception from a node's eval() or an output callback ends the run and leaves through
     /// run(), which can then be called again. The next cycle delivers the outputs the aborted
@@ -366,7 +367,7 @@ public:
     /// loop. Inside a cycle of an engine that run() drives, it throws as for any second run().
     void run();
 
-    /// Signal the engine to stop after the current cycle finishes.
+    /// Signal the engine to stop after the current cycle finishes, or cancel the next run if idle.
     /// Safe to call from any thread, including from within output callbacks, and a stop() that
     /// arrives as run() is about to wait is not lost. It takes the mutex run()
     /// waits under, so call it from a thread, not from a signal handler.

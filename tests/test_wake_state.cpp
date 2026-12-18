@@ -84,6 +84,38 @@ TEST(WakeState, ASecondBeginRunIsRefusedAndLeavesTheFlagSet) {
     EXPECT_TRUE(wake.beginRun());   // free again
 }
 
+TEST(WakeState, AnIdleStopCancelsOneRun) {
+    RealWakeState wake;
+    wake.requestStop();
+    wake.requestStop();
+
+    ASSERT_TRUE(wake.beginRun());
+    EXPECT_FALSE(wake.running());
+    EXPECT_FALSE(wake.beginRun());
+    wake.endRun();
+
+    ASSERT_TRUE(wake.beginRun());
+    EXPECT_TRUE(wake.running());
+    wake.endRun();
+}
+
+TEST(WakeState, AStoppedRunKeepsItsClaimUntilItEnds) {
+    RealWakeState wake;
+    ASSERT_TRUE(wake.beginRun());
+    wake.requestStop();
+    EXPECT_FALSE(wake.beginRun());
+    wake.requestStop();
+    wake.endRun();
+
+    ASSERT_TRUE(wake.beginRun());
+    EXPECT_TRUE(wake.running());
+    wake.endRun();
+    wake.requestStop();
+    ASSERT_TRUE(wake.beginRun());
+    EXPECT_FALSE(wake.running());
+    wake.endRun();
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // The window between a waiter's test and its block
 //

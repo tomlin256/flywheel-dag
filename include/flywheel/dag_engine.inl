@@ -107,13 +107,20 @@ auto CycleSeqLock::readConsistent(F&& fn, const std::string_view what,
 namespace detail {
 
 template<typename Mutex, typename CondVar>
-bool BasicWakeState<Mutex, CondVar>::beginRun() { return !running_.exchange(true); }
+bool BasicWakeState<Mutex, CondVar>::beginRun() {
+    auto state = runState_.load();
+    for (;;) {
+        if (state == RunState::running || state == RunState::stopping) return false;
+        const auto next = state == RunState::idle ? RunState::running : RunState::stopping;
+        if (runState_.compare_exchange_weak(state, next)) return true;
+    }
+}
 
 template<typename Mutex, typename CondVar>
-void BasicWakeState<Mutex, CondVar>::endRun() { running_ = false; }
+void BasicWakeState<Mutex, CondVar>::endRun() { runState_.store(RunState::idle); }
 
 template<typename Mutex, typename CondVar>
-bool BasicWakeState<Mutex, CondVar>::running() const { return running_; }
+bool BasicWakeState<Mutex, CondVar>::running() const { return runState_.load() == RunState::running; }
 
 template<typename Mutex, typename CondVar>
 void BasicWakeState<Mutex, CondVar>::signalWork() {
@@ -129,7 +136,11 @@ void BasicWakeState<Mutex, CondVar>::requestStop() {
     // Under mu_, or the notification below can fall between the waiter's test and its block.
     {
         std::lock_guard<Mutex> lk(mu_);
-        running_ = false;
+        auto state = runState_.load();
+        while (state == RunState::idle || state == RunState::running) {
+            const auto next = state == RunState::idle ? RunState::stopPending : RunState::stopping;
+            if (runState_.compare_exchange_weak(state, next)) break;
+        }
     }
     cv_.notify_all();
 }
@@ -137,8 +148,8 @@ void BasicWakeState<Mutex, CondVar>::requestStop() {
 template<typename Mutex, typename CondVar>
 bool BasicWakeState<Mutex, CondVar>::waitForWork() {
     std::unique_lock<Mutex> lk(mu_);
-    cv_.wait(lk, [this] { return hasWork_ || !running_; });
-    if (!running_) return false;
+    cv_.wait(lk, [this] { return hasWork_ || !running(); });
+    if (!running()) return false;
     hasWork_ = false;
     return true;
 }
@@ -463,6 +474,14 @@ inline void Engine::run() {
         ~ClearOnExit() { wake.endRun(); }
     };
     const ClearOnExit clearRunning{*wake_};
+
+    if (!wake_->running()) {
+        const std::lock_guard<std::recursive_mutex> cycleLock(cycleMu_);
+        if (cycleInFlight()) throwNestedCycle();
+        if (snapshotInFlight_)
+            throw std::runtime_error("Engine::step() or Engine::run() called during a snapshot");
+        return;
+    }
 
     // Initial cycle: flush any already-pending data, deliver starting values.
     cycle();
