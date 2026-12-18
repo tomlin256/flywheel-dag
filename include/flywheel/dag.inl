@@ -487,15 +487,37 @@ std::unique_ptr<IReduceStep> InPlaceComputeNode<Out, Ins...>::reduceStep() {
 // aad::Partials
 // ─────────────────────────────────────────────────────────────────────────────
 
-inline void aad::Partials::add(std::size_t input, double d) {
+inline aad::Partials::Partials(Partials&& other) noexcept
+    : entries_(std::move(other.entries_)), size_(std::exchange(other.size_, 0)),
+      work_(std::move(other.work_)) {}
+
+inline aad::Partials& aad::Partials::operator=(Partials&& other) noexcept {
+    if (this != &other) {
+        entries_ = std::move(other.entries_);
+        size_ = std::exchange(other.size_, 0);
+        work_ = std::move(other.work_);
+    }
+    return *this;
+}
+
+[[gnu::noinline, gnu::cold]] inline void aad::Partials::grow(std::size_t input, double d) {
     entries_.push_back({input, d});
+    ++size_;
 }
 
-inline const std::vector<aad::Partials::Entry>& aad::Partials::entries() const noexcept {
-    return entries_;
+inline void aad::Partials::add(std::size_t input, double d) {
+    if (size_ == entries_.size()) [[unlikely]] {
+        grow(input, d);
+        return;
+    }
+    entries_[size_++] = {input, d};
 }
 
-inline void aad::Partials::clear() noexcept { entries_.clear(); }
+inline std::span<const aad::Partials::Entry> aad::Partials::entries() const noexcept {
+    return {entries_.data(), size_};
+}
+
+inline void aad::Partials::clear() noexcept { size_ = 0; }
 
 inline aad::Partials::Work& aad::Partials::work() noexcept { return work_; }
 
