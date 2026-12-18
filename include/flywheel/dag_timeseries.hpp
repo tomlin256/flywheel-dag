@@ -194,6 +194,8 @@ protected:
 //
 // Holds what every single-input stateful node shares: name, upstream, equality
 // policy, cache, and the IStatefulNode mixin.
+// Derived::make() must pass its concrete shared_ptr to dag::wire() after
+// construction, so the node participates in Engine::checkOrphans().
 //
 // Derived must implement three CRTP methods (enforced via static_assert):
 //   Out  doCompute(const In& input, State& state)
