@@ -75,7 +75,7 @@ Reported partialsOf(const NodePtr& n) {
     aad::Partials p;
     Reported r;
     r.ok = d->partials(ctx, p);
-    r.entries = p.entries();
+    r.entries.assign(p.entries().begin(), p.entries().end());
     return r;
 }
 
@@ -103,6 +103,47 @@ void expectCentralDifferences(const NodePtr& node, const std::vector<InputPtr<do
 }
 
 } // namespace
+
+TEST(AadPartials, StorageGrowsClearsAndReusesEntries) {
+    aad::Partials p;
+    for (std::size_t i = 0; i < 10; ++i) p.add(i % 3, static_cast<double>(i));
+    ASSERT_EQ(p.entries().size(), 10u);
+    for (std::size_t i = 0; i < 10; ++i) {
+        EXPECT_EQ(p.entries()[i].input, i % 3);
+        EXPECT_DOUBLE_EQ(p.entries()[i].d, static_cast<double>(i));
+    }
+    p.clear();
+    EXPECT_TRUE(p.entries().empty());
+    p.add(7, 42.0);
+    ASSERT_EQ(p.entries().size(), 1u);
+    EXPECT_EQ(p.entries()[0].input, 7u);
+    EXPECT_DOUBLE_EQ(p.entries()[0].d, 42.0);
+}
+
+TEST(AadPartials, CopiesAndMovesKeepOnlyLiveEntries) {
+    aad::Partials p;
+    p.add(0, 1.0);
+    p.add(1, 2.0);
+    p.clear();
+    p.add(2, 3.0);
+    aad::Partials copy = p;
+    aad::Partials moved = std::move(p);
+    EXPECT_TRUE(p.entries().empty()); // NOLINT(bugprone-use-after-move): the move leaves it empty.
+    p.add(3, 4.0);
+    ASSERT_EQ(p.entries().size(), 1u);
+    EXPECT_EQ(p.entries()[0].input, 3u);
+    ASSERT_EQ(copy.entries().size(), 1u);
+    EXPECT_EQ(copy.entries()[0].input, 2u);
+    ASSERT_EQ(moved.entries().size(), 1u);
+    EXPECT_DOUBLE_EQ(moved.entries()[0].d, 3.0);
+    copy = std::move(moved);
+    EXPECT_TRUE(moved.entries().empty()); // NOLINT(bugprone-use-after-move): the move leaves it empty.
+    moved.add(4, 5.0);
+    ASSERT_EQ(moved.entries().size(), 1u);
+    EXPECT_EQ(moved.entries()[0].input, 4u);
+    ASSERT_EQ(copy.entries().size(), 1u);
+    EXPECT_EQ(copy.entries()[0].input, 2u);
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The ops
