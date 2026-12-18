@@ -732,6 +732,30 @@ TEST(LazyInvalidation, AnNAryOpIsNotCalledWhenItsInputsDidNotMove) {
     EXPECT_EQ(CountedPlus::calls, 3) << "its inputs republished 2, so the fold had no work";
 }
 
+TEST(LazyInvalidation, FloatingPointFoldsDoNotPublishOnASkip) {
+    auto src = Input<double>::make("src", 0.0);
+    auto held = heldAtTwo(src);
+    auto eq = std::make_shared<AlwaysChangedPolicy>();
+    auto sum = ops::SumNode<double>::make("sum", {held, held}, eq);
+    auto product = ops::ProductNode<double>::make("product", {held, held, held}, eq);
+    int runs = 0;
+    auto tail = ComputeNode<double, double, double>::make(
+        "tail", {sum, product}, [&runs](const double& a, const double& b) {
+            ++runs;
+            return a + b;
+        }, InvalidationMode::Lazy);
+
+    EvalContext ctx;
+    ASSERT_DOUBLE_EQ(get_value<double>(tail->eval(ctx)), 12.0);
+    ASSERT_EQ(runs, 1);
+    src->set(1.0);
+    ASSERT_TRUE(tail->dirty());
+    EXPECT_DOUBLE_EQ(get_value<double>(tail->eval(ctx)), 12.0);
+    EXPECT_EQ(runs, 1);
+    EXPECT_FALSE(sum->dirty());
+    EXPECT_FALSE(product->dirty());
+}
+
 // The control: the same ops over an input that does move. Each count goes up,
 // so a count that stands still above is a skip, and not a counter that nothing
 // reaches.

@@ -207,25 +207,29 @@ NAryOpNode<T,Op>::NAryOpNode(std::string name, std::vector<NodePtr> ins,
                              EqualityPolicyPtr eq)
     : name_(std::move(name)), inputs_(std::move(ins)), eq_(std::move(eq)) {}
 
-// The n-ary node is the one place the resolve check costs something. Its pulls
-// and its fold are the same loop, so there is no point between "every input
-// pulled" and "the functor has run" to check at — hence the separate pull pass.
-// A node that does NOT skip re-pulls each input, but every one of them is Clean
-// by then, so the second pull is a virtual call returning cached_.
-//
-// Retaining the pulled ValuePtrs in a member vector instead would pin a
-// ValueSlot buffer and push the producer back into allocating.
+// Cheap floating-point sums and products fold while pulling: a skip discards
+// the total, but a recompute avoids a second virtual call per input. Other
+// operators first resolve the skip, so an expensive or user-defined fold does
+// not run for nothing. Retaining ValuePtrs instead would pin a ValueSlot buffer
+// and push the producer back into allocating.
 template<typename T, typename Op>
 ValuePtr NAryOpNode<T,Op>::eval(EvalContext& ctx) {
     if (!this->dirty() && !ctx.forceRecompute) return this->cached_;
     this->beginEval();
-    if (!ctx.forceRecompute) {
-        for (auto& in : inputs_) in->eval(ctx);
-        if (this->skipRecompute(ctx)) { this->endEval(); return this->cached_; }
+    constexpr bool foldWhilePulling = std::is_floating_point_v<T>
+        && (std::is_same_v<Op, PlusOp<T>> || std::is_same_v<Op, MultipliesOp<T>>);
+    if constexpr (!foldWhilePulling) {
+        if (!ctx.forceRecompute) {
+            for (auto& in : inputs_) in->eval(ctx);
+            if (this->skipRecompute(ctx)) { this->endEval(); return this->cached_; }
+        }
     }
     T total = Op::identity();
     Op op{};
     for (auto& in : inputs_) total = op(total, get_value<T>(in->eval(ctx)));
+    if constexpr (foldWhilePulling) {
+        if (this->skipRecompute(ctx)) { this->endEval(); return this->cached_; }
+    }
     this->notifyDownstream(slot_.emit(std::move(total)), eq_);
     return this->cached_;
 }

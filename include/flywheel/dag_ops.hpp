@@ -164,6 +164,10 @@ private:
 // static constexpr T identity() — the fold seed AND the 0-input answer.
 // (std::plus<T>/std::multiplies<T> model the combining rule only, not the
 // empty-input case, so they can't supply identity().)
+// Floating-point PlusOp and MultipliesOp fold while pulling, even on a skip;
+// all other folds call Op only when recomputing. A skipped fold keeps its
+// cached value and does not notify consumers, but floating-point arithmetic
+// on that path can still raise floating-point exceptions.
 // ─────────────────────────────────────────────────────────────────────────────
 template<typename T, typename Op>
 class NAryOpNode : public OpNodeImpl<NAryOpNode<T,Op>> {
