@@ -17,6 +17,59 @@ namespace dag::ts {
 namespace detail {
 
 template<typename T>
+void appendExact(std::vector<double>& out, T value) {
+    static_assert(sizeof(T) <= sizeof(std::uint64_t));
+    std::uint64_t bits;
+    if constexpr (std::is_same_v<T, bool>) bits = value ? 1 : 0;
+    else bits = static_cast<std::make_unsigned_t<T>>(value);
+    out.push_back(static_cast<double>(static_cast<std::uint32_t>(bits)));
+    out.push_back(static_cast<double>(static_cast<std::uint32_t>(bits >> 32)));
+}
+
+template<typename T>
+std::vector<T> readExact(const INodeState& s, std::string_view key, const INode& node) {
+    const auto limbs = s[key].as<std::vector<double>>();
+    auto refuse = [&]() {
+        throw std::runtime_error(std::format(
+            "node '{}': invalid integral snapshot key '{}'", node.name(), key));
+    };
+    if (limbs.size() % 2 != 0) refuse();
+    std::vector<T> result;
+    result.reserve(limbs.size() / 2);
+    for (std::size_t i = 0; i < limbs.size(); i += 2) {
+        for (std::size_t j = i; j < i + 2; ++j)
+            if (!(limbs[j] >= 0 && limbs[j] < 0x1p32 && limbs[j] == std::trunc(limbs[j]))) refuse();
+        const auto bits = static_cast<std::uint64_t>(limbs[i])
+                        | (static_cast<std::uint64_t>(limbs[i + 1]) << 32);
+        if constexpr (std::is_same_v<T, bool>) {
+            if (bits > 1) refuse();
+            result.push_back(bits != 0);
+        } else {
+            using U = std::make_unsigned_t<T>;
+            if (bits > std::numeric_limits<U>::max()) refuse();
+            const U value = static_cast<U>(bits);
+            if constexpr (std::is_signed_v<T>) result.push_back(std::bit_cast<T>(value));
+            else result.push_back(value);
+        }
+    }
+    return result;
+}
+
+template<typename T>
+void writeSnapshotNumber(INodeState& s, std::string_view key, T value) {
+    if constexpr (std::is_integral_v<T>) {
+        std::vector<double> limbs;
+        appendExact(limbs, value);
+        s[std::string(key) + "Exact"] = limbs;
+    } else {
+        s[key] = static_cast<double>(value);
+    }
+}
+
+template<typename T>
+T readSnapshotNumber(const INodeState& s, std::string_view key, const INode& node, std::string_view type);
+
+template<typename T>
 bool holdsSnapshotValue(double value) {
     return std::trunc(value) == value
         && value >= static_cast<double>(std::numeric_limits<T>::lowest())
@@ -46,6 +99,82 @@ T checkedSnapshotValue(const INode& node, std::string_view type, std::string_vie
     return fromSnapshot<T>(value);
 }
 
+template<typename T>
+T readSnapshotNumber(const INodeState& s, std::string_view key, const INode& node, std::string_view type) {
+    if constexpr (std::is_integral_v<T>) {
+        const std::string exact = std::string(key) + "Exact";
+        if (s.contains(exact)) {
+            if (s.contains(key))
+                throw std::runtime_error(std::format("node '{}': snapshot holds both '{}' and '{}'", node.name(), key, exact));
+            const auto values = readExact<T>(s, exact, node);
+            if (values.size() != 1)
+                throw std::runtime_error(std::format("node '{}': invalid integral snapshot key '{}'", node.name(), exact));
+            return values[0];
+        }
+        if (!s.contains(key)) {
+            try {
+                const auto values = readExact<T>(s, exact, node);
+                if (values.size() != 1)
+                    throw std::runtime_error(std::format("node '{}': invalid integral snapshot key '{}'", node.name(), exact));
+                return values[0];
+            } catch (const std::runtime_error&) {
+                try {
+                    return checkedSnapshotValue<T>(node, type, key, s[key].as<double>());
+                } catch (const std::runtime_error& e) {
+                    throw std::runtime_error(std::format(
+                        "node '{}': cannot read '{}' or '{}': {}", node.name(), key, exact, e.what()));
+                }
+            }
+        }
+    }
+    return checkedSnapshotValue<T>(node, type, key, s[key].as<double>());
+}
+
+template<typename T, typename Buffer>
+void writeSnapshotBuffer(INodeState& s, const Buffer& buf) {
+    std::vector<double> values;
+    if constexpr (std::is_integral_v<T>) {
+        for (std::size_t i = 0; i < buf.size(); ++i) appendExact<T>(values, buf[i]);
+        s["bufExact"] = values;
+    } else {
+        for (std::size_t i = 0; i < buf.size(); ++i) values.push_back(static_cast<double>(buf[i]));
+        s["buf"] = values;
+    }
+}
+
+template<typename T>
+std::vector<T> readSnapshotBuffer(const INodeState& s, const INode& node, std::string_view type) {
+    if constexpr (std::is_integral_v<T>) {
+        if (s.contains("bufExact")) {
+            if (s.contains("buf"))
+                throw std::runtime_error(std::format("node '{}': snapshot holds both 'buf' and 'bufExact'", node.name()));
+            return readExact<T>(s, "bufExact", node);
+        }
+        if (!s.contains("buf")) {
+            try {
+                return readExact<T>(s, "bufExact", node);
+            } catch (const std::runtime_error&) {
+                try {
+                    const auto values = s["buf"].as<std::vector<double>>();
+                    checkSnapshotValues<T>(node, type, values);
+                    std::vector<T> result;
+                    for (double value : values) result.push_back(fromSnapshot<T>(value));
+                    return result;
+                } catch (const std::runtime_error& e) {
+                    throw std::runtime_error(std::format(
+                        "node '{}': cannot read 'buf' or 'bufExact': {}", node.name(), e.what()));
+                }
+            }
+        }
+    }
+    const auto values = s["buf"].as<std::vector<double>>();
+    checkSnapshotValues<T>(node, type, values);
+    std::vector<T> result;
+    result.reserve(values.size());
+    for (double value : values) result.push_back(fromSnapshot<T>(value));
+    return result;
+}
+
 inline bool readsKey(const INodeState& s, std::string_view key, bool applies = true) {
     return s.contains(key) || (applies && s.holdsEveryKey());
 }
@@ -65,17 +194,20 @@ inline bool readsValueKey(const INodeState& s, std::string_view key, bool applie
 
 template<typename T>
 void writeNumberOrStandIn(INodeState& s, std::string_view key, const ValuePtr& value) {
-    if (value) s[key] = static_cast<double>(get_value<T>(value));
+    if (value) writeSnapshotNumber<T>(s, key, get_value<T>(value));
     else s["standIn"] = true;
 }
 
 template<typename T>
 ValuePtr readNumberOrStandIn(const INodeState& s, std::string_view key, bool applies,
                              const INode& node, std::string_view type) {
-    if (!readsValueKey(s, key, applies, node, type)) return {};
+    const std::string exact = std::string(key) + "Exact";
+    const auto actualKey = std::is_integral_v<T> && (s.contains(exact) || !s.contains(key))
+                         ? std::string_view(exact) : key;
+    if (!readsValueKey(s, actualKey, applies, node, type)) return {};
     // Keep presence separate from a plain number: GCC can misdiagnose the
     // value read from an optional here as uninitialized.
-    const T value = checkedSnapshotValue<T>(node, type, key, s[key].as<double>());
+    const T value = readSnapshotNumber<T>(s, key, node, type);
     return applies ? make_value(value) : nullptr;
 }
 
@@ -210,7 +342,7 @@ ValuePtr StatefulNodeBase<Derived, Out, In, State>::snapshotValue() const {
             return {};
         if (restore_->unfinished) value = restore_->value;
     }
-    if constexpr (std::is_arithmetic_v<Out>) {
+    if constexpr (std::is_floating_point_v<Out>) {
         if (value) {
             const Out x = get_value<Out>(value);
             const double number = static_cast<double>(x);
@@ -348,21 +480,19 @@ std::optional<std::deque<T>> WindowNode<T>::doRestoredValue(const State& st) con
 
 template<typename T>
 void WindowNode<T>::doSaveState(INodeState& s, const State& st) const {
-    std::vector<double> vec(st.buf.begin(), st.buf.end());
-    s["buf"] = vec;
+    detail::writeSnapshotBuffer<T>(s, st.buf);
 }
 
 template<typename T>
 void WindowNode<T>::doRestoreState(const INodeState& s, State& st) {
-    const auto vec = s["buf"].as<std::vector<double>>();
+    const auto vec = detail::readSnapshotBuffer<T>(s, *this, "WindowNode");
     if (vec.size() > cap_)
         throw std::runtime_error(
             "WindowNode '" + this->name() + "': the snapshot holds "
             + std::to_string(vec.size()) + " samples, more than the capacity of "
             + std::to_string(cap_));
-    detail::checkSnapshotValues<T>(*this, "WindowNode", vec);
     st.buf.clear();
-    for (double v : vec) st.buf.push_back(detail::fromSnapshot<T>(v));
+    for (const T v : vec) st.buf.push_back(v);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1092,14 +1222,14 @@ T DeltaNode<T>::doCompute(const T& x, State& s) {
 
 template<typename T>
 void DeltaNode<T>::doSaveState(INodeState& s, const State& st) const {
-    s["prev"]    = static_cast<double>(st.prev);
+    detail::writeSnapshotNumber<T>(s, "prev", st.prev);
     s["hasPrev"] = st.hasPrev;
     if (st.hasPrev) detail::writeNumberOrStandIn<T>(s, "delta", this->snapshotValue());
 }
 
 template<typename T>
 void DeltaNode<T>::doRestoreState(const INodeState& s, State& st) {
-    const T prev = detail::checkedSnapshotValue<T>(*this, "DeltaNode", "prev", s["prev"].as<double>());
+    const T prev = detail::readSnapshotNumber<T>(s, "prev", *this, "DeltaNode");
     const bool hasPrev = s["hasPrev"].as<bool>();
     const ValuePtr value = detail::readNumberOrStandIn<T>(s, "delta", hasPrev, *this, "DeltaNode");
     const auto kept = !hasPrev ? detail::RestoreKept::None
@@ -1495,14 +1625,13 @@ T RateLimiterNode<T>::doCompute(const T& x, State& s) {
 
 template<typename T>
 void RateLimiterNode<T>::doSaveState(INodeState& s, const State& st) const {
-    s["lastEmitted"] = static_cast<double>(st.lastEmitted);
+    detail::writeSnapshotNumber<T>(s, "lastEmitted", st.lastEmitted);
     s["hasEmitted"]  = st.hasEmitted;
 }
 
 template<typename T>
 void RateLimiterNode<T>::doRestoreState(const INodeState& s, State& st) {
-    const T lastEmitted = detail::checkedSnapshotValue<T>(
-        *this, "RateLimiterNode", "lastEmitted", s["lastEmitted"].as<double>());
+    const T lastEmitted = detail::readSnapshotNumber<T>(s, "lastEmitted", *this, "RateLimiterNode");
     const bool hasEmitted = s["hasEmitted"].as<bool>();
     st.lastEmitted = lastEmitted;
     st.hasEmitted = hasEmitted;
@@ -1718,32 +1847,27 @@ T DelayNode<T>::doCompute(const T& x, State& s) {
 
 template<typename T>
 void DelayNode<T>::doSaveState(INodeState& s, const State& st) const {
-    std::vector<double> vec;
-    vec.reserve(st.buf.size());
-    for (std::size_t i = 0; i < st.buf.size(); ++i)
-        vec.push_back(static_cast<double>(st.buf[i]));
-    s["buf"]  = vec;
+    detail::writeSnapshotBuffer<T>(s, st.buf);
     s["warm"] = st.warm;
     if (st.warm) detail::writeNumberOrStandIn<T>(s, "delayed", this->snapshotValue());
 }
 
 template<typename T>
 void DelayNode<T>::doRestoreState(const INodeState& s, State& st) {
-    const auto vec = s["buf"].as<std::vector<double>>();
+    const auto vec = detail::readSnapshotBuffer<T>(s, *this, "DelayNode");
     if (vec.size() > delay_)
         throw std::runtime_error(
             "DelayNode '" + this->name() + "': the snapshot holds "
             + std::to_string(vec.size()) + " samples, more than the delay of "
             + std::to_string(delay_));
     const bool warm = s["warm"].as<bool>();
-    detail::checkSnapshotValues<T>(*this, "DelayNode", vec);
     const ValuePtr value = detail::readNumberOrStandIn<T>(s, "delayed", warm, *this, "DelayNode");
     const bool restoredWarm = warm && vec.size() == delay_;
     const auto kept = !restoredWarm ? detail::RestoreKept::None
                                     : value ? detail::RestoreKept::Value : detail::RestoreKept::StandIn;
     this->keepRestored(kept, value);
     st.buf.clear();
-    for (double v : vec) st.buf.push_back(detail::fromSnapshot<T>(v));
+    for (const T v : vec) st.buf.push_back(v);
     st.warm = restoredWarm;
 }
 
