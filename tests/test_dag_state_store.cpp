@@ -15,9 +15,11 @@
 
 #include <cmath>
 #include <cstdint>
+#include <format>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace dag;
@@ -697,8 +699,8 @@ static void checkOversizedRestore(Make make, Observe observe, const std::string&
             store.restore({node});
             FAIL() << "accepted an oversized snapshot";
         } catch (const std::runtime_error& e) {
-            EXPECT_EQ(e.what(), prefix + ": the snapshot holds " + std::to_string(width)
-                                + " samples, more than the " + limit + " of 4");
+            EXPECT_EQ(e.what(), std::format("{}: the snapshot holds {} samples, more than the {} of 4",
+                                            prefix, width, limit));
         }
         EXPECT_EQ(observe(node, ctx), observe(twin, ctx));
         for (int k = 4; k <= 12; ++k) {
