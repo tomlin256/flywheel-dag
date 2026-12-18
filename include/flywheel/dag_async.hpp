@@ -155,6 +155,7 @@ public:
     std::string name() const override;
     std::vector<NodePtr> inputs() const override;
     NodeKind kind() const override { return NodeKind::AsyncInput; }
+    ValuePtr heldValue() const override { return heldUnpulled() ? nullptr : value_; }
 
 private:
     AsyncInput(std::string n, T initial, EqualityPolicyPtr eq);
@@ -205,6 +206,10 @@ public:
     std::string name() const override;
     std::vector<NodePtr> inputs() const override;
     NodeKind kind() const override { return NodeKind::AsyncQueue; }
+    ValuePtr heldValue() const override { return heldUnpulled() ? nullptr : value_; }
+    bool givenSince(const ValuePtr& held) const override {
+        return value_ != held && !get_value<std::vector<T>>(value_).empty();
+    }
 
 private:
     explicit AsyncQueue(std::string n, std::size_t maxSz);

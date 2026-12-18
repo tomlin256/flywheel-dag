@@ -46,6 +46,39 @@ T checkedSnapshotValue(const INode& node, std::string_view type, std::string_vie
     return fromSnapshot<T>(value);
 }
 
+inline bool readsKey(const INodeState& s, std::string_view key, bool applies = true) {
+    return s.contains(key) || (applies && s.holdsEveryKey());
+}
+
+inline bool readSampled(const INodeState& s) {
+    return !readsKey(s, "sampled") || s["sampled"].as<bool>();
+}
+
+inline bool readsValueKey(const INodeState& s, std::string_view key, bool applies,
+                          const INode& node, std::string_view type) {
+    const bool standIn = s.contains("standIn") && s["standIn"].as<bool>();
+    if (standIn && s.contains(key))
+        throw std::runtime_error(std::format(
+            "{} '{}': the snapshot holds both 'standIn' and '{}'", type, node.name(), key));
+    return readsKey(s, key, applies && !standIn);
+}
+
+template<typename T>
+void writeNumberOrStandIn(INodeState& s, std::string_view key, const ValuePtr& value) {
+    if (value) s[key] = static_cast<double>(get_value<T>(value));
+    else s["standIn"] = true;
+}
+
+template<typename T>
+ValuePtr readNumberOrStandIn(const INodeState& s, std::string_view key, bool applies,
+                             const INode& node, std::string_view type) {
+    if (!readsValueKey(s, key, applies, node, type)) return {};
+    // Keep presence separate from a plain number: GCC can misdiagnose the
+    // value read from an optional here as uninitialized.
+    const T value = checkedSnapshotValue<T>(node, type, key, s[key].as<double>());
+    return applies ? make_value(value) : nullptr;
+}
+
 } // namespace detail
 
 template<typename T>
@@ -76,6 +109,10 @@ void NodeImpl<Derived>::notifyDownstream(
 // StatefulNodeBase<Derived, Out, In, State>
 // ─────────────────────────────────────────────────────────────────────────────
 
+[[gnu::noinline]] inline void detail::RestoreTrackDeleter::operator()(RestoreTrack* track) const noexcept {
+    delete track;
+}
+
 template<typename Derived, typename Out, typename In, typename State>
 StatefulNodeBase<Derived, Out, In, State>::StatefulNodeBase(
     std::string name, NodePtr upstream, EqualityPolicyPtr eq)
@@ -98,6 +135,7 @@ ValuePtr StatefulNodeBase<Derived, Out, In, State>::eval(EvalContext& ctx) {
         decltype(&Derived::doCompute), Derived*, const In&, State&>,
         "Derived must implement Out doCompute(const In&, State&)");
     if (!this->dirty() && !ctx.forceRecompute) return this->cached_;
+    if (restore_) [[unlikely]] return evalRestored(ctx);
     this->beginEval();
     // Hold the pulled value while doCompute() reads it, as the ops do: inp
     // refers into it. A reference bound straight to get_value() of the temporary
@@ -128,8 +166,144 @@ void StatefulNodeBase<Derived, Out, In, State>::restoreState(const INodeState& s
     static_assert(std::is_invocable_r_v<void,
         decltype(&Derived::doRestoreState), Derived*, const INodeState&, State&>,
         "Derived must implement void doRestoreState(const INodeState&, State&)");
-    static_cast<Derived*>(this)->doRestoreState(s, state_);
-    this->invalidate();
+    const bool waiting = sampleWaiting();
+    const bool fresh = !restore_;
+    if (fresh) restore_.reset(new detail::RestoreTrack);
+    try {
+        static_cast<Derived*>(this)->doRestoreState(s, state_);
+    } catch (...) {
+        if (fresh) restore_.reset();
+        throw;
+    }
+    // Keep an earlier phase and its sources: a put-back has no second half.
+    restore_->waiting = waiting;
+    restore_->restored = true;
+    restore_->unfinished = true;
+}
+
+template<typename Derived, typename Out, typename In, typename State>
+bool StatefulNodeBase<Derived, Out, In, State>::sampleWaiting() const {
+    using Phase = detail::RestoreTrack::Phase;
+    if (restore_ && restore_->phase == Phase::Watching)
+        return RestoreSources::givenSince(restore_->sources);
+    return this->dirty() && this->cached_ && !(restore_ && restore_->phase == Phase::New);
+}
+
+template<typename Derived, typename Out, typename In, typename State>
+void StatefulNodeBase<Derived, Out, In, State>::keepRestored(detail::RestoreKept kept, ValuePtr value) {
+    if (!restore_) restore_.reset(new detail::RestoreTrack);
+    restore_->kept = kept;
+    restore_->value = std::move(value);
+}
+
+template<typename Derived, typename Out, typename In, typename State>
+bool StatefulNodeBase<Derived, Out, In, State>::snapshotSampled() const {
+    if (restore_ && restore_->unfinished) return restore_->kept != detail::RestoreKept::NoSample;
+    return this->cached_ && !(restore_ && restore_->phase == detail::RestoreTrack::Phase::New);
+}
+
+template<typename Derived, typename Out, typename In, typename State>
+ValuePtr StatefulNodeBase<Derived, Out, In, State>::snapshotValue() const {
+    ValuePtr value = this->cached_;
+    if (restore_) {
+        if (restore_->kept == detail::RestoreKept::StandIn || restore_->kept == detail::RestoreKept::NoSample)
+            return {};
+        if (restore_->unfinished) value = restore_->value;
+    }
+    if constexpr (std::is_arithmetic_v<Out>) {
+        if (value) {
+            const Out x = get_value<Out>(value);
+            const double number = static_cast<double>(x);
+            if (!std::isfinite(number) || detail::fromSnapshot<Out>(number) != x) return {};
+        }
+    }
+    return value;
+}
+
+template<typename Derived, typename Out, typename In, typename State>
+ValuePtr StatefulNodeBase<Derived, Out, In, State>::restoredValue() {
+    if (restore_->kept == detail::RestoreKept::Value) return restore_->value;
+    if (restore_->kept == detail::RestoreKept::NoSample) return {};
+    if constexpr (requires(const Derived& node, const State& state) { node.doRestoredValue(state); }) {
+        auto value = static_cast<const Derived*>(this)->doRestoredValue(state_);
+        if (value) return make_value<Out>(std::move(*value));
+    }
+    return {};
+}
+
+template<typename Derived, typename Out, typename In, typename State>
+void StatefulNodeBase<Derived, Out, In, State>::publishRestored() {
+    if (!restore_ || !restore_->unfinished) return;
+    using Phase = detail::RestoreTrack::Phase;
+    // Ask the node and its policy before changing even an earlier watch. Once
+    // a consumer is told, the value is published even if that consumer throws.
+    auto value = restoredValue();
+    bool same = false;
+    if constexpr (requires(const Out& a, const Out& b) { a == b; }) {
+        same = value && this->cached_ && get_value<Out>(this->cached_) == get_value<Out>(value);
+    }
+    const bool changed = value && !same && !eq_->equal(this->cached_, value);
+    restore_->phase = value ? Phase::Published : Phase::New;
+    restore_->unfinished = false;
+    restore_->sources.reset();
+    restore_->value.reset();
+    if (!value) {
+        this->invalidate();
+    } else if (changed) {
+        this->cached_ = std::move(value);
+        this->notifyDownstream();
+    }
+}
+
+template<typename Derived, typename Out, typename In, typename State>
+void StatefulNodeBase<Derived, Out, In, State>::settleRestored(RestoreSources& sources) {
+    using Phase = detail::RestoreTrack::Phase;
+    if (!restoredUnsampled() || !this->dirty() || restore_->waiting) return;
+    if (restore_->phase == Phase::Watching &&
+        (upstream_->dirty() || RestoreSources::givenSince(restore_->sources))) return;
+    if (!upstream_->dirty()) {
+        this->markClean();
+        restore_->phase = Phase::Published;
+        restore_->sources.reset();
+    } else if (auto held = sources.behind(upstream_)) {
+        restore_->sources = std::move(held);
+        restore_->phase = Phase::Watching;
+    }
+}
+
+template<typename Derived, typename Out, typename In, typename State>
+RestoreMark StatefulNodeBase<Derived, Out, In, State>::takeRestoreMark() {
+    if (!restore_ || !restore_->restored) return RestoreMark::None;
+    restore_->restored = false;
+    return restore_->unfinished ? RestoreMark::Unfinished : RestoreMark::Finished;
+}
+
+template<typename Derived, typename Out, typename In, typename State>
+bool StatefulNodeBase<Derived, Out, In, State>::restoredUnsampled() const noexcept {
+    using Phase = detail::RestoreTrack::Phase;
+    return restore_ && (restore_->phase == Phase::Published || restore_->phase == Phase::Watching);
+}
+
+template<typename Derived, typename Out, typename In, typename State>
+void StatefulNodeBase<Derived, Out, In, State>::reduceReads(EvalContext& ctx, ReduceReads& out) {
+    if (!restoredUnsampled()) NodeBase::reduceReads(ctx, out);
+}
+
+template<typename Derived, typename Out, typename In, typename State>
+ValuePtr StatefulNodeBase<Derived, Out, In, State>::evalRestored(EvalContext& ctx) {
+    using Phase = detail::RestoreTrack::Phase;
+    // Neither a source that cannot answer nor an unsuccessful pull ends the watch.
+    if (restore_->phase == Phase::Watching && !ctx.forceRecompute &&
+        !RestoreSources::givenSince(restore_->sources)) {
+        this->beginEval();
+        upstream_->eval(ctx);
+        this->endEval();
+        restore_->sources.reset();
+        restore_->phase = Phase::Published;
+        return this->cached_;
+    }
+    restore_.reset();
+    return this->eval(ctx);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -164,6 +338,12 @@ std::deque<T> WindowNode<T>::doCompute(const T& x, State& s) {
     s.buf.push_back(x);
     if (s.buf.size() > cap_) s.buf.pop_front();
     return s.buf;
+}
+
+template<typename T>
+std::optional<std::deque<T>> WindowNode<T>::doRestoredValue(const State& st) const {
+    if (st.buf.empty()) return std::nullopt;
+    return st.buf;
 }
 
 template<typename T>
@@ -234,7 +414,18 @@ inline std::size_t RollingStats::count() const { return state_.count; }
 inline double RollingStats::prevMean()   const { return state_.prevMean; }
 inline double RollingStats::prevStddev() const { return state_.prevStddev; }
 
+inline std::optional<double> RollingStats::newestSample() const {
+    if (state_.buf.empty()) return std::nullopt;
+    return state_.buf.back();
+}
+
+inline std::optional<double> RollingStats::doRestoredValue(const State& st) const {
+    if (st.buf.empty()) return std::nullopt;
+    return st.mean;
+}
+
 inline bool RollingStats::partials(EvalContext&, aad::Partials& out) {
+    if (restoredUnsampled()) return true;
     out.add(0, 1.0 / static_cast<double>(state_.count));
     return true;
 }
@@ -451,6 +642,7 @@ inline RollingSumNode::RollingSumNode(std::string n, NodePtr up, std::size_t w,
 }
 
 inline bool RollingSumNode::partials(EvalContext&, aad::Partials& out) {
+    if (restoredUnsampled()) return true;
     out.add(0, 1.0);
     return true;
 }
@@ -557,6 +749,11 @@ inline void RollingSumNode::doSaveState(INodeState& s, const State& st) const {
     s["sinceRecompute"] = st.buf.size() - (window_ - st.frontHead);
 }
 
+inline std::optional<double> RollingSumNode::doRestoredValue(const State& st) const {
+    if (st.buf.empty()) return std::nullopt;
+    return st.sum;
+}
+
 inline void RollingSumNode::doRestoreState(const INodeState& s, State& st) {
     const auto vec = s["buf"].as<std::vector<double>>();
     // The front is built in front[window − inFront, window), which a snapshot of
@@ -613,6 +810,11 @@ inline RollingMinMaxNode::RollingMinMaxNode(std::string n, NodePtr up, std::size
 inline std::pair<double,double> RollingMinMaxNode::doCompute(const double& x, State& s) {
     push(x, s);
     return { s.minDeq.front().val, s.maxDeq.front().val };
+}
+
+inline std::optional<std::pair<double, double>> RollingMinMaxNode::doRestoredValue(const State& st) const {
+    if (st.minDeq.empty() || st.maxDeq.empty()) return std::nullopt;
+    return std::pair{st.minDeq.front().val, st.maxDeq.front().val};
 }
 
 inline void RollingMinMaxNode::doSaveState(INodeState& s, const State& st) const {
@@ -726,6 +928,7 @@ inline double EWMANode::doCompute(const double& x, State& s) {
 }
 
 inline bool EWMANode::partials(EvalContext&, aad::Partials& out) {
+    if (restoredUnsampled()) return true;
     out.add(0, state_.blended ? alpha_ : 1.0);
     return true;
 }
@@ -784,6 +987,11 @@ inline void EWMANode::doSaveState(INodeState& s, const State& st) const {
     s["initialized"] = st.initialized;
 }
 
+inline std::optional<double> EWMANode::doRestoredValue(const State& st) const {
+    if (!st.initialized) return std::nullopt;
+    return st.ewma;
+}
+
 inline void EWMANode::doRestoreState(const INodeState& s, State& st) {
     const double ewma = s["ewma"].as<double>();
     const bool initialized = s["initialized"].as<bool>();
@@ -835,6 +1043,11 @@ inline void EWMATickRateNode::doRestoreState(const INodeState& s, State& st) {
     st.rate = s["rate"].as<double>();
 }
 
+inline std::optional<double> EWMATickRateNode::doRestoredValue(const State& st) const {
+    if (!(st.rate > 0.0)) return std::nullopt;
+    return st.rate;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // DeltaNode<T>
 // ─────────────────────────────────────────────────────────────────────────────
@@ -854,6 +1067,7 @@ DeltaNode<T>::DeltaNode(std::string n, NodePtr up)
 template<typename T>
 bool DeltaNode<T>::partials(EvalContext&, [[maybe_unused]] aad::Partials& out) {
     if constexpr (std::is_same_v<T, double>) {
+        if (this->restoredUnsampled()) return true;
         if (this->state_.differenced) out.add(0, 1.0);
         return true;
     } else {
@@ -874,14 +1088,25 @@ template<typename T>
 void DeltaNode<T>::doSaveState(INodeState& s, const State& st) const {
     s["prev"]    = static_cast<double>(st.prev);
     s["hasPrev"] = st.hasPrev;
+    if (st.hasPrev) detail::writeNumberOrStandIn<T>(s, "delta", this->snapshotValue());
 }
 
 template<typename T>
 void DeltaNode<T>::doRestoreState(const INodeState& s, State& st) {
     const T prev = detail::checkedSnapshotValue<T>(*this, "DeltaNode", "prev", s["prev"].as<double>());
     const bool hasPrev = s["hasPrev"].as<bool>();
+    const ValuePtr value = detail::readNumberOrStandIn<T>(s, "delta", hasPrev, *this, "DeltaNode");
+    const auto kept = !hasPrev ? detail::RestoreKept::None
+                               : value ? detail::RestoreKept::Value : detail::RestoreKept::StandIn;
+    this->keepRestored(kept, value);
     st.prev = prev;
     st.hasPrev = hasPrev;
+}
+
+template<typename T>
+std::optional<T> DeltaNode<T>::doRestoredValue(const State& st) const {
+    if (!st.hasPrev) return std::nullopt;
+    return this->cached_ ? get_value<T>(this->cached_) : T{};
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -924,12 +1149,18 @@ bool ThresholdNode<T>::doCompute(const T& x, State& s) {
 template<typename T>
 void ThresholdNode<T>::doSaveState(INodeState& s, const State& st) const {
     s["triggered"] = st.triggered;
+    s["sampled"] = this->snapshotSampled();
 }
 
 template<typename T>
 void ThresholdNode<T>::doRestoreState(const INodeState& s, State& st) {
-    st.triggered = s["triggered"].as<bool>();
+    const bool triggered = s["triggered"].as<bool>();
+    this->keepRestored(detail::readSampled(s) ? detail::RestoreKept::None : detail::RestoreKept::NoSample);
+    st.triggered = triggered;
 }
+
+template<typename T>
+std::optional<bool> ThresholdNode<T>::doRestoredValue(const State& st) const { return st.triggered; }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ZScoreNode
@@ -975,6 +1206,7 @@ inline ZScoreNode::ZScoreNode(std::string n, NodePtr up,
 
 inline ValuePtr ZScoreNode::eval(EvalContext& ctx) {
     if (!this->dirty() && !ctx.forceRecompute) return this->cached_;
+    if (restorePending()) [[unlikely]] return evalRestored(ctx);
     this->beginEval();
     double x  = get_value<double>(upstream_->eval(ctx));
     stats_->eval(ctx);
@@ -991,6 +1223,7 @@ inline RollingStats& ZScoreNode::stats() { return *stats_; }
 // The spread eval() divided by. With none to divide by, z is 0 whatever the
 // sample, and names no input.
 inline bool ZScoreNode::partials(EvalContext&, aad::Partials& out) {
+    if (restoredUnsampled()) return true;
     const double sd = stats_->prevStddev();
     if (!(sd < kFlat)) out.add(0, 1.0 / sd);
     return true;
@@ -1040,6 +1273,7 @@ inline std::unique_ptr<IReduceStep> ZScoreNode::reduceStep() {
 // against. Without one the score is 0 whatever the sample, so a reduction takes
 // it as a constant and reads nothing above the node.
 inline void ZScoreNode::reduceReads(EvalContext&, ReduceReads& out) {
+    if (restoredUnsampled()) return;
     if (!(stats_->prevStddev() < kFlat)) out.reads(0);
 }
 
@@ -1049,6 +1283,22 @@ inline void ZScoreNode::doSaveState(INodeState& s, const State&) const {
 
 inline void ZScoreNode::doRestoreState(const INodeState& s, State&) {
     stats_->restoreState(s.sub("stats"));
+}
+
+inline std::optional<double> ZScoreNode::doRestoredValue(const State&) const {
+    const auto x = stats_->newestSample();
+    if (!x) return std::nullopt;
+    return score(*x, stats_->prevMean(), stats_->prevStddev());
+}
+
+inline void ZScoreNode::publishRestored() {
+    stats_->publishRestored();
+    StatefulNodeBase::publishRestored();
+}
+
+inline void ZScoreNode::settleRestored(RestoreSources& sources) {
+    stats_->settleRestored(sources);
+    StatefulNodeBase::settleRestored(sources);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1086,6 +1336,7 @@ inline OutlierGateNode::OutlierGateNode(std::string n, NodePtr up,
 
 inline ValuePtr OutlierGateNode::eval(EvalContext& ctx) {
     if (!this->dirty() && !ctx.forceRecompute) return this->cached_;
+    if (restorePending()) [[unlikely]] return evalRestored(ctx);
     this->beginEval();
     double x  = get_value<double>(upstream_->eval(ctx));
     double z  = get_value<double>(zNode_->eval(ctx));
@@ -1100,6 +1351,7 @@ inline ValuePtr OutlierGateNode::eval(EvalContext& ctx) {
 inline bool OutlierGateNode::lastWasOutlier() const { return state_.lastWasOutlier; }
 
 inline bool OutlierGateNode::partials(EvalContext&, aad::Partials& out) {
+    if (restoredUnsampled()) return true;
     out.add(0, state_.lastWasOutlier
                    ? 1.0 / static_cast<double>(zNode_->stats().count())
                    : 1.0);
@@ -1169,6 +1421,13 @@ inline void OutlierGateNode::doRestoreState(const INodeState& s, State& st) {
     st.lastWasOutlier = lastWasOutlier;
 }
 
+inline std::optional<double> OutlierGateNode::doRestoredValue(const State& st) const {
+    const auto& stats = zNode_->stats();
+    const auto x = stats.newestSample();
+    if (!x) return std::nullopt;
+    return st.lastWasOutlier ? stats.mean() : *x;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // RateLimiterNode<T>
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1192,6 +1451,7 @@ RateLimiterNode<T>::RateLimiterNode(std::string n, NodePtr up, T d)
 template<typename T>
 bool RateLimiterNode<T>::partials(EvalContext&, [[maybe_unused]] aad::Partials& out) {
     if constexpr (std::is_same_v<T, double>) {
+        if (this->restoredUnsampled()) return true;
         if (this->state_.passed) out.add(0, 1.0);
         return true;
     } else {
@@ -1223,8 +1483,12 @@ void RateLimiterNode<T>::doRestoreState(const INodeState& s, State& st) {
     const bool hasEmitted = s["hasEmitted"].as<bool>();
     st.lastEmitted = lastEmitted;
     st.hasEmitted = hasEmitted;
-    // Restore cached so the next non-emitting eval does not spuriously notify downstream
-    if (st.hasEmitted) this->cached_ = make_value(st.lastEmitted);
+}
+
+template<typename T>
+std::optional<T> RateLimiterNode<T>::doRestoredValue(const State& st) const {
+    if (!st.hasEmitted) return std::nullopt;
+    return st.lastEmitted;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1253,10 +1517,17 @@ inline bool DebounceCountNode::doCompute(const bool& in, State& s) {
 
 inline void DebounceCountNode::doSaveState(INodeState& s, const State& st) const {
     s["count"] = st.count;
+    s["sampled"] = snapshotSampled();
 }
 
 inline void DebounceCountNode::doRestoreState(const INodeState& s, State& st) {
-    st.count = s["count"].as<std::size_t>();
+    const auto count = s["count"].as<std::size_t>();
+    keepRestored(detail::readSampled(s) ? detail::RestoreKept::None : detail::RestoreKept::NoSample);
+    st.count = count;
+}
+
+inline std::optional<bool> DebounceCountNode::doRestoredValue(const State& st) const {
+    return st.count >= required_;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1301,13 +1572,30 @@ inline std::optional<bool> LatchedDebounceNode::doCompute(const bool& x, State& 
 inline void LatchedDebounceNode::doSaveState(INodeState& s, const State& st) const {
     s["latched"] = st.latched;
     s["count"]   = st.count;
+    const bool sampled = snapshotSampled();
+    s["sampled"] = sampled;
+    if (sampled) {
+        if (const ValuePtr value = snapshotValue()) s["edge"] = get_value<std::optional<bool>>(value).has_value();
+        else s["standIn"] = true;
+    }
 }
 
 inline void LatchedDebounceNode::doRestoreState(const INodeState& s, State& st) {
     const bool latched = s["latched"].as<bool>();
     const auto count = s["count"].as<std::size_t>();
+    const bool sampled = detail::readSampled(s);
+    const bool hasEdgeKey = detail::readsValueKey(s, "edge", sampled, *this, "LatchedDebounceNode");
+    const bool edge = hasEdgeKey && s["edge"].as<bool>();
+    if (!sampled) keepRestored(detail::RestoreKept::NoSample);
+    else if (!hasEdgeKey) keepRestored(detail::RestoreKept::StandIn);
+    else keepRestored(detail::RestoreKept::Value, make_value(edge ? std::optional{latched} : std::nullopt));
     st.latched = latched;
     st.count = count;
+}
+
+inline std::optional<std::optional<bool>> LatchedDebounceNode::doRestoredValue(const State&) const {
+    return std::optional<std::optional<bool>>(std::in_place,
+        cached_ ? get_value<std::optional<bool>>(cached_) : std::optional<bool>{});
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1352,7 +1640,7 @@ bool DelayNode<T>::isWarm() const { return this->state_.warm; }
 
 template<typename T>
 bool DelayNode<T>::partials(EvalContext&, [[maybe_unused]] aad::Partials& out) {
-    if (delay_ > 0) return true;
+    if (this->restoredUnsampled() || delay_ > 0) return true;
     if constexpr (std::is_same_v<T, double>) {
         out.add(0, 1.0);
         return true;
@@ -1390,7 +1678,7 @@ std::unique_ptr<IReduceStep> DelayNode<T>::reduceStep() {
 // above the node.
 template<typename T>
 void DelayNode<T>::reduceReads(EvalContext&, ReduceReads& out) {
-    if (delay_ == 0) out.reads(0);
+    if (!this->restoredUnsampled() && delay_ == 0) out.reads(0);
 }
 
 template<typename T>
@@ -1413,6 +1701,7 @@ void DelayNode<T>::doSaveState(INodeState& s, const State& st) const {
         vec.push_back(static_cast<double>(st.buf[i]));
     s["buf"]  = vec;
     s["warm"] = st.warm;
+    if (st.warm) detail::writeNumberOrStandIn<T>(s, "delayed", this->snapshotValue());
 }
 
 template<typename T>
@@ -1425,9 +1714,21 @@ void DelayNode<T>::doRestoreState(const INodeState& s, State& st) {
             + std::to_string(delay_));
     const bool warm = s["warm"].as<bool>();
     detail::checkSnapshotValues<T>(*this, "DelayNode", vec);
+    const ValuePtr value = detail::readNumberOrStandIn<T>(s, "delayed", warm, *this, "DelayNode");
+    const bool restoredWarm = warm && vec.size() == delay_;
+    const auto kept = !restoredWarm ? detail::RestoreKept::None
+                                    : value ? detail::RestoreKept::Value : detail::RestoreKept::StandIn;
+    this->keepRestored(kept, value);
     st.buf.clear();
     for (double v : vec) st.buf.push_back(detail::fromSnapshot<T>(v));
-    st.warm = warm && vec.size() == delay_;
+    st.warm = restoredWarm;
+}
+
+template<typename T>
+std::optional<T> DelayNode<T>::doRestoredValue(const State& st) const {
+    if (st.warm) return this->cached_ ? get_value<T>(this->cached_) : initial_;
+    if (st.buf.empty()) return std::nullopt;
+    return initial_;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

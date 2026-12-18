@@ -200,6 +200,7 @@ public:
     ValuePtr eval(EvalContext&) override;
     std::vector<NodePtr> inputs() const override;
     NodeKind kind() const override { return NodeKind::AsyncInput; }
+    ValuePtr heldValue() const override { return heldUnpulled() ? nullptr : value_; }
 
 private:
     ReplayInput(std::string n, std::vector<ReplaySample<T>> samples,
@@ -248,6 +249,10 @@ public:
     ValuePtr eval(EvalContext&) override;
     std::vector<NodePtr> inputs() const override;
     NodeKind kind() const override { return NodeKind::AsyncQueue; }
+    ValuePtr heldValue() const override { return heldUnpulled() ? nullptr : value_; }
+    bool givenSince(const ValuePtr& held) const override {
+        return value_ != held && !get_value<std::vector<T>>(value_).empty();
+    }
 
 private:
     ReplayQueue(std::string n, std::vector<ReplaySample<std::vector<T>>> batches,

@@ -570,7 +570,7 @@ static void checkMissingKeys(Make make) {
         }
         {
             std::ofstream out(path);
-            out << nlohmann::json{{"version", 1}, {"nodes", {{"node", damaged}}}};
+            out << nlohmann::json{{"version", 1}, {"revision", 1}, {"nodes", {{"node", damaged}}}};
         }
         try {
             JsonFileStateStore(path).restore({node});
@@ -624,16 +624,18 @@ Json statesOf(const Path& path, const std::vector<StatefulNodePtr>& nodes) {
     return Json::parse(in).at("nodes");
 }
 
-void writeState(const Path& path, const std::string& name, const Json& state) {
+void writeState(const Path& path, const std::string& name, const Json& state, bool complete = true) {
     std::ofstream out(path);
-    out << Json{{"version", 1}, {"nodes", {{name, state}}}};
+    Json envelope{{"version", 1}, {"nodes", {{name, state}}}};
+    if (complete) envelope["revision"] = 1;
+    out << envelope;
     out.close();
     ASSERT_TRUE(out.good());
 }
 
-Json savedAfterTwenty(const Path& path, const StatefulNodeRow& row) {
+Json savedAfter(const Path& path, const StatefulNodeRow& row, int count) {
     const auto node = subject(row);
-    warm(node, 20);
+    warm(node, count);
     return statesOf(path, {node.node}).at("n");
 }
 
@@ -659,7 +661,7 @@ std::vector<std::string> keysAlong(Key key) {
     return names;
 }
 
-void expectRefused(const Path& path, const StatefulNodeRow& row, const Json& state, const Key& key) {
+void expectRefused(const Path& path, const StatefulNodeRow& row, const Json& state, const Key& key, bool complete = true) {
     SCOPED_TRACE(row.name + key.to_string() + ": " + state.dump());
     for (int taken : {0, 3}) {
         SCOPED_TRACE(taken);
@@ -667,7 +669,7 @@ void expectRefused(const Path& path, const StatefulNodeRow& row, const Json& sta
         auto twin = subject(row, "twin");
         warm(node, taken);
         warm(twin, taken);
-        writeState(path, "n", state);
+        writeState(path, "n", state, complete);
         try {
             JsonFileStateStore(path).restore({node.node});
             FAIL() << "accepted invalid state";
@@ -686,10 +688,10 @@ void expectRefused(const Path& path, const StatefulNodeRow& row, const Json& sta
     }
 }
 
-void expectRestores(const Path& path, const StatefulNodeRow& row, const Json& state, const Json& expected) {
+void expectRestores(const Path& path, const StatefulNodeRow& row, const Json& state, const Json& expected, bool complete = true) {
     auto node = subject(row);
     warm(node, 3);
-    writeState(path, "n", state);
+    writeState(path, "n", state, complete);
     ASSERT_TRUE(JsonFileStateStore(path).restore({node.node}));
     EXPECT_EQ(statesOf(path, {node.node}).at("n"), expected);
 }
@@ -699,13 +701,31 @@ TEST(JsonStoreTests, EveryStatefulNodeRefusesASnapshotThatLacksAKey) {
     const auto path = tmp.file("snap.json");
     for (const auto& row : everyStatefulNode()) {
         SCOPED_TRACE(row.name);
-        const auto state = savedAfterTwenty(path, row);
-        for (const auto& key : keysOf(state)) {
-            auto incomplete = state;
-            incomplete.at(key.parent_pointer()).erase(key.back());
-            expectRefused(path, row, incomplete, key);
+        for (int count : {0, 20}) {
+            const auto state = savedAfter(path, row, count);
+            for (const auto& key : keysOf(state)) {
+                auto incomplete = state;
+                incomplete.at(key.parent_pointer()).erase(key.back());
+                expectRefused(path, row, incomplete, key);
+                // Older snapshots need neither the sampled bit nor the held
+                // value, but all state keys they used to write remain required.
+                if (key.back() == "sampled") {
+                    auto legacy = incomplete;
+                    legacy["sampled"] = true;
+                    if (row.name == "LatchedDebounceNode" && !legacy.contains("edge"))
+                        legacy["standIn"] = true;
+                    expectRestores(path, row, incomplete, legacy, false);
+                } else if (key.back() == "delta" || key.back() == "delayed" || key.back() == "edge") {
+                    auto legacy = incomplete;
+                    legacy["standIn"] = true;
+                    expectRestores(path, row, incomplete, legacy, false);
+                } else {
+                    expectRefused(path, row, incomplete, key, false);
+                }
+            }
+            expectRestores(path, row, state, state);
+            expectRestores(path, row, state, state, false);
         }
-        expectRestores(path, row, state, state);
     }
 }
 
@@ -731,6 +751,110 @@ TEST(JsonStoreTests, AnIntegerNodeTakesBackWhatItSaves) {
     }
 }
 
+bool roundsAtWindow(const StatefulNodeRow& row) {
+    return row.name == "RollingStats" || row.name == "ZScoreNode" || row.name == "OutlierGateNode";
+}
+
+void expectSameValue(const StatefulNodeRow& row, const StatefulSubject& node,
+                     const ValuePtr& actual, const ValuePtr& expected) {
+    ASSERT_TRUE(actual);
+    if (roundsAtWindow(row)) {
+        const auto a = get_value<double>(actual), b = get_value<double>(expected);
+        EXPECT_NEAR(a, b, 3 * 0x1p-50 * std::max({std::abs(a), std::abs(b), 1.}));
+    } else {
+        EXPECT_TRUE(node.same(actual, expected));
+    }
+}
+
+TEST(JsonStoreTests, EveryStatefulNodeTakesNoSampleAtAnEvaluationThatBringsItNone) {
+    TempDir tmp;
+    const auto path = tmp.file("snap.json");
+    for (const auto& row : everyStatefulNode()) {
+        for (int count : {1, 3, 20}) {
+            SCOPED_TRACE(::testing::Message() << row.name << " after " << count);
+            auto saved = subject(row), fresh = subject(row);
+            warm(saved, count);
+            EvalContext ctx;
+            auto node = std::dynamic_pointer_cast<INode>(fresh.node);
+            const auto prior = std::dynamic_pointer_cast<INode>(saved.node)->eval(ctx);
+            const auto state = statesOf(path, {saved.node});
+            ASSERT_TRUE(JsonFileStateStore(path).restore({fresh.node}));
+            auto held = node->eval(ctx);
+            if (row.name == "DeltaNode<int64_t>" && count == 3) {
+                EXPECT_EQ(get_value<std::int64_t>(held), 0);
+            } else {
+                expectSameValue(row, fresh, held, prior);
+            }
+            EXPECT_EQ(statesOf(path, {fresh.node}), state);
+            expectSameValue(row, fresh, fresh.push(count + 1), saved.push(count + 1));
+        }
+    }
+}
+
+TEST(JsonStoreTests, EveryStatefulNodeSavedBeforeItsNextSampleSavesWhatItWasGiven) {
+    TempDir tmp;
+    const auto path = tmp.file("snap.json");
+    for (const auto& row : everyStatefulNode()) {
+        for (int count : {0, 1, 3, 20}) {
+            SCOPED_TRACE(::testing::Message() << row.name << " after " << count);
+            auto saved = subject(row);
+            warm(saved, count);
+            auto snapshot = statesOf(path, {saved.node});
+            auto warmTarget = subject(row);
+            for (int k = 21; k <= 40; ++k) warmTarget.push(k);
+            for (const auto& target : {subject(row), warmTarget, saved}) {
+                dag::detail::JsonNodeState state(snapshot.at("n"), "n", true);
+                target.node->restoreState(state);
+                EXPECT_EQ(statesOf(path, {target.node}), snapshot);
+                finishRestore({target.node});
+                EXPECT_EQ(statesOf(path, {target.node}), snapshot);
+            }
+        }
+    }
+}
+
+static void checkOwnSnapshot(bool finish) {
+    TempDir tmp;
+    const auto path = tmp.file("snap.json");
+    for (const auto& row : everyStatefulNode()) {
+        for (bool pending : {false, true}) {
+            SCOPED_TRACE(::testing::Message() << row.name << " sample waiting: " << pending);
+            auto saved = subject(row), twin = subject(row);
+            warm(saved, 20);
+            warm(twin, 20);
+            EvalContext ctx;
+            auto node = std::dynamic_pointer_cast<INode>(saved.node);
+            auto peer = std::dynamic_pointer_cast<INode>(twin.node);
+            const auto before = node->eval(ctx);
+            auto snapshot = statesOf(path, {saved.node});
+            if (pending) {
+                for (const auto& root : {node, peer}) {
+                    auto leaf = root;
+                    while (!leaf->inputs().empty()) leaf = leaf->inputs().front();
+                    if (auto d = std::dynamic_pointer_cast<Input<double>>(leaf)) d->set(sample<double>(21));
+                    else if (auto b = std::dynamic_pointer_cast<Input<bool>>(leaf)) b->set(sample<bool>(21));
+                    else std::dynamic_pointer_cast<Input<std::int64_t>>(leaf)->set(sample<std::int64_t>(21));
+                }
+            }
+            if (finish) {
+                ASSERT_TRUE(JsonFileStateStore(path).restore({saved.node}));
+            } else {
+                dag::detail::JsonNodeState bag(snapshot.at("n"), "n", true);
+                saved.node->restoreState(bag);
+            }
+            EXPECT_EQ(node->dirty(), pending);
+            auto held = node->eval(ctx);
+            if (!pending) { EXPECT_EQ(held, before); }
+            expectSameValue(row, saved, held, peer->eval(ctx));
+            const int next = pending ? 22 : 21;
+            for (int k = next; k < next + 5; ++k) expectSameValue(row, saved, saved.push(k), twin.push(k));
+        }
+    }
+}
+
+TEST(JsonStoreTests, EveryStatefulNodeGivenItsOwnSnapshotIsAsItWas) { checkOwnSnapshot(true); }
+TEST(JsonStoreTests, EveryStatefulNodeGivenBackItsStateAloneIsAsItWas) { checkOwnSnapshot(false); }
+
 using Write = void (*)(INodeState&);
 
 class Writer final : public NodeBase, public IStatefulNode {
@@ -742,13 +866,86 @@ public:
     NodeKind kind() const override { return NodeKind::Input; }
     std::vector<NodePtr> inputs() const override { return {}; }
     ValuePtr eval(EvalContext&) override { throw std::logic_error("Writer is only saved"); }
-    void restoreState(const INodeState&) override { throw std::logic_error("Writer is only saved"); }
+    void restoreState(const INodeState& state) override {
+        if (!read) throw std::logic_error("Writer is only saved");
+        read(state);
+    }
     void saveState(INodeState& state) const override { write_(state); }
+    std::function<void(const INodeState&)> read;
 private:
     Writer(std::string name, Write write) : name_(std::move(name)), write_(write) {}
     std::string name_;
     Write write_;
 };
+
+TEST(JsonStoreTests, ASnapshotFileSaysWhetherItsBagsHoldEveryKey) {
+    TempDir tmp;
+    const auto path = tmp.file("snap.json");
+    JsonFileStateStore store(path);
+    auto node = Writer::make("probe", [](INodeState& s) {
+        s["number"] = 1.;
+        s["boolean"] = false;
+        s["count"] = std::size_t{};
+        s["vector"] = std::vector<double>{};
+        s["unassigned"];
+        s.sub("child");
+    });
+    bool complete = true;
+    int restores = 0;
+    node->read = [&](const INodeState& s) {
+        ++restores;
+        EXPECT_EQ(s.holdsEveryKey(), complete);
+        EXPECT_EQ(s.sub("child").holdsEveryKey(), complete);
+        for (auto k : {"number", "boolean", "count", "vector"}) {
+            EXPECT_TRUE(s.contains(k)) << k;
+        }
+        EXPECT_FALSE(s.contains("missing"));
+        EXPECT_FALSE(s.contains("unassigned"));
+    };
+    auto nodes = statesOf(path, {node});
+    { std::ifstream in(path); EXPECT_EQ(Json::parse(in).at("revision"), 1); }
+    ASSERT_TRUE(store.restore({node}));
+    auto writeRevision = [&](std::string_view revision) {
+        std::ofstream out(path);
+        out << "{\"version\":1," << revision << "\"nodes\":" << nodes << "}";
+    };
+    for (auto rev : {"2", "9223372036854775807"}) {
+        writeRevision("\"revision\":" + std::string(rev) + ",");
+        ASSERT_TRUE(store.restore({node}));
+    }
+    complete = false;
+    writeRevision("");
+    ASSERT_TRUE(store.restore({node}));
+    dag::detail::JsonNodeState hand(nodes.at("probe"), "probe");
+    EXPECT_FALSE(hand.holdsEveryKey());
+    EXPECT_FALSE(hand.sub("child").holdsEveryKey());
+    for (auto rev : {"\"1\"", "0", "-1", "1.5", "1.0", "9223372036854775808", "18446744073709551616", "true", "null"}) {
+        SCOPED_TRACE(rev);
+        writeRevision("\"revision\":" + std::string(rev) + ",");
+        try {
+            store.restore({node});
+            FAIL() << "accepted invalid revision";
+        } catch (const std::runtime_error& e) {
+            EXPECT_TRUE(std::string(e.what()).contains("revision")) << e.what();
+        }
+    }
+    EXPECT_EQ(restores, 4);
+}
+
+TEST(InMemoryStoreTests, RefusesASnapshotThatLacksAKeyItsNodeWritesBesideItsState) {
+    InMemoryStateStore store;
+    store.save({Writer::make("threshold", [](INodeState& s) { s["triggered"] = true; })});
+    auto node = ThresholdNode<double>::make("threshold", firingInput<double>("x"), 3.,
+                                            ThresholdNode<double>::Direction::Above);
+    try {
+        store.restore({node});
+        FAIL() << "accepted a missing sampled bit";
+    } catch (const std::runtime_error& e) {
+        EXPECT_STREQ(e.what(), "INodeState: node 'threshold': key absent: 'sampled'");
+    }
+    EvalContext ctx;
+    EXPECT_FALSE(get_value<bool>(node->eval(ctx)));
+}
 
 auto gate() {
     return OutlierGateNode::make("gate", firingInput<double>("x"), 3, 1.0);
@@ -817,7 +1014,8 @@ std::vector<Json> wrongValues(const Json& value, bool integral) {
         }
         for (const auto& element : elements) {
             auto array = value;
-            array.back() = element;
+            if (array.empty()) array.push_back(element);
+            else array.back() = element;
             alternatives.push_back(std::move(array));
         }
         return alternatives;
@@ -835,19 +1033,20 @@ TEST(JsonStoreTests, EveryStatefulNodeRefusesAValueOfAnotherType) {
     const auto path = tmp.file("snap.json");
     for (const auto& row : everyStatefulNode()) {
         SCOPED_TRACE(row.name);
-        const auto state = savedAfterTwenty(path, row);
-        for (const auto& key : keysOf(state)) {
-            const auto& value = state.at(key);
-            if (value.is_object()) continue;
-            if (value.is_array()) { ASSERT_FALSE(value.empty()); }
-            auto changed = state;
-            for (const auto& other : wrongValues(value, row.integral)) {
-                changed.at(key) = other;
-                expectRefused(path, row, changed, key);
-            }
-            if (value.is_number_integer()) {
-                changed.at(key) = value.get<double>();
-                expectRestores(path, row, changed, state);
+        for (int count : {0, 20}) {
+            const auto state = savedAfter(path, row, count);
+            for (const auto& key : keysOf(state)) {
+                const auto& value = state.at(key);
+                if (value.is_object()) continue;
+                auto changed = state;
+                for (const auto& other : wrongValues(value, row.integral)) {
+                    changed.at(key) = other;
+                    expectRefused(path, row, changed, key);
+                }
+                if (value.is_number_integer()) {
+                    changed.at(key) = value.get<double>();
+                    expectRestores(path, row, changed, state);
+                }
             }
         }
     }
@@ -859,7 +1058,7 @@ void checkIntegerBounds(const Path& path) {
     for (T end : {Limits::lowest(), Limits::max()}) {
         auto in = firingInput<T>("x");
         auto node = DeltaNode<T>::make("n", in);
-        writeState(path, "n", {{"prev", static_cast<double>(end)}, {"hasPrev", true}});
+        writeState(path, "n", {{"prev", static_cast<double>(end)}, {"hasPrev", true}}, false);
         ASSERT_TRUE(JsonFileStateStore(path).restore({node}));
         in->set(end);
         EvalContext ctx;
@@ -871,7 +1070,7 @@ void checkIntegerBounds(const Path& path) {
     for (double outside : {std::min(low - 1.0, std::nextafter(low, -inf)),
                            std::max(high + 1.0, std::nextafter(high, inf))}) {
         auto node = DeltaNode<T>::make("n", firingInput<T>("x"));
-        writeState(path, "n", {{"prev", outside}, {"hasPrev", true}});
+        writeState(path, "n", {{"prev", outside}, {"hasPrev", true}}, false);
         EXPECT_THROW(JsonFileStateStore(path).restore({node}), std::runtime_error) << outside;
     }
 }
@@ -1020,7 +1219,7 @@ TEST(JsonStoreTests, RollingStatsRefusesACountOtherThanItsSamples) {
         else if (row.name == "ZScoreNode") count = Key("/stats/count");
         else if (row.name == "OutlierGateNode") count = Key("/zscore/stats/count");
         else continue;
-        auto state = savedAfterTwenty(path, row);
+        auto state = savedAfter(path, row, 20);
         ASSERT_EQ(state.at(count), 3);
         for (int wrong : {2, 4, 1000}) {
             state.at(count) = wrong;
@@ -1028,6 +1227,39 @@ TEST(JsonStoreTests, RollingStatsRefusesACountOtherThanItsSamples) {
             expectRefused(path, row, state, Key("/count"));
         }
     }
+}
+
+TEST(JsonStoreTests, AZScoreNodeGivesTheStatsItSharesTheirRestoredValue) {
+    TempDir tmp;
+    JsonFileStateStore store(tmp.file("snapshot.json"));
+    auto old = firingInput<double>("old");
+    auto saved = ZScoreNode::make("z", old, 8);
+    EvalContext ctx;
+    for (double n : {1., 2., 3.}) { old->set(n); saved->eval(ctx); }
+    store.save({saved});
+    auto input = firingInput<double>("x");
+    auto stats = RollingStats::make("shared", input, 8);
+    auto restored = ZScoreNode::make("z", input, stats);
+    ASSERT_TRUE(store.restore({restored}));
+    EXPECT_EQ(get_value<double>(stats->eval(ctx)), 2.);
+    EXPECT_EQ(stats->filled(), 3U);
+}
+
+TEST(JsonStoreTests, ARestoreLeavesANodeTheSnapshotDoesNotHoldAsItWas) {
+    TempDir tmp;
+    JsonFileStateStore store(tmp.file("snapshot.json"));
+    auto [x, saved] = makeWarmEwma("avg", 0.5, {1., 2., 3.});
+    store.save({saved});
+    auto restored = EWMANode::make("avg", x, 0.5);
+    auto high = ThresholdNode<double>::make("high", x, 2., ThresholdNode<double>::Direction::Above);
+    // A previous unfinished restore is not part of this snapshot.
+    Json obj{{"triggered", false}, {"sampled", true}};
+    dag::detail::JsonNodeState state(obj, "high", true);
+    high->restoreState(state);
+    ASSERT_TRUE(store.restore({restored, high}));
+    EXPECT_TRUE(high->dirty());
+    EvalContext ctx;
+    EXPECT_TRUE(get_value<bool>(high->eval(ctx)));
 }
 
 } // namespace

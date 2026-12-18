@@ -225,6 +225,7 @@ ComputeNodePtr<Out, Ins...> ComputeNode<Out, Ins...>::make(
 template<typename Out, typename... Ins>
 ValuePtr ComputeNode<Out, Ins...>::eval(EvalContext& ctx) {
     if (!dirty() && !ctx.forceRecompute) return cached_;
+    countEval<sizeof...(Ins)>();
     beginEval();
     return applyInputs(ctx, std::index_sequence_for<Ins...>{});
 }
@@ -233,6 +234,7 @@ template<typename Out, typename... Ins>
 ValuePtr ComputeNode<Out, Ins...>::publish(Out&& result) {
     auto newV = slot_.emit(std::move(result));
     if (!eq_->equal(cached_, newV)) {
+        countForcedChange<sizeof...(Ins)>();
         cached_ = newV;
         notifyDownstream();
     }
@@ -373,6 +375,7 @@ std::shared_ptr<InPlaceComputeNode<Out, Ins...>> InPlaceComputeNode<Out, Ins...>
 template<typename Out, typename... Ins>
 ValuePtr InPlaceComputeNode<Out, Ins...>::eval(EvalContext& ctx) {
     if (!dirty() && !ctx.forceRecompute) return cached_;
+    countEval<sizeof...(Ins)>();
     beginEval();
     return applyInputs(ctx, std::index_sequence_for<Ins...>{});
 }
@@ -386,6 +389,7 @@ template<typename Out, typename... Ins>
 ValuePtr InPlaceComputeNode<Out, Ins...>::publish() {
     auto newV = slot_.emit(std::as_const(scratch_));
     if (!eq_->equal(cached_, newV)) {
+        countForcedChange<sizeof...(Ins)>();
         cached_ = newV;
         notifyDownstream();
     }
@@ -526,12 +530,14 @@ ValuePtr TweakableComputeNode<Out, Ins...>::eval(EvalContext& ctx) {
         // Return the frozen value without touching the inputs. Marking clean
         // completes the delivery of a new tweak, which tweak() leaves dirty for
         // the engine to collect.
+        countEval<sizeof...(Ins)>();
         markClean();
         return cached_;
     }
     if (!dirty() && !ctx.forceRecompute) return cached_;
 
     // Normal computation path.
+    countEval<sizeof...(Ins)>();
     beginEval();
     return applyInputs(ctx, std::index_sequence_for<Ins...>{});
 }
@@ -540,6 +546,7 @@ template<typename Out, typename... Ins>
 ValuePtr TweakableComputeNode<Out, Ins...>::publish(Out&& result) {
     auto newV = slot_.emit(std::move(result));
     if (!eq_->equal(cached_, newV)) {
+        countForcedChange<sizeof...(Ins)>();
         cached_ = newV;
         notifyDownstream();
     }

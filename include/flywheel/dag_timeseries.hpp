@@ -36,7 +36,12 @@
 //    it is still returning its initial value instead of a delayed sample.
 //  • A missing, mistyped or rejected state key throws std::runtime_error naming
 //    the node, without changing its state. Integral sample bounds, min/max
-//    deque ticks and the rolling stats count are checked before restore.
+//    deque ticks and the rolling stats count are checked before restore. An
+//    older snapshot may lack a key saved beside the state (StatefulNodeBase);
+//    a snapshot cannot hold both a saved value and `standIn` true.
+//    A bag that does not promise every key may lack values saved beside the
+//    state: the node then uses the stand-in described at its declaration.
+//    A snapshot cannot specify both a stand-in and the value it replaces.
 //
 // Node catalogue
 // ──────────────
@@ -70,9 +75,10 @@
 // them too it is the latest sample's share (flywheel-dag#81).
 //
 // A node whose value does not depend on its latest sample names no input, and
-// is a constant to a pass: a delay of a tick or more, a tick rate, a z-score
-// with no spread to measure against, a first difference's first update, and a
-// rate limiter that held its sample back. A node that does not take and give
+// is a constant to a pass: a restored value until the next sample, a delay
+// of a tick or more, a tick rate, a z-score with no spread to measure against,
+// a first difference's first update, and a rate limiter that held its sample
+// back. A node that does not take and give
 // a double gives no partials, and is a barrier: WindowNode, RollingMinMaxNode,
 // ThresholdNode, the two debounce nodes, and the templates at any type but
 // double. makeTimeDelayNode builds an Eager ComputeNode, a barrier too.
@@ -93,9 +99,10 @@
 // the gate's where a sample passes, are the update itself.
 //
 // A node that reads no sample at this point is a constant to a reduction, as
-// it is to a pass: a delay of a tick or more, a tick rate, and a z-score with
-// no spread. Every other node gives no step, and is a barrier: DeltaNode and
-// RateLimiterNode, whose state keeps nothing their last update started from,
+// it is to a pass: a restored value until the next sample, a delay of a tick
+// or more, a tick rate, and a z-score with no spread. Every other node gives
+// no step, and is a barrier: DeltaNode and RateLimiterNode, whose state keeps
+// nothing their last update started from,
 // WindowNode, RollingMinMaxNode, ThresholdNode and the two debounce nodes.
 
 #include "dag.hpp"
@@ -120,6 +127,29 @@ namespace detail {
 // A 64-bit integral value beyond double's 53 bits of precision restores rounded
 // (flywheel-dag#103). The double its maximum rounds to restores as the maximum.
 template<typename T> T fromSnapshot(double value);
+
+enum class RestoreKept : std::uint8_t { None, Value, StandIn, NoSample };
+
+// A first half leaves any earlier phase in place. Ordinary is an untouched
+// evaluation path; New takes the next input as a first sample. Published holds
+// a restored value until an input fires; Watching also holds it, but must ask
+// its sources because the dirty input stopped their invalidations.
+struct RestoreTrack {
+    enum class Phase : std::uint8_t { Ordinary, New, Published, Watching };
+    Phase phase = Phase::Ordinary;
+    bool waiting = false;
+    bool restored = false;
+    // Independent of the engine's restored mark: save the snapshot's keys
+    // until publication (including finding no value) or a real sample.
+    bool unfinished = false;
+    RestoreKept kept = RestoreKept::None;
+    ValuePtr value;
+    RestoreSources::ListPtr sources;
+};
+
+struct RestoreTrackDeleter {
+    void operator()(RestoreTrack* track) const noexcept;
+};
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -162,7 +192,17 @@ protected:
 //   void doSaveState(INodeState& s, const State& state) const
 //   void doRestoreState(const INodeState& s, State& state)
 // Read all required keys and check every value the node refuses before changing
-// its state, cache or owned nodes.
+// its state, cache or owned nodes. A class that keeps a snapshot key beside
+// its state calls keepRestored() after those checks, before assigning state.
+// A bag that does not hold every key may lack these keys: such a class supplies
+// a stand-in. The optional fourth method,
+//   std::optional<Out> doRestoredValue(const State& state) const
+// gives the value to publish without taking a sample. Without that method,
+// or when it returns no value, finishRestore leaves the node ready to sample
+// as a new one. Otherwise it holds its restored value until an input fires
+// (a pending sample counts), or a forced evaluation. A node overriding eval
+// checks restorePending() after the clean return and returns evalRestored(ctx)
+// before doing any work: that function re-enters eval to take a sample.
 //
 // The constructor is private and Derived is its friend, so `class Wrong :
 // public StatefulNodeBase<Other, ...>` does not compile (test_crtp_access).
@@ -175,6 +215,10 @@ public:
     ValuePtr              eval(EvalContext& ctx) override;
     void saveState(INodeState& s)        const override;
     void restoreState(const INodeState& s)     override;
+    void publishRestored() override;
+    void settleRestored(RestoreSources& sources) override;
+    RestoreMark takeRestoreMark() override;
+    void reduceReads(EvalContext& ctx, ReduceReads& out) override;
 
 private:
     StatefulNodeBase(std::string name, NodePtr upstream,
@@ -182,6 +226,18 @@ private:
     friend Derived;
 
 protected:
+    bool restorePending() const noexcept { return restore_ != nullptr; }
+    bool restoredUnsampled() const noexcept;
+    ValuePtr evalRestored(EvalContext& ctx);
+
+    /// Keep a key read beside the state, before assigning the state itself.
+    void keepRestored(detail::RestoreKept kept, ValuePtr value = {});
+    /// Whether the node sampled, from the bag itself between restore halves.
+    bool snapshotSampled() const;
+    /// The published value (the snapshot's between restore halves), or null for
+    /// a stand-in, no sample, or a number its saved double cannot give back.
+    ValuePtr snapshotValue() const;
+
     State   state_{};
     NodePtr upstream_;
     EqualityPolicyPtr eq_;
@@ -189,6 +245,9 @@ protected:
 
 private:
     std::string name_;
+    std::unique_ptr<detail::RestoreTrack, detail::RestoreTrackDeleter> restore_;
+    bool sampleWaiting() const;
+    ValuePtr restoredValue();
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -202,8 +261,7 @@ struct EWMANodeState {
     bool   initialized = false;
     /// The last update blended its sample into an average the node held, and
     /// did not take it whole as the first does. partials() reads it. It is not
-    /// persisted: restoreState() leaves the node dirty, and so it updates
-    /// before a pass can ask.
+    /// persisted: a restored value is a constant until its next update.
     bool   blended     = false;
 };
 
@@ -347,6 +405,7 @@ public:
     NodePtr windowStatusNode() const override;
 
     std::deque<T> doCompute(const T& x, State& s);
+    std::optional<std::deque<T>> doRestoredValue(const State& st) const;
     void doSaveState(INodeState& s, const State& st) const;
     void doRestoreState(const INodeState& s, State& st);
 
@@ -418,6 +477,8 @@ public:
     /// Stats computed BEFORE the current sample was pushed — for outlier detection.
     double prevMean()   const;
     double prevStddev() const;
+    /// The sample the most recent update scored, if the window holds one.
+    std::optional<double> newestSample() const;
 
     // IWindowed
     std::size_t capacity() const noexcept override { return window_; }
@@ -432,6 +493,7 @@ public:
     std::unique_ptr<IReduceStep> reduceStep() override;
 
     double doCompute(const double& x, State& s);
+    std::optional<double> doRestoredValue(const State& st) const;
     void doSaveState(INodeState& s, const State& st) const;
     void doRestoreState(const INodeState& s, State& st);
 
@@ -515,6 +577,7 @@ public:
     std::unique_ptr<IReduceStep> reduceStep() override;
 
     double doCompute(const double& x, State& s);
+    std::optional<double> doRestoredValue(const State& st) const;
     void doSaveState(INodeState& s, const State& st) const;
     void doRestoreState(const INodeState& s, State& st);
 
@@ -568,6 +631,7 @@ public:
     NodePtr windowStatusNode() const override;
 
     std::pair<double,double> doCompute(const double& x, State& s);
+    std::optional<std::pair<double, double>> doRestoredValue(const State& st) const;
     void doSaveState(INodeState& s, const State& st) const;
     void doRestoreState(const INodeState& s, State& st);
 
@@ -604,6 +668,7 @@ public:
     std::unique_ptr<IReduceStep> reduceStep() override;
 
     double doCompute(const double& x, State& s);
+    std::optional<double> doRestoredValue(const State& st) const;
     void doSaveState(INodeState& s, const State& st) const;
     void doRestoreState(const INodeState& s, State& st);
 
@@ -638,6 +703,7 @@ public:
     void reduceReads(EvalContext& ctx, ReduceReads& out) override;
 
     double doCompute(const double& /*trigger*/, State& s);
+    std::optional<double> doRestoredValue(const State& st) const;
     void doSaveState(INodeState& s, const State& st) const;
     void doRestoreState(const INodeState& s, State& st);
 
@@ -666,7 +732,13 @@ public:
     bool partials(EvalContext& ctx, aad::Partials& out) override;
 
     T    doCompute(const T& x, State& s);
+    std::optional<T> doRestoredValue(const State& st) const;
+    /// With a previous sample, save the published difference under `delta`.
+    /// Write `standIn` instead for a stand-in, a nonfinite value (flywheel-dag#104)
+    /// or an integer its double cannot give back (flywheel-dag#103).
     void doSaveState(INodeState& s, const State& st) const;
+    /// Without a saved difference, keep the value held or use zero. Refuse
+    /// `standIn` true beside `delta` before changing the node.
     void doRestoreState(const INodeState& s, State& st);
 
 private:
@@ -693,6 +765,9 @@ public:
         T level, Direction dir = Direction::Above, T hysteresis = T{});
 
     bool doCompute(const T& x, State& s);
+    std::optional<bool> doRestoredValue(const State& st) const;
+    /// Save `sampled` even when false: the trigger alone cannot distinguish
+    /// an unsampled node. A snapshot from before this key counts as sampled.
     void doSaveState(INodeState& s, const State& st) const;
     void doRestoreState(const INodeState& s, State& st);
 
@@ -750,8 +825,12 @@ public:
 
     // Trivial stub — eval() is overridden; doCompute is not called via the base scaffold.
     double doCompute(const double&, State&) { return 0.0; }
+    std::optional<double> doRestoredValue(const State&) const;
     void doSaveState(INodeState& s, const State&) const;
     void doRestoreState(const INodeState& s, State&);
+    /// The stats may have another reader, even if only this node was restored.
+    void publishRestored() override;
+    void settleRestored(RestoreSources& sources) override;
 
 private:
     class Step;
@@ -799,6 +878,7 @@ public:
 
     // Trivial stub — eval() is overridden; doCompute is not called via the base scaffold.
     double doCompute(const double&, State&) { return 0.0; }
+    std::optional<double> doRestoredValue(const State& st) const;
     void doSaveState(INodeState& s, const State& st) const;
     void doRestoreState(const INodeState& s, State& st);
 
@@ -844,6 +924,7 @@ public:
     bool partials(EvalContext& ctx, aad::Partials& out) override;
 
     T    doCompute(const T& x, State& s);
+    std::optional<T> doRestoredValue(const State& st) const;
     void doSaveState(INodeState& s, const State& st) const;
     void doRestoreState(const INodeState& s, State& st);
 
@@ -867,6 +948,9 @@ public:
         std::string name, NodePtr upstream, std::size_t required);
 
     bool doCompute(const bool& in, State& s);
+    std::optional<bool> doRestoredValue(const State& st) const;
+    /// Save `sampled` even when false: zero samples and a false sample both
+    /// give a count of zero. A snapshot from before this key counts as sampled.
     void doSaveState(INodeState& s, const State& st) const;
     void doRestoreState(const INodeState& s, State& st);
 
@@ -900,7 +984,12 @@ public:
         std::string name, NodePtr upstream, std::size_t required);
 
     std::optional<bool> doCompute(const bool& x, State& s);
+    std::optional<std::optional<bool>> doRestoredValue(const State&) const;
+    /// Save `sampled` and, after a sample, whether it was an `edge`. If
+    /// holding a stand-in, save `standIn` instead of `edge`.
     void doSaveState(INodeState& s, const State& st) const;
+    /// A legacy snapshot counts as sampled. Without an edge key keep the
+    /// edge held, or no edge. Refuse `standIn` true beside `edge`.
     void doRestoreState(const INodeState& s, State& st);
 
 private:
@@ -957,7 +1046,12 @@ public:
     void reduceReads(EvalContext& ctx, ReduceReads& out) override;
 
     T    doCompute(const T& x, State& s);
+    std::optional<T> doRestoredValue(const State& st) const;
+    /// When warm, save `delayed`, or `standIn` for a stand-in or a sample
+    /// that cannot round-trip, under the same rules as DeltaNode.
     void doSaveState(INodeState& s, const State& st) const;
+    /// Warm without a saved value, keep the value held or use initialValue.
+    /// Refuse `standIn` true beside `delayed` before changing the node.
     void doRestoreState(const INodeState& s, State& st);
 
 private:

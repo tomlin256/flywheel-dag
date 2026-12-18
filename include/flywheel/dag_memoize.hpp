@@ -78,6 +78,8 @@ class MemoizedComputeNode
     , public std::enable_shared_from_this<MemoizedComputeNode<Out, Ins...>>
 {
 public:
+    ValuePtr heldValue() const override { return heldCount<sizeof...(Ins)>(); }
+    bool givenSince(const ValuePtr& held) const override { return countedSince(held); }
     using Fn         = std::function<Out(const Ins&...)>;
     using InputTuple = std::tuple<std::conditional_t<true, NodePtr, Ins>...>;
 

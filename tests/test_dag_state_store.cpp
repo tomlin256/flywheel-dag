@@ -181,6 +181,43 @@ TEST(NodeStateTests, RestoreBeforeSaveReturnsFalse) {
     EXPECT_FALSE(result);
 }
 
+namespace {
+class BagProbe : public NodeBase, public IStatefulNode {
+public:
+    static auto make() { return std::shared_ptr<BagProbe>(new BagProbe); }
+    std::string name() const override { return "probe"; }
+    NodeKind kind() const override { return NodeKind::Input; }
+    std::vector<NodePtr> inputs() const override { return {}; }
+    ValuePtr eval(EvalContext&) override { throw std::logic_error("unexpected eval"); }
+    void saveState(INodeState& s) const override {
+        s["number"] = 1.;
+        s["boolean"] = false;
+        s["count"] = std::size_t{};
+        s["vector"] = std::vector<double>{};
+        s["unassigned"];
+        s.sub("child");
+    }
+    void restoreState(const INodeState& s) override {
+        for (auto k : {"number", "boolean", "count", "vector"}) {
+            EXPECT_TRUE(s.contains(k)) << k;
+        }
+        EXPECT_FALSE(s.contains("missing"));
+        EXPECT_FALSE(s.contains("unassigned"));
+        EXPECT_TRUE(s.holdsEveryKey());
+        EXPECT_TRUE(s.sub("child").holdsEveryKey());
+    }
+private:
+    BagProbe() = default;
+};
+}
+
+TEST(NodeStateTests, ContainsSaysWhetherTheBagHoldsAValue) {
+    auto node = BagProbe::make();
+    InMemoryStateStore store;
+    store.save({node});
+    EXPECT_TRUE(store.restore({node}));
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // EWMANode save/restore
 // ─────────────────────────────────────────────────────────────────────────────
@@ -668,10 +705,10 @@ TEST(NodeStateTests, ThresholdNodeSaveRestore) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// restoreState invalidates downstream
+// A chain of restored nodes continues from the next sample
 // ─────────────────────────────────────────────────────────────────────────────
 
-TEST(NodeStateTests, RestoreInvalidatesDownstream) {
+TEST(NodeStateTests, RestoredChainContinuesAtTheNextSample) {
     auto inp   = Input<double>::make("x", 0.0);
     auto ewma  = EWMANode::make("ewma", inp, 0.5);
     auto delta = DeltaNode<double>::make("delta", ewma);
@@ -688,7 +725,7 @@ TEST(NodeStateTests, RestoreInvalidatesDownstream) {
 
     store.restore({ewma2, delta2});
 
-    // After restore, downstream should be dirty and pick up restored state
+    // Both branches take the next value, starting from the same state.
     inp->set(40.0);  delta->eval(ctx);
     inp2->set(40.0); delta2->eval(ctx);
     EXPECT_NEAR(get_value<double>(delta->eval(ctx)),
