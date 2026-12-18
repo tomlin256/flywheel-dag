@@ -48,7 +48,7 @@
 //   output stays due until a cycle reaches it, so a node or a callback that
 //   throws out of a cycle leaves the outputs the cycle did not reach to the
 //   next cycle.  A new output starts due, so the first cycle after it is
-//   registered delivers the value its node holds then. A registration, restore,
+//   registered delivers the value its node holds then. A registration, save, restore,
 //   step() or run() made inside a cycle, from a callback, a node's eval() or a
 //   source's flush(), throws.
 //
@@ -87,6 +87,7 @@
 #include <condition_variable>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -96,6 +97,7 @@
 #include <thread>
 #include <type_traits>
 #include <unordered_set>
+#include <utility>
 
 namespace dag::async {
 
@@ -298,12 +300,17 @@ public:
 
     // ── State store ───────────────────────────────────────────────────────────
 
-    /// Inject the state store.  Call before engine.run().
-    /// If not called (or store is nullptr), saveState() and restoreState() are no-ops.
+    /// Inject the state store before running cycles or calling saveState()/restoreState().
+    /// If not called (or store is nullptr), saveState() does nothing and restoreState() returns false.
     void setStateStore(std::shared_ptr<IStateStore> store);
 
     /// Save the stateful nodes that discoverStatefulNodes() finds and the feedback records.
-    /// No-op if no store has been set.
+    /// May be called from another thread while the engine runs: waits for any cycle or snapshot
+    /// to finish, and prevents a new one until the save ends. Throws inside a cycle, even without
+    /// a store. Store and node code must not reenter engine snapshot operations or start a cycle.
+    /// Do not hold a lock that a cycle or its callback needs while waiting for a snapshot.
+    /// Direct graph access, registration, changing the store, and access to a shared store through
+    /// another engine still require external synchronization.
     void saveState() const;
 
     /// Restore the stateful nodes that discoverStatefulNodes() finds and the feedback records.
@@ -317,8 +324,8 @@ public:
     /// (see IStateStore::restore()). If our finishRestore() throws, the restored
     /// nodes hold the snapshot. When the store returns true or throws, every
     /// output is due: the next cycle delivers changed values, including those
-    /// published before either finishRestore() threw. Call between cycles on the eval thread:
-    /// it throws inside a cycle, but does not guard concurrent calls (flywheel-dag#107).
+    /// published before either finishRestore() threw. The same synchronization and reentrancy rules
+    /// as saveState() apply. A running engine delivers at its next cycle; call poke() to request one.
     bool restoreState();
 
     /// Walk the live DAG from every registered output (via INode::inputs(),
@@ -330,8 +337,9 @@ public:
     /// until the next registration: a graph is not rewired once its nodes are built
     /// (INode::inputs()), and addOutput() is the one call that adds a root. A later call copies
     /// that list and asks persistState() of each node again, since a node may answer differently
-    /// over time. Two threads may call it at once, because the result is filled under a mutex.
-    /// A registration from another thread while it runs is not supported, as addOutput() says.
+    /// over time. The cached walk is filled under a mutex, but persistState() is node code:
+    /// callers must synchronize it with cycles and other graph access. A registration from another
+    /// thread while it runs is not supported, as addOutput() says.
     std::vector<dag::StatefulNodePtr> discoverStatefulNodes() const;
 
     // ── Run control ───────────────────────────────────────────────────────────
@@ -400,13 +408,10 @@ private:
     std::function<void()> makeWakeHook();
 
     // True from the count at the top of cycle() to the count in its guard, a throw included
-    // (cycles_ and timedCycles_). Ask it on the thread that runs cycles: timedCycles_ is a plain
-    // field that thread writes. cycle() asks it of a step() or run(), refuseInCycle() of a
-    // registration or restore.
+    // (cycles_ and timedCycles_). Ask on the cycle thread or under cycleMu_: timedCycles_ is plain.
     bool cycleInFlight() const;
 
-    // Throws if a cycle is in flight. install(), addOutput(), addFeedback() and restoreState() call it before they
-    // change anything.
+    // Throws if a cycle is in flight. Registrations and snapshots call it before changing anything.
     void refuseInCycle(std::string_view call) const;
 
     // What cycle() throws when one is in flight. step() and run() are the only callers of cycle(),
@@ -428,6 +433,17 @@ private:
     StatefulList snapshotNodes() const;
 
     // ── State ─────────────────────────────────────────────────────────────────
+
+    class SnapshotScope {
+    public:
+        SnapshotScope(const Engine& engine, std::string_view call);
+        ~SnapshotScope();
+        SnapshotScope(const SnapshotScope&) = delete;
+        SnapshotScope& operator=(const SnapshotScope&) = delete;
+    private:
+        const Engine& engine_;
+        std::unique_lock<std::recursive_mutex> lock_;
+    };
 
     struct OutputEntry {
         NodePtr                              node;
@@ -522,10 +538,13 @@ private:
     // guarded by a mutex because a host may call them from a thread of its own: a walk only reads, but
     // a fill writes, and two threads on a cold cache would race on it. The lock is held across the
     // walk, which calls inputs() on every node, so an inputs() must not call back into the engine;
-    // persistState() is asked outside it. Declared after every other member, so that none cycle()
-    // reads changes offset.
+    // persistState() is asked outside it.
     mutable std::mutex      discoveryMu_;
     mutable StatefulListPtr discovered_;
+    // Cycles and snapshots exclude each other; recursive acquisition lets the eval thread
+    // reject a snapshot inside a cycle rather than deadlocking on its own mutex.
+    mutable std::recursive_mutex cycleMu_;
+    mutable bool snapshotInFlight_ = false;
 };
 
 } // namespace dag::async

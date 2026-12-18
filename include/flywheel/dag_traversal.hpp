@@ -28,6 +28,7 @@
 // Never include dag_traversal.inl directly — always include this file.
 
 #include "dag.hpp"
+#include <cstddef>
 
 #include <functional>
 #include <iterator>

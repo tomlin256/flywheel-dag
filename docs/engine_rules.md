@@ -15,10 +15,10 @@ The contract is written beside the code, in the comment blocks of the headers (`
 
 ## Threads and the engine
 
-- Eval is single-threaded with no locks during traversal. Feed threads call `post()` (mutex-guarded); the eval thread drains.
+- Eval is single-threaded; each cycle excludes snapshots. Feed threads call `post()` (mutex-guarded); the eval thread drains.
 - A source may be posted to after its `Engine` is destroyed: its wake hook holds the wake state the `Engine` shares with every hook, not the `Engine` (flywheel-dag#42). Nothing else on a destroyed `Engine` may be used.
 - Only the engine calls `flush()` on a live source (via `IFlushable` and `FeedRegistry`). Do not call `AsyncQueue::flush()` directly outside a unit test that owns the queue: a redundant flush after a drain replaces the cached batch with `[]` and silently drops it (`post(t); flush(); engine.step()` loses `t`). The engine flushes each source once per cycle, however many registries hold it (flywheel-dag#37). A group of your own overrides `members()` only if its `flush()` is a loop over that list and the list only grows, since the engine then skips the group's `flush()`; a `FeedRegistry`-derived class that overrides `flush()` is flushed through it unless it overrides `members()` too. The rest is in the `FeedRegistry` block of `dag_async.hpp`.
-- Register outputs, install modules and restore between cycles: `addOutput()`, `addFeedback()`, `install()`, `restoreState()`, `step()` and `run()` throw inside a cycle (an output callback, an `eval()`, a source's `flush()`). A callback asks a running engine for another cycle with `poke()`.
+- `addOutput()`, `addFeedback()`, `install()`, `saveState()`, `restoreState()`, `step()` and `run()` throw inside a cycle (callback, `eval()` or `flush()`). Save and restore may run on another thread; do not hold a lock a cycle needs while waiting. A callback asks for another cycle with `poke()`.
 - Do not call `CycleSeqLock::readConsistent()` while holding a lock an output callback needs: it waits on a cycle that cannot finish.
 
 ## State persistence

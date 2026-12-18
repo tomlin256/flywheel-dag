@@ -463,6 +463,35 @@ check_real_root(examples_off OFF ON)
 check_real_root(benchmarks_off ON OFF)
 check_real_root(both_off OFF OFF)
 
+# The optional cleaner registers both its scan and its canary, even without
+# clang-tidy. Its command and dependency paths must reach the scan.
+set(tree "${SCRATCH_DIR}/cleaner/build")
+count_case()
+configure(rc text "${SOURCE_DIR}" "${tree}"
+          -DFETCHCONTENT_FULLY_DISCONNECTED=ON
+          -DFETCHCONTENT_SOURCE_DIR_SPDLOG=${SPDLOG_SOURCE_DIR}
+          -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON=${NLOHMANN_JSON_SOURCE_DIR}
+          -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=${GOOGLETEST_SOURCE_DIR}
+          -DFLYWHEEL_DAG_INCLUDE_CLEANER=sh)
+if(NOT rc EQUAL 0)
+    record_failure("cleaner configure" "${text}")
+else()
+    gate_tests(tests problem "${tree}")
+    if(NOT "${problem}" STREQUAL "")
+        record_failure("cleaner listing" "${problem}")
+    else()
+        listed_names(names "${tests}")
+        list(SORT names)
+        if(NOT "${names}" STREQUAL "clang_tidy_include_cleaner;clang_tidy_include_cleaner_canary")
+            record_failure("cleaner listing" "unexpected tests: ${names}")
+        endif()
+        expect_command("cleaner scan" "${tests}" clang_tidy_include_cleaner
+            "${CMAKE_COMMAND};-DTOOL=sh;-DMAJOR=${MAJOR};-DINCLUDE_DIR=${SOURCE_DIR}/include;-DDEPENDENCY_INCLUDE_DIRS=${SPDLOG_SOURCE_DIR}/include|${NLOHMANN_JSON_SOURCE_DIR}/include;-DWORK_DIR=${tree}/include_cleaner;-P;${SOURCE_DIR}/tests/check_include_cleaner.cmake")
+        expect_command("cleaner canary" "${tests}" clang_tidy_include_cleaner_canary
+            "${CMAKE_COMMAND};-DTOOL=sh;-DMAJOR=${MAJOR};-DSCRIPT=${SOURCE_DIR}/tests/check_include_cleaner.cmake;-DWORK_DIR=${tree}/include_cleaner_canary;-P;${SOURCE_DIR}/tests/check_include_cleaner_canary.cmake")
+    endif()
+endif()
+
 # ── the root's refusals ──────────────────────────────────────────────────────
 # Configures the real root into <SCRATCH_DIR>/<name>/build offline, with no dependency's sources, and expects it to stop, saying each
 # of WORDS.
@@ -486,6 +515,8 @@ expect_refused(missing_tool ARGS -DFLYWHEEL_DAG_CLANG_TIDY=no-such-clang-tidy-fo
                WORDS "FLYWHEEL_DAG_CLANG_TIDY=no-such-clang-tidy-for-flywheel-dag is not a command or a path")
 expect_refused(tests_off ARGS -DFLYWHEEL_DAG_CLANG_TIDY=sh -DFLYWHEEL_DAG_BUILD_TESTS=OFF
                WORDS "FLYWHEEL_DAG_CLANG_TIDY is set" "turn FLYWHEEL_DAG_BUILD_TESTS on")
+expect_refused(cleaner_tests_off ARGS -DFLYWHEEL_DAG_INCLUDE_CLEANER=sh -DFLYWHEEL_DAG_BUILD_TESTS=OFF
+               WORDS "FLYWHEEL_DAG_INCLUDE_CLEANER is set" "turn FLYWHEEL_DAG_BUILD_TESTS on")
 
 # ── the root as a subproject ─────────────────────────────────────────────────
 # A parent that adds the root, with a tool that no host has: the root never reads the option there, so it configures and registers

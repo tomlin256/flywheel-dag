@@ -27,12 +27,14 @@
 #include "dag.hpp"
 
 #include <any>
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace dag {

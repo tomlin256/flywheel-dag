@@ -29,8 +29,12 @@
 //  TickLoop         — fixed-rate loop for use without the Engine
 
 #include "dag.hpp"
+#include <cstddef>
+#include <memory>
 #include <mutex>
+#include <string>
 #include <utility>
+#include <vector>
 #include <deque>
 #include <atomic>
 #include <thread>
