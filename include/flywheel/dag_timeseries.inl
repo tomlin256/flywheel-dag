@@ -567,20 +567,23 @@ inline std::pair<double,double> RollingMinMaxNode::doCompute(const double& x, St
 }
 
 inline void RollingMinMaxNode::doSaveState(INodeState& s, const State& st) const {
+    // At window zero push() still keeps the newest sample.
+    const auto covered = std::min(st.tick, std::max(window_, std::size_t{1}));
+    const auto oldest = st.tick - covered;
     std::vector<double> minVals, minTicks, maxVals, maxTicks;
     for (std::size_t i = 0; i < st.minDeq.size(); ++i) {
         minVals.push_back(st.minDeq[i].val);
-        minTicks.push_back(static_cast<double>(st.minDeq[i].idx));
+        minTicks.push_back(static_cast<double>(st.minDeq[i].idx - oldest));
     }
     for (std::size_t i = 0; i < st.maxDeq.size(); ++i) {
         maxVals.push_back(st.maxDeq[i].val);
-        maxTicks.push_back(static_cast<double>(st.maxDeq[i].idx));
+        maxTicks.push_back(static_cast<double>(st.maxDeq[i].idx - oldest));
     }
     s["minDeq.values"] = minVals;
     s["minDeq.ticks"]  = minTicks;
     s["maxDeq.values"] = maxVals;
     s["maxDeq.ticks"]  = maxTicks;
-    s["tick"]          = st.tick;
+    s["tick"]          = covered;
 }
 
 inline void RollingMinMaxNode::doRestoreState(const INodeState& s, State& st) {
@@ -1344,7 +1347,7 @@ void DelayNode<T>::doRestoreState(const INodeState& s, State& st) {
     const bool warm = s["warm"].as<bool>();
     st.buf.clear();
     for (double v : vec) st.buf.push_back(static_cast<T>(v));
-    st.warm = warm;
+    st.warm = warm && vec.size() == delay_;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
