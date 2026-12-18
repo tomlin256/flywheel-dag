@@ -216,6 +216,7 @@ public:
     void saveState(INodeState& s)        const override;
     void restoreState(const INodeState& s)     override;
     void publishRestored() override;
+    ValuePtr publishedValue() const override { return this->cached_; }
     void settleRestored(RestoreSources& sources) override;
     RestoreMark takeRestoreMark() override;
     void reduceReads(EvalContext& ctx, ReduceReads& out) override;

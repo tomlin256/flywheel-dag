@@ -257,9 +257,65 @@ TEST(EngineStateTests, ARestoreInsideACycleIsRefused) {
     EXPECT_EQ(graph.sum->filled(), 4U);
 }
 
-// A restart redelivers every registered output, including a feedback edge;
-// that edge's next-cycle sample need not match a running twin (flywheel-dag#111).
-// Compare graphs without feedback here.
+TEST(EngineStateTests, FeedbackRestartPreservesConsumedAndPendingSamples) {
+    struct Graph {
+        Engine engine;
+        dag::InputPtr<double> x = Input<double>::make("x", 0.);
+        dag::InputPtr<double> y;
+        std::shared_ptr<EWMANode> avg = EWMANode::make("avg", x, 0.5);
+        std::shared_ptr<RollingSumNode> sum = RollingSumNode::make("sum", y, 4);
+        std::vector<double> reported;
+        Graph(const std::shared_ptr<IStateStore>& store, bool feedbackFirst)
+            : y(Input<double>::make("y", 0., feedbackFirst ? nullptr : std::make_shared<AlwaysChangedPolicy>())) {
+            engine.setStateStore(store);
+            if (feedbackFirst) engine.addFeedback(avg, y);
+            engine.addOutput<double>(sum, [](double) {});
+            if (!feedbackFirst) engine.addFeedback(avg, y);
+            engine.addOutput<double>(avg, [this](double v) { reported.push_back(v); });
+        }
+    };
+    for (bool feedbackFirst : {true, false}) {
+        SCOPED_TRACE(feedbackFirst);
+        auto store = std::make_shared<InMemoryStateStore>();
+        Graph twin(store, feedbackFirst), fresh(store, feedbackFirst);
+        for (double v : {2., 4., 8.}) {
+            twin.x->set(v);
+            twin.engine.step();
+        }
+        twin.engine.saveState();
+        ASSERT_TRUE(fresh.engine.restoreState());
+        EXPECT_EQ(fresh.y->get(), twin.y->get());
+        EXPECT_EQ(fresh.y->dirty(), twin.y->dirty());
+        for (double next : {0., 0., 16., 0., 32., 0.}) {
+            if (next != 0.) { twin.x->set(next); fresh.x->set(next); }
+            twin.engine.step();
+            fresh.engine.step();
+            EXPECT_EQ(fresh.y->get(), twin.y->get());
+            EXPECT_EQ(fresh.sum->sum(), twin.sum->sum());
+            EXPECT_EQ(fresh.sum->filled(), twin.sum->filled());
+        }
+        EXPECT_EQ(fresh.reported, (std::vector<double>{5.5, 10.75, 21.375}));
+    }
+}
+
+TEST(EngineStateTests, FeedbackSnapshotRestoresTheTargetsOwnValue) {
+    auto store = std::make_shared<PartialStore>();
+    Engine engine;
+    auto source = Input<std::string>::make("source", "delivered");
+    auto target = Input<std::string>::make("target", "");
+    engine.addFeedback(source, target);
+    engine.setStateStore(store);
+    engine.step();
+    target->set("changed independently");
+    engine.saveState();
+    target->set("later");
+    ASSERT_TRUE(engine.restoreState());
+    EXPECT_EQ(target->get(), "changed independently");
+    EXPECT_TRUE(target->dirty());
+    engine.step();
+    EXPECT_EQ(target->get(), "changed independently");
+}
+
 struct SurveyGraph {
     Engine engine;
     std::shared_ptr<AsyncInput<double>> in = AsyncInput<double>::make("input");

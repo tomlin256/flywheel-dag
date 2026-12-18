@@ -288,6 +288,10 @@ public:
     /// Wire a node's output directly to an Input: on each cycle when the node
     /// fires a new value, the Input is updated, which dirties downstream nodes
     /// for the following cycle.  One-cycle lag is inherent and expected.
+    /// Engine snapshots include the target value and whether it awaits a pull.
+    /// A feedback record is keyed by the two stable node names (the
+    /// "@feedback/" prefix is reserved). Older snapshots have no such record.
+    /// For persistence, T must round-trip through nlohmann::json.
     /// It registers an output, so it follows addOutput()'s rule and throws inside a cycle.
     template<typename T>
     void addFeedback(NodePtr node, std::shared_ptr<dag::Input<T>> input);
@@ -298,11 +302,11 @@ public:
     /// If not called (or store is nullptr), saveState() and restoreState() are no-ops.
     void setStateStore(std::shared_ptr<IStateStore> store);
 
-    /// Save the stateful nodes that discoverStatefulNodes() finds.
+    /// Save the stateful nodes that discoverStatefulNodes() finds and the feedback records.
     /// No-op if no store has been set.
     void saveState() const;
 
-    /// Restore the stateful nodes that discoverStatefulNodes() finds.
+    /// Restore the stateful nodes that discoverStatefulNodes() finds and the feedback records.
     /// Returns the result of IStateStore::restore() (false = cold start / no
     /// saved state), and false without a store. A restored node holds the value
     /// its state gives until another sample reaches it (a pending sample counts).
@@ -421,6 +425,7 @@ private:
     using StatefulList    = std::vector<dag::StatefulNodePtr>;
     using StatefulListPtr = std::shared_ptr<const StatefulList>;
     StatefulList walkStatefulNodes() const;
+    StatefulList snapshotNodes() const;
 
     // ── State ─────────────────────────────────────────────────────────────────
 
@@ -429,6 +434,34 @@ private:
         ValuePtr                             lastSeen;
         std::function<void(const ValuePtr&)> callback;
     };
+
+    // Store-facing record, not another output to evaluate. Read into staged
+    // values: a refused snapshot must not notify the target or its consumers.
+    struct FeedbackState : NodeBase, IStatefulNode {
+        std::string key;
+        std::size_t output{};
+        std::shared_ptr<IStatefulNode> producer;
+        ValuePtr delivered;
+        bool caughtUp{};
+        RestoreMark mark = RestoreMark::None;
+        std::string name() const override { return key; }
+        std::vector<NodePtr> inputs() const override { return {}; }
+        NodeKind kind() const override { return NodeKind::Input; }
+        ValuePtr eval(EvalContext&) override { throw std::logic_error("snapshot record is not an output"); }
+        RestoreMark takeRestoreMark() override;
+    };
+    template<typename T>
+    struct FeedbackTarget final : FeedbackState {
+        static constexpr bool native = std::is_same_v<T, double> || std::is_same_v<T, bool> ||
+            std::is_same_v<T, std::size_t> || std::is_same_v<T, std::vector<double>>;
+        dag::InputPtr<T> input;
+        ValuePtr staged;
+        bool wasPending{};
+        void saveState(INodeState& bag) const override;
+        void restoreState(const INodeState& bag) override;
+        void publishRestored() override;
+    };
+    std::vector<std::shared_ptr<FeedbackState>> feedback_;
 
     // A group the flush list was walked through, and the size its member list had then. A group's
     // list only grows (IFlushable::members()), so a different size is a member added since.

@@ -160,15 +160,21 @@ inline void Engine::setStateStore(std::shared_ptr<IStateStore> store) {
     store_ = std::move(store);
 }
 
+inline Engine::StatefulList Engine::snapshotNodes() const {
+    auto nodes = discoverStatefulNodes();
+    nodes.insert(nodes.end(), feedback_.begin(), feedback_.end());
+    return nodes;
+}
+
 inline void Engine::saveState() const {
     if (!store_) return;
-    store_->save(discoverStatefulNodes());
+    store_->save(snapshotNodes());
 }
 
 inline bool Engine::restoreState() {
     refuseInCycle("restoreState");
     if (!store_) return false;
-    auto nodes = discoverStatefulNodes();
+    auto nodes = snapshotNodes();
     // A previous restore may have thrown or returned false. Only marks made
     // during this call belong to this snapshot.
     for (const auto& node : nodes) node->takeRestoreMark();
@@ -190,6 +196,12 @@ inline bool Engine::restoreState() {
     // A store may have settled some nodes before it published their inputs.
     // Settle them again with all the values in place.
     if (unfinished) finishRestore(nodes);
+    for (const auto& edge : feedback_) {
+        if (std::ranges::find(nodes, edge) == nodes.end() ||
+            std::ranges::find(nodes, edge->producer) == nodes.end()) continue;
+        edge->delivered = edge->caughtUp ? edge->producer->publishedValue() : nullptr;
+        outputs_[edge->output].lastSeen = edge->delivered;
+    }
     return true;
 }
 
@@ -341,11 +353,70 @@ inline void Engine::addOutput(
 }
 
 template<typename T>
+void Engine::FeedbackTarget<T>::saveState(INodeState& bag) const {
+    if constexpr (native) {
+        bag["value"] = input->get();
+    } else if constexpr (requires(const T& v, const nlohmann::json& j) { nlohmann::json(v); j.get<T>(); }) {
+        const auto bytes = nlohmann::json::to_cbor(nlohmann::json(input->get()));
+        bag["bytes"] = std::vector<double>(bytes.begin(), bytes.end());
+    } else {
+        throw std::runtime_error(key + ": feedback value is not serializable");
+    }
+    bag["pending"] = input->dirty();
+    bag["caughtUp"] = delivered && producer && delivered == producer->publishedValue();
+}
+
+template<typename T>
+void Engine::FeedbackTarget<T>::restoreState(const INodeState& bag) {
+    const bool pending = bag["pending"].as<bool>();
+    const bool deliveredCurrent = bag["caughtUp"].as<bool>();
+    if constexpr (native) {
+        staged = make_value(bag["value"].as<T>());
+    } else if constexpr (requires(const T& v, const nlohmann::json& j) { nlohmann::json(v); j.get<T>(); }) {
+        std::vector<std::uint8_t> bytes;
+        for (const double x : bag["bytes"].as<std::vector<double>>()) {
+            if (!(x >= 0. && x <= 255.) || x != std::trunc(x))
+                throw std::runtime_error(key + ": invalid feedback byte");
+            bytes.push_back(static_cast<std::uint8_t>(x));
+        }
+        try {
+            staged = make_value(nlohmann::json::from_cbor(bytes).get<T>());
+        } catch (const nlohmann::json::exception& e) {
+            throw std::runtime_error(key + ": invalid feedback value: " + e.what());
+        }
+    } else {
+        throw std::runtime_error(key + ": feedback value is not serializable");
+    }
+    wasPending = pending;
+    caughtUp = deliveredCurrent;
+    mark = RestoreMark::Unfinished;
+}
+
+template<typename T>
+void Engine::FeedbackTarget<T>::publishRestored() {
+    if (!staged) return;
+    input->restoreFeedback(std::move(staged), wasPending);
+    mark = RestoreMark::Finished;
+}
+
+inline RestoreMark Engine::FeedbackState::takeRestoreMark() {
+    return std::exchange(mark, RestoreMark::None);
+}
+
+template<typename T>
 void Engine::addFeedback(NodePtr node, dag::InputPtr<T> input) {
     refuseInCycle("addFeedback");
-    addOutput<T>(std::move(node), [inp = std::move(input)](const T& v) {
-        inp->set(v);
+    auto edge = std::make_shared<FeedbackTarget<T>>();
+    const auto source = node->name();
+    edge->key = "@feedback/" + std::to_string(source.size()) + ":" + source + input->name();
+    edge->producer = std::dynamic_pointer_cast<IStatefulNode>(node);
+    edge->input = std::move(input);
+    edge->output = outputs_.size();
+    addOutput(std::move(node), [edge](const ValuePtr& v) {
+        edge->input->set(get_value<T>(v));
+        edge->delivered = v;
     });
+    feedback_.push_back(std::move(edge));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

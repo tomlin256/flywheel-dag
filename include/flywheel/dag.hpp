@@ -38,6 +38,7 @@ class INode;
 using NodePtr = std::shared_ptr<INode>;
 
 namespace aad { class Partials; }
+namespace async { class Engine; }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // IValue — type-erased value container
@@ -707,6 +708,8 @@ public:
     ValuePtr heldValue() const override { return heldUnpulled() ? nullptr : value_; }
 
 private:
+    friend class async::Engine;
+    void restoreFeedback(ValuePtr value, bool pending);
     Input(std::string n, T initial, EqualityPolicyPtr eq);
 
     std::string name_;
