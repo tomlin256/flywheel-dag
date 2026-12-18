@@ -64,6 +64,9 @@ public:
         /// Read a double, bool, size_t or vector<double> of the saved type.
         /// In JSON these are a number, true or false, a nonnegative whole
         /// number that fits size_t (3.0 is accepted), and an array of numbers.
+        /// A double, including an array element, uses the strings "NaN",
+        /// "Infinity" and "-Infinity" for nonfinite values. Null is not a
+        /// double: older writers lost the distinction between all three.
         /// A missing key or wrong type throws std::runtime_error naming the
         /// node, each enclosing sub-bag and the key.
         template<typename T> T as() const;

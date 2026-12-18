@@ -114,7 +114,7 @@ TEST(TimeSeriesTests, AStandInIsNotSavedAsAValueBeforeTheNextSample) {
     }
 }
 
-TEST(TimeSeriesTests, NonfiniteDeltaAndDelayedValuesSaveAStandIn) {
+TEST(TimeSeriesTests, NonfiniteDeltaAndDelayedValuesAreSaved) {
     EvalContext ctx;
     for (const double sign : {-1.0, 1.0}) {
         const double max = std::numeric_limits<double>::max() * sign;
@@ -124,8 +124,8 @@ TEST(TimeSeriesTests, NonfiniteDeltaAndDelayedValuesSaveAStandIn) {
         input->set(max);
         ASSERT_TRUE(std::isinf(get_value<double>(delta->eval(ctx))));
         const auto bag = snapshotOf(delta);
-        EXPECT_EQ(bag.at("standIn"), true);
-        EXPECT_FALSE(bag.contains("delta"));
+        EXPECT_EQ(bag.at("delta"), sign < 0 ? "-Infinity" : "Infinity");
+        EXPECT_FALSE(bag.contains("standIn"));
     }
     for (const double x : {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
         auto input = Input<double>::make("x", x);
@@ -134,8 +134,8 @@ TEST(TimeSeriesTests, NonfiniteDeltaAndDelayedValuesSaveAStandIn) {
         input->set(2.0);
         ASSERT_FALSE(std::isfinite(get_value<double>(delay->eval(ctx))));
         const auto bag = snapshotOf(delay);
-        EXPECT_EQ(bag.at("standIn"), true);
-        EXPECT_FALSE(bag.contains("delayed"));
+        EXPECT_EQ(bag.at("delayed"), std::isnan(x) ? "NaN" : "Infinity");
+        EXPECT_FALSE(bag.contains("standIn"));
     }
 }
 

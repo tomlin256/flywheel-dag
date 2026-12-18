@@ -166,6 +166,35 @@ TEST(JsonStoreTests, SaveRestoreRoundTrip) {
                 get_value<double>(ewma2->eval(ctx)), 1e-9);
 }
 
+TEST(JsonStoreTests, RestoresNonfiniteScalarAndWindowSamples) {
+    TempDir tmp;
+    JsonFileStateStore store(tmp.file("snap.json"));
+    EvalContext ctx;
+    const double inf = std::numeric_limits<double>::infinity();
+    for (double sample : {inf, -inf, std::numeric_limits<double>::quiet_NaN()}) {
+        auto in = Input<double>::make("x", 1.0);
+        auto ewma = EWMANode::make("ewma", in, 0.5);
+        auto window = WindowNode<double>::make("window", in, 4);
+        ewma->eval(ctx);
+        window->eval(ctx);
+        in->set(sample);
+        ewma->eval(ctx);
+        window->eval(ctx);
+        store.save({ewma, window});
+
+        auto fresh = Input<double>::make("x", 0.0);
+        auto average = EWMANode::make("ewma", fresh, 0.5);
+        auto restored = WindowNode<double>::make("window", fresh, 4);
+        ASSERT_TRUE(store.restore({average, restored}));
+        ASSERT_EQ(restored->window().size(), 2u);
+        EXPECT_EQ(restored->window().front(), 1.0);
+        for (double x : {get_value<double>(average->eval(ctx)), restored->window().back()}) {
+            if (std::isnan(sample)) { EXPECT_TRUE(std::isnan(x)); }
+            else { EXPECT_EQ(x, sample); }
+        }
+    }
+}
+
 TEST(JsonStoreTests, NoFileReturnsFalse) {
     TempDir tmp;
     JsonFileStateStore store(tmp.file("nonexistent.json"));
@@ -1075,7 +1104,7 @@ std::vector<Json> wrongValues(const Json& value, bool integral) {
     if (value.is_boolean()) return {1, "text", nullptr};
     if (value.is_array()) {
         std::vector<Json> alternatives{"text", 1, Json::object()};
-        std::vector<Json> elements{"text", true};
+        std::vector<Json> elements{"text", true, nullptr};
         if (integral) {
             elements.emplace_back(2.5);
             elements.emplace_back(1e30);
@@ -1088,7 +1117,7 @@ std::vector<Json> wrongValues(const Json& value, bool integral) {
         }
         return alternatives;
     }
-    std::vector<Json> alternatives{"text", true, Json::array(), Json::object()};
+    std::vector<Json> alternatives{"text", true, nullptr, Json::array(), Json::object()};
     if (integral) {
         alternatives.emplace_back(2.5);
         alternatives.emplace_back(1e30);

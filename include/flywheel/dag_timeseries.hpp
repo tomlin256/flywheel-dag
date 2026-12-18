@@ -734,8 +734,8 @@ public:
     T    doCompute(const T& x, State& s);
     std::optional<T> doRestoredValue(const State& st) const;
     /// With a previous sample, save the published difference under `delta`.
-    /// Write `standIn` instead for a stand-in, a nonfinite value (flywheel-dag#104)
-    /// or an integer its double cannot give back (flywheel-dag#103).
+    /// Write `standIn` instead for a stand-in or a value its double cannot
+    /// give back (flywheel-dag#103).
     void doSaveState(INodeState& s, const State& st) const;
     /// Without a saved difference, keep the value held or use zero. Refuse
     /// `standIn` true beside `delta` before changing the node.
