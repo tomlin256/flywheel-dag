@@ -16,9 +16,12 @@
 #include <spdlog/spdlog.h>
 
 #include <chrono>
+#include <cmath>
 #include <ctime>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace dag {
 
@@ -43,6 +46,9 @@ template<> inline std::vector<double> INodeState::Value::as<std::vector<double>>
 // InMemoryStateStore::MapValue
 // =============================================================================
 
+inline InMemoryStateStore::MapValue::MapValue(const std::string& place, std::string key)
+    : place_(place), key_(std::move(key)) {}
+
 inline InMemoryStateStore::MapValue::Value&
 InMemoryStateStore::MapValue::operator=(double v) {
     data_ = v; return *this;
@@ -60,34 +66,39 @@ InMemoryStateStore::MapValue::operator=(const std::vector<double>& v) {
     data_ = v; return *this;
 }
 
-inline double InMemoryStateStore::MapValue::asDouble() const {
+template<typename T>
+inline T InMemoryStateStore::MapValue::get(const char* expected) const {
     if (!data_.has_value())
-        throw std::runtime_error("INodeState: key not set (reading as double)");
-    return std::any_cast<double>(data_);
+        throw std::runtime_error("INodeState: " + place_ + ": key absent: '" + key_ + "'");
+    if (const auto* v = std::any_cast<T>(&data_)) return *v;
+    throw std::runtime_error("INodeState: " + place_ + ": key '" + key_
+                             + "' holds a value of another type, where " + expected + " is read");
+}
+
+inline double InMemoryStateStore::MapValue::asDouble() const {
+    return get<double>("a number");
 }
 inline bool InMemoryStateStore::MapValue::asBool() const {
-    if (!data_.has_value())
-        throw std::runtime_error("INodeState: key not set (reading as bool)");
-    return std::any_cast<bool>(data_);
+    return get<bool>("true or false");
 }
 inline std::size_t InMemoryStateStore::MapValue::asSizeT() const {
-    if (!data_.has_value())
-        throw std::runtime_error("INodeState: key not set (reading as size_t)");
-    return std::any_cast<std::size_t>(data_);
+    return get<std::size_t>("a whole number from 0");
 }
 inline std::vector<double> InMemoryStateStore::MapValue::asVecDouble() const {
-    if (!data_.has_value())
-        throw std::runtime_error("INodeState: key not set (reading as vector<double>)");
-    return std::any_cast<std::vector<double>>(data_);
+    return get<std::vector<double>>("an array of numbers");
 }
 
 // =============================================================================
 // InMemoryStateStore::MapNodeState
 // =============================================================================
 
+inline InMemoryStateStore::MapNodeState::MapNodeState(std::string place)
+    : place_(std::move(place)) {}
+
 inline INodeState::Value&
 InMemoryStateStore::MapNodeState::operator[](std::string_view key) {
-    return values_[std::string(key)];
+    auto skey = std::string(key);
+    return values_.try_emplace(skey, place_, skey).first->second;
 }
 
 inline const INodeState::Value&
@@ -95,7 +106,7 @@ InMemoryStateStore::MapNodeState::operator[](std::string_view key) const {
     auto it = values_.find(std::string(key));
     if (it == values_.end() || !it->second.hasValue())
         throw std::runtime_error(
-            "INodeState: key absent: '" + std::string(key) + "'");
+            "INodeState: " + place_ + ": key absent: '" + std::string(key) + "'");
     return it->second;
 }
 
@@ -103,7 +114,7 @@ inline INodeState&
 InMemoryStateStore::MapNodeState::sub(std::string_view key) {
     auto skey = std::string(key);
     auto& ptr = subs_[skey];
-    if (!ptr) ptr = std::make_unique<MapNodeState>();
+    if (!ptr) ptr = std::make_unique<MapNodeState>(place_ + ", sub-bag '" + skey + "'");
     return *ptr;
 }
 
@@ -112,7 +123,7 @@ InMemoryStateStore::MapNodeState::sub(std::string_view key) const {
     auto it = subs_.find(std::string(key));
     if (it == subs_.end() || !it->second)
         throw std::runtime_error(
-            "INodeState: sub-bag absent: '" + std::string(key) + "'");
+            "INodeState: " + place_ + ": sub-bag absent: '" + std::string(key) + "'");
     return *it->second;
 }
 
@@ -129,7 +140,8 @@ inline void InMemoryStateStore::save(
         if (!n)
             throw std::runtime_error(
                 "InMemoryStateStore::save: IStatefulNode is not an INode");
-        sn->saveState(store_[n->name()]);
+        const auto name = n->name();
+        sn->saveState(store_.try_emplace(name, "node '" + name + "'").first->second);
     }
     hasSaved_ = true;
 }
@@ -162,11 +174,18 @@ inline void InMemoryStateStore::reset() { store_.clear(); hasSaved_ = false; }
 
 namespace detail {
 
-// JsonValue — proxy INodeState::Value backed by a nlohmann::json key
+inline std::string describeJsonValue(const nlohmann::json& v) {
+    if (v.is_string()) return "a string";
+    if (v.is_array()) return "an array";
+    if (v.is_object()) return "an object";
+    return v.dump();
+}
+
+// JsonValue holds a JSON key and refers to its owning bag's object and place.
 class JsonValue : public INodeState::Value {
 public:
-    JsonValue(nlohmann::json& obj, std::string key)
-        : obj_(obj), key_(std::move(key)) {}
+    JsonValue(nlohmann::json& obj, const std::string& place, std::string key)
+        : obj_(obj), place_(place), key_(std::move(key)) {}
 
     INodeState::Value& operator=(double v) override {
         obj_[key_] = v; return *this;
@@ -183,36 +202,79 @@ public:
 
 private:
     double asDouble() const override {
-        checkKey();
-        return obj_[key_].get<double>();
+        const auto& v = value();
+        if (!v.is_number()) refuse(v, "a number");
+        return v.get<double>();
     }
     bool asBool() const override {
-        checkKey();
-        return obj_[key_].get<bool>();
+        const auto& v = value();
+        if (!v.is_boolean()) refuse(v, "true or false");
+        return v.get<bool>();
     }
     std::size_t asSizeT() const override {
-        checkKey();
-        return obj_[key_].get<std::size_t>();
+        const auto& v = value();
+        if (v.is_number_unsigned()) {
+            const auto u = v.get<nlohmann::json::number_unsigned_t>();
+            if (std::in_range<std::size_t>(u)) return static_cast<std::size_t>(u);
+        } else if (v.is_number_integer()) {
+            const auto i = v.get<nlohmann::json::number_integer_t>();
+            if (std::in_range<std::size_t>(i)) return static_cast<std::size_t>(i);
+        } else if (v.is_number_float()) {
+            const double d = v.get<double>();
+            const double limit = std::ldexp(1.0, std::numeric_limits<std::size_t>::digits);
+            if (d >= 0.0 && d < limit && d == std::trunc(d))
+                return static_cast<std::size_t>(d);
+        }
+        refuse(v, "a whole number from 0");
     }
     std::vector<double> asVecDouble() const override {
-        checkKey();
-        return obj_[key_].get<std::vector<double>>();
+        const auto& v = value();
+        if (!v.is_array()) refuse(v, "an array of numbers");
+        std::vector<double> result;
+        result.reserve(v.size());
+        for (const auto& element : v) {
+            if (!element.is_number())
+                refuse(element, "an array of numbers", " at index " + std::to_string(result.size()));
+            result.push_back(element.get<double>());
+        }
+        return result;
     }
 
-    void checkKey() const {
-        if (!obj_.contains(key_))
+    const nlohmann::json& value() const {
+        const auto it = obj_.find(key_);
+        if (it == obj_.end())
             throw std::runtime_error(
-                "INodeState: key absent: '" + key_ + "'");
+                "INodeState: " + place_ + ": key absent: '" + key_ + "'");
+        return *it;
+    }
+
+    [[noreturn]] void refuse(const nlohmann::json& v, const char* expected,
+                             const std::string& index = {}) const {
+        throw std::runtime_error("INodeState: " + place_ + ": key '" + key_
+                                 + "' holds " + describeJsonValue(v) + index
+                                 + ", where " + expected + " is read");
     }
 
     nlohmann::json& obj_;
+    const std::string& place_;
     std::string key_;
 };
 
-// JsonNodeState — INodeState backed by a nlohmann::json object reference
+// Built with its JSON object and its place in the snapshot; neither copied nor
+// moved because the values it owns refer to that place.
 class JsonNodeState : public INodeState {
 public:
-    explicit JsonNodeState(nlohmann::json& obj) : obj_(obj) {}
+    JsonNodeState(nlohmann::json& obj, std::string place)
+        : obj_(obj), place_(std::move(place)) {
+        if (!obj_.is_object())
+            throw std::runtime_error("INodeState: " + place_ + " holds "
+                                     + describeJsonValue(obj_) + ", where an object is read");
+    }
+    ~JsonNodeState() override = default;
+    JsonNodeState(const JsonNodeState&) = delete;
+    JsonNodeState& operator=(const JsonNodeState&) = delete;
+    JsonNodeState(JsonNodeState&&) = delete;
+    JsonNodeState& operator=(JsonNodeState&&) = delete;
 
     INodeState::Value& operator[](std::string_view key) override {
         return getOrCreate(std::string(key));
@@ -224,29 +286,33 @@ public:
     INodeState& sub(std::string_view key) override {
         auto skey = std::string(key);
         if (!obj_.contains(skey)) obj_[skey] = nlohmann::json::object();
-        auto& ptr = subs_[skey];
-        if (!ptr) ptr = std::make_unique<JsonNodeState>(obj_[skey]);
-        return *ptr;
+        return child(skey);
     }
     const INodeState& sub(std::string_view key) const override {
         auto skey = std::string(key);
         if (!obj_.contains(skey))
             throw std::runtime_error(
-                "INodeState: sub-bag absent: '" + skey + "'");
-        auto& ptr = subs_[skey];
-        if (!ptr) ptr = std::make_unique<JsonNodeState>(obj_[skey]);
-        return *ptr;
+                "INodeState: " + place_ + ": sub-bag absent: '" + skey + "'");
+        return child(skey);
     }
 
 private:
+    JsonNodeState& child(const std::string& key) const {
+        auto& ptr = subs_[key];
+        if (!ptr)
+            ptr = std::make_unique<JsonNodeState>(obj_.at(key), place_ + ", sub-bag '" + key + "'");
+        return *ptr;
+    }
+
     JsonValue& getOrCreate(const std::string& key) const {
         auto it = proxies_.find(key);
         if (it != proxies_.end()) return *it->second;
-        proxies_[key] = std::make_unique<JsonValue>(obj_, key);
+        proxies_[key] = std::make_unique<JsonValue>(obj_, place_, key);
         return *proxies_[key];
     }
 
     nlohmann::json& obj_;
+    std::string place_;
     mutable std::unordered_map<std::string, std::unique_ptr<JsonValue>>     proxies_;
     mutable std::unordered_map<std::string, std::unique_ptr<JsonNodeState>> subs_;
 };
@@ -282,9 +348,10 @@ inline void JsonFileStateStore::save(
             throw std::runtime_error(
                 "JsonFileStateStore::save: IStatefulNode is not an INode");
         nlohmann::json nodeObj = nlohmann::json::object();
-        detail::JsonNodeState state(nodeObj);
+        const auto name = n->name();
+        detail::JsonNodeState state(nodeObj, "node '" + name + "'");
         sn->saveState(state);
-        nodesJson[n->name()] = std::move(nodeObj);
+        nodesJson[name] = std::move(nodeObj);
     }
     envelope["nodes"] = std::move(nodesJson);
 
@@ -345,7 +412,7 @@ inline bool JsonFileStateStore::restore(
         throw std::runtime_error(
             "JsonFileStateStore: missing 'nodes' object in '" + file_.string() + "'");
 
-    const auto& nodesJson = envelope["nodes"];
+    auto& nodesJson = envelope["nodes"];
 
     // ── Restore ────────────────────────────────────────────────────────────────
     int restored = 0;
@@ -354,15 +421,14 @@ inline bool JsonFileStateStore::restore(
         if (!n)
             throw std::runtime_error(
                 "JsonFileStateStore::restore: IStatefulNode is not an INode");
-        if (!nodesJson.contains(n->name())) {
+        const auto name = n->name();
+        auto it = nodesJson.find(name);
+        if (it == nodesJson.end()) {
             spdlog::warn("JsonFileStateStore: no saved state for node '{}' — starting cold",
-                         n->name());
+                         name);
             continue;
         }
-        // const_cast is safe: we never modify the json object inside restoreState
-        nlohmann::json& nodeObj =
-            const_cast<nlohmann::json&>(nodesJson[n->name()]);
-        detail::JsonNodeState state(nodeObj);
+        detail::JsonNodeState state(*it, "node '" + name + "'");
         sn->restoreState(state);
         ++restored;
     }

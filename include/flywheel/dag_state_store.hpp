@@ -61,8 +61,11 @@ public:
         virtual Value& operator=(std::size_t)                = 0;
         virtual Value& operator=(const std::vector<double>&) = 0;
 
-        /// Typed extraction. Explicit specializations defined in the .inl
-        /// dispatch to the protected virtual getters below.
+        /// Read a double, bool, size_t or vector<double> of the saved type.
+        /// In JSON these are a number, true or false, a nonnegative whole
+        /// number that fits size_t (3.0 is accepted), and an array of numbers.
+        /// A missing key or wrong type throws std::runtime_error naming the
+        /// node, each enclosing sub-bag and the key.
         template<typename T> T as() const;
 
     protected:
@@ -102,8 +105,9 @@ public:
     virtual void saveState(INodeState& state) const = 0;
 
     /// Restore state from the provided state bag.
-    /// Throws std::runtime_error if a required key is absent (rather than
-    /// silently leaving the node in a half-restored state).
+    /// If a required key is absent, has the wrong type or holds a value the
+    /// node's class documents as refused, throw std::runtime_error naming the
+    /// node and leave the node as it was.
     /// Must call this->invalidate() after restoring so downstream re-evaluates.
     virtual void restoreState(const INodeState& state) = 0;
 
@@ -158,9 +162,10 @@ public:
 
 private:
     // ── MapValue —————————————————————————————————————————————————————————────
-    // Concrete INodeState::Value backed by std::any.
+    // Holds a typed value and its key, referring to its owning bag's place.
     class MapValue : public INodeState::Value {
     public:
+        MapValue(const std::string& place, std::string key);
         Value& operator=(double v)                     override;
         Value& operator=(bool v)                       override;
         Value& operator=(std::size_t v)                override;
@@ -169,8 +174,11 @@ private:
         bool hasValue() const { return data_.has_value(); }
 
     private:
+        const std::string& place_;
+        std::string key_;
         std::any data_;
-        friend class MapNodeState;
+
+        template<typename T> T get(const char* expected) const;
 
         double              asDouble()    const override;
         bool                asBool()      const override;
@@ -179,15 +187,24 @@ private:
     };
 
     // ── MapNodeState ──────────────────────────────────────────────────────────
-    // Concrete INodeState backed by unordered_maps.
+    // Built with its place in the snapshot; neither copied nor moved because
+    // the values it owns refer to that place.
     class MapNodeState : public INodeState {
     public:
+        explicit MapNodeState(std::string place);
+        ~MapNodeState() override = default;
+        MapNodeState(const MapNodeState&) = delete;
+        MapNodeState& operator=(const MapNodeState&) = delete;
+        MapNodeState(MapNodeState&&) = delete;
+        MapNodeState& operator=(MapNodeState&&) = delete;
+
         Value&       operator[](std::string_view key)       override;
         const Value& operator[](std::string_view key) const override;
         INodeState&       sub(std::string_view key)       override;
         const INodeState& sub(std::string_view key) const override;
 
     private:
+        std::string place_;
         std::unordered_map<std::string, MapValue>                     values_;
         std::unordered_map<std::string, std::unique_ptr<MapNodeState>> subs_;
     };

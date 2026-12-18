@@ -34,6 +34,9 @@
 //    candidates its own window would retain. When the window grows, the node
 //    fills on from the samples the snapshot covers. A delay is not warm while
 //    it is still returning its initial value instead of a delayed sample.
+//  • A missing, mistyped or rejected state key throws std::runtime_error naming
+//    the node, without changing its state. Integral sample bounds, min/max
+//    deque ticks and the rolling stats count are checked before restore.
 //
 // Node catalogue
 // ──────────────
@@ -101,14 +104,23 @@
 #include "dag_window_status.hpp"
 #include <array>
 #include <deque>
+#include <format>
 #include <optional>
+#include <span>
 #include <cmath>
 #include <cassert>
 #include <cstdint>
 #include <limits>
+#include <type_traits>
 #include <vector>
 
 namespace dag::ts {
+
+namespace detail {
+// A 64-bit integral value beyond double's 53 bits of precision restores rounded
+// (flywheel-dag#103). The double its maximum rounds to restores as the maximum.
+template<typename T> T fromSnapshot(double value);
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // NodeImpl<Derived> — internal CRTP helper: reports NodeKind::TimeSeries and
@@ -149,6 +161,8 @@ protected:
 //   Out  doCompute(const In& input, State& state)
 //   void doSaveState(INodeState& s, const State& state) const
 //   void doRestoreState(const INodeState& s, State& state)
+// Read all required keys and check every value the node refuses before changing
+// its state, cache or owned nodes.
 //
 // The constructor is private and Derived is its friend, so `class Wrong :
 // public StatefulNodeBase<Other, ...>` does not compile (test_crtp_access).
@@ -311,6 +325,8 @@ static_assert(sizeof(RateLimiterNodeState<double>)
 // WindowNode<T>
 // Keeps the last `capacity` values. Output: std::deque<T>.
 // A snapshot with more than `capacity` samples is refused without changing the window.
+// At integral T, samples must be whole and within the saved range of T;
+// the double T's greatest value rounds to restores as that greatest value.
 // ─────────────────────────────────────────────────────────────────────────────
 template<typename T>
 class WindowNode
@@ -378,7 +394,8 @@ private:
 // where the one saved did not, and continues to within rounding. Restored with
 // fewer samples than its window, a node continues from the snapshot's stats,
 // whatever rounding they carry, until its window fills. A snapshot of more samples
-// than the window is refused before the samples or stats change.
+// than the window, or with a count other than its number of samples, is refused
+// before the samples or stats change.
 //
 // `window` is at least 1 and less than SIZE_MAX: make() throws
 // std::invalid_argument for 0 and for SIZE_MAX.
@@ -526,6 +543,8 @@ using RollingSumNodePtr = std::shared_ptr<RollingSumNode>;
 // (e.g. v1.4.0) count from the first sample taken; when the window grows,
 // filled() can therefore report full before the missing history is replaced.
 // Restore drops candidates older than this window; even at zero, the newest remains.
+// It rebases the retained ticks to the oldest sample covered. Each deque must
+// have one tick per value, whole, nonnegative, strictly increasing and below `tick`.
 // `window` is less than SIZE_MAX: make() throws std::invalid_argument for
 // SIZE_MAX.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -631,6 +650,7 @@ private:
 // ─────────────────────────────────────────────────────────────────────────────
 // DeltaNode<T>  —  value − previous value (first difference)
 // Output: T  (zero on first tick)
+// An integral previous sample follows WindowNode's whole-number and maximum rules.
 // ─────────────────────────────────────────────────────────────────────────────
 template<typename T>
 class DeltaNode
@@ -798,6 +818,7 @@ private:
 // Only emits a new value downstream if |Δ from last emission| >= minDelta; the
 // first value is always emitted.
 // Works on any numeric T that supports operator- and std::abs.
+// An integral last emission follows WindowNode's whole-number and maximum rules.
 // Output: T (last emitted value)
 // ─────────────────────────────────────────────────────────────────────────────
 template<typename T>
@@ -892,6 +913,7 @@ private:
 // N-tick ring buffer.  Returns the value from exactly N ticks ago.
 // On the first N ticks the output is `initialValue` (default T{}).
 // A snapshot of more than N samples is refused without changing the buffer or warm flag.
+// Integral samples follow WindowNode's whole-number and maximum rules.
 // With fewer than N restored samples, the node gives initialValue until its
 // buffer fills and it takes one more sample.
 // Output: T
