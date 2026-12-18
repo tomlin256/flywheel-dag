@@ -29,7 +29,10 @@ endif()
 if(NOT TEST_FILE)
     set(TEST_FILE "${SOURCE_DIR}/tests/test_engine_stateful_discovery.cpp")
 endif()
-set(test "TEST(StatefulDiscovery, CastWorksOnEveryStatefulNodeType)")
+if(NOT OPENER)
+    set(OPENER "TEST(StatefulDiscovery, CastWorksOnEveryStatefulNodeType)")
+endif()
+set(test "${OPENER}")
 
 # A file's text less its // comments, so that a class or a call that only a comment names is not one.
 function(read_code file out)

@@ -391,6 +391,12 @@ if(_flywheel_dag_top_level)
     COMMAND ${CMAKE_COMMAND}
       -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/check_stateful_node_list.cmake)
+  add_test(NAME test_stateful_restore_list
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+      -DTEST_FILE=${CMAKE_CURRENT_SOURCE_DIR}/stateful_node_rows.hpp
+      "-DOPENER=inline std::vector<StatefulNodeRow> everyStatefulNode()"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_stateful_node_list.cmake)
 endif()
 
 # The global allocation functions are tests/allocation_counter.cpp's alone. A program that defines some of its own
@@ -657,7 +663,7 @@ if(_flywheel_dag_top_level)
 
   add_test(NAME test_comment_refs
     COMMAND ${CMAKE_COMMAND}
-      -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -DOPEN_ISSUES=31,81
+      -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -DOPEN_ISSUES=31,81,103
       -P ${_comment_refs_script})
 
   add_test(NAME test_comment_refs_accepts

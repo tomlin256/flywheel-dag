@@ -14,6 +14,49 @@
 
 namespace dag::ts {
 
+namespace detail {
+
+template<typename T>
+bool holdsSnapshotValue(double value) {
+    return std::trunc(value) == value
+        && value >= static_cast<double>(std::numeric_limits<T>::lowest())
+        && value <= static_cast<double>(std::numeric_limits<T>::max());
+}
+
+template<typename T>
+void checkSnapshotValues(const INode& node, std::string_view type, std::span<const double> values) {
+    if constexpr (std::is_integral_v<T>) {
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            if (!holdsSnapshotValue<T>(values[i]))
+                throw std::runtime_error(std::format(
+                    "{} '{}': the snapshot's 'buf' holds {} at index {}, which the node's type cannot hold",
+                    type, node.name(), values[i], i));
+        }
+    }
+}
+
+template<typename T>
+T checkedSnapshotValue(const INode& node, std::string_view type, std::string_view key, double value) {
+    if constexpr (std::is_integral_v<T>) {
+        if (!holdsSnapshotValue<T>(value))
+            throw std::runtime_error(std::format(
+                "{} '{}': the snapshot's '{}' holds {}, which the node's type cannot hold",
+                type, node.name(), key, value));
+    }
+    return fromSnapshot<T>(value);
+}
+
+} // namespace detail
+
+template<typename T>
+T detail::fromSnapshot(double value) {
+    if constexpr (std::is_integral_v<T>) {
+        if (value == static_cast<double>(std::numeric_limits<T>::max()))
+            return std::numeric_limits<T>::max();
+    }
+    return static_cast<T>(value);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // NodeImpl<Derived>
 // ─────────────────────────────────────────────────────────────────────────────
@@ -137,7 +180,9 @@ void WindowNode<T>::doRestoreState(const INodeState& s, State& st) {
             "WindowNode '" + this->name() + "': the snapshot holds "
             + std::to_string(vec.size()) + " samples, more than the capacity of "
             + std::to_string(cap_));
-    st.buf.assign(vec.begin(), vec.end());
+    detail::checkSnapshotValues<T>(*this, "WindowNode", vec);
+    st.buf.clear();
+    for (double v : vec) st.buf.push_back(detail::fromSnapshot<T>(v));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -274,6 +319,10 @@ inline void RollingStats::doRestoreState(const INodeState& s, State& st) {
     const double prevMean   = s["prevMean"].as<double>();
     const double prevStddev = s["prevStddev"].as<double>();
     const auto count        = s["count"].as<std::size_t>();
+    if (count != vec.size())
+        throw std::runtime_error(std::format(
+            "RollingStats '{}': the snapshot's 'count' is {}, where the number of samples in its 'buf' is {}",
+            name(), count, vec.size()));
     st.buf.clear();
     for (double v : vec) st.buf.push_back(v);
     st.mean       = mean;
@@ -593,20 +642,41 @@ inline void RollingMinMaxNode::doRestoreState(const INodeState& s, State& st) {
     auto maxTicks = s["maxDeq.ticks"].as<std::vector<double>>();
 
     const auto tick = s["tick"].as<std::size_t>();
+    const auto checkDeque = [this, tick](std::string_view key, std::span<const double> values,
+                                         std::span<const double> ticks) {
+        if (values.size() != ticks.size())
+            throw std::runtime_error(std::format(
+                "RollingMinMaxNode '{}': the snapshot's '{}.values' and '{}.ticks' differ in length, {} and {}",
+                name(), key, key, values.size(), ticks.size()));
+        const double limit = std::ldexp(1.0, std::numeric_limits<std::size_t>::digits);
+        for (std::size_t i = 0; i < ticks.size(); ++i) {
+            const double idx = ticks[i];
+            if (!(idx >= 0 && idx < limit && idx == std::trunc(idx))
+                || static_cast<std::size_t>(idx) >= tick || (i != 0 && idx <= ticks[i - 1]))
+                throw std::runtime_error(std::format(
+                    "RollingMinMaxNode '{}': the snapshot's '{}.ticks' holds {} at index {}, "
+                    "where each is a whole number below its 'tick' of {} and greater than the one before it",
+                    name(), key, idx, i, tick));
+        }
+    };
+    checkDeque("minDeq", minVals, minTicks);
+    checkDeque("maxDeq", maxVals, maxTicks);
     // push() evicts before appending, so even a zero window holds its newest entry.
     const auto retained = std::max(window_, std::size_t{1});
-    const auto oldest = tick - std::min(tick, retained);
+    const auto covered = std::min(tick, retained);
+    const auto oldest = tick - covered;
     const auto restoreDeque = [oldest](RingBuffer<Entry>& deque, const std::vector<double>& values,
                                        const std::vector<double>& ticks) {
         deque.clear();
         for (std::size_t i = 0; i < values.size(); ++i) {
             const auto idx = static_cast<std::size_t>(ticks[i]);
-            if (idx >= oldest) deque.push_back({values[i], idx});
+            // Distinct ticks in [oldest, tick) fit even if the saved window was larger.
+            if (idx >= oldest) deque.push_back({values[i], idx - oldest});
         }
     };
     restoreDeque(st.minDeq, minVals, minTicks);
     restoreDeque(st.maxDeq, maxVals, maxTicks);
-    st.tick = tick;
+    st.tick = covered;
 }
 
 inline void RollingMinMaxNode::push(double x, State& s) {
@@ -715,8 +785,10 @@ inline void EWMANode::doSaveState(INodeState& s, const State& st) const {
 }
 
 inline void EWMANode::doRestoreState(const INodeState& s, State& st) {
-    st.ewma        = s["ewma"].as<double>();
-    st.initialized = s["initialized"].as<bool>();
+    const double ewma = s["ewma"].as<double>();
+    const bool initialized = s["initialized"].as<bool>();
+    st.ewma = ewma;
+    st.initialized = initialized;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -806,8 +878,10 @@ void DeltaNode<T>::doSaveState(INodeState& s, const State& st) const {
 
 template<typename T>
 void DeltaNode<T>::doRestoreState(const INodeState& s, State& st) {
-    st.prev    = static_cast<T>(s["prev"].as<double>());
-    st.hasPrev = s["hasPrev"].as<bool>();
+    const T prev = detail::checkedSnapshotValue<T>(*this, "DeltaNode", "prev", s["prev"].as<double>());
+    const bool hasPrev = s["hasPrev"].as<bool>();
+    st.prev = prev;
+    st.hasPrev = hasPrev;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1144,8 +1218,11 @@ void RateLimiterNode<T>::doSaveState(INodeState& s, const State& st) const {
 
 template<typename T>
 void RateLimiterNode<T>::doRestoreState(const INodeState& s, State& st) {
-    st.lastEmitted = static_cast<T>(s["lastEmitted"].as<double>());
-    st.hasEmitted  = s["hasEmitted"].as<bool>();
+    const T lastEmitted = detail::checkedSnapshotValue<T>(
+        *this, "RateLimiterNode", "lastEmitted", s["lastEmitted"].as<double>());
+    const bool hasEmitted = s["hasEmitted"].as<bool>();
+    st.lastEmitted = lastEmitted;
+    st.hasEmitted = hasEmitted;
     // Restore cached so the next non-emitting eval does not spuriously notify downstream
     if (st.hasEmitted) this->cached_ = make_value(st.lastEmitted);
 }
@@ -1227,8 +1304,10 @@ inline void LatchedDebounceNode::doSaveState(INodeState& s, const State& st) con
 }
 
 inline void LatchedDebounceNode::doRestoreState(const INodeState& s, State& st) {
-    st.latched = s["latched"].as<bool>();
-    st.count   = s["count"].as<std::size_t>();
+    const bool latched = s["latched"].as<bool>();
+    const auto count = s["count"].as<std::size_t>();
+    st.latched = latched;
+    st.count = count;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1345,8 +1424,9 @@ void DelayNode<T>::doRestoreState(const INodeState& s, State& st) {
             + std::to_string(vec.size()) + " samples, more than the delay of "
             + std::to_string(delay_));
     const bool warm = s["warm"].as<bool>();
+    detail::checkSnapshotValues<T>(*this, "DelayNode", vec);
     st.buf.clear();
-    for (double v : vec) st.buf.push_back(static_cast<T>(v));
+    for (double v : vec) st.buf.push_back(detail::fromSnapshot<T>(v));
     st.warm = warm && vec.size() == delay_;
 }
 
