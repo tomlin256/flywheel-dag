@@ -27,6 +27,7 @@
 #include <set>
 #include <string>
 #include <system_error>
+#include <vector>
 
 using namespace dag;
 using namespace dag::ts;
@@ -1386,6 +1387,19 @@ TEST(InMemoryStoreTests, IntegralStateRestoresFromABagWithoutPresenceQueries) {
     EXPECT_EQ(w->window().front(), sample);
     fresh->set(sample + 1);
     EXPECT_EQ(get_value<std::int64_t>(d->eval(ctx)), 1);
+
+    dag::detail::MapNodeState legacyState("legacy");
+    LegacyBag legacyBag(legacyState);
+    legacyBag["buf"] = std::vector<double>{-3.0, 0.0, 42.0};
+    auto legacyWindow = WindowNode<std::int64_t>::make("legacy", fresh, 3);
+    legacyWindow->restoreState(legacyBag);
+    ASSERT_EQ(legacyWindow->window().size(), 3U);
+    EXPECT_EQ(legacyWindow->window()[0], -3);
+    EXPECT_EQ(legacyWindow->window()[1], 0);
+    EXPECT_EQ(legacyWindow->window()[2], 42);
+    legacyBag["buf"] = std::vector<double>{1.5};
+    EXPECT_THROW(legacyWindow->restoreState(legacyBag), std::runtime_error);
+    EXPECT_EQ(legacyWindow->window().size(), 3U);
 }
 
 TEST(JsonStoreTests, ExactIntegerBuffersKeepUnsignedMaximumAndRejectAmbiguousSnapshots) {
