@@ -20,8 +20,12 @@
 #include "flywheel/dag_state_store.hpp"
 #include "flywheel/dag_timeseries.hpp"
 
+#include <atomic>
+#include <barrier>
+#include <future>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 #include <nlohmann/json.hpp>
 
@@ -255,6 +259,145 @@ TEST(EngineStateTests, ARestoreInsideACycleIsRefused) {
     for (double x : {20., 5., 1.}) graph.push(x);
     EXPECT_EQ(graph.sum->sum(), 36.);
     EXPECT_EQ(graph.sum->filled(), 4U);
+}
+
+TEST(EngineStateTests, ASaveInsideACycleIsRefusedEvenWithoutAStore) {
+    for (bool withStore : {false, true}) {
+        Engine engine;
+        auto input = Input<double>::make("x", 1.);
+        auto store = std::make_shared<InMemoryStateStore>();
+        if (withStore) engine.setStateStore(store);
+        unsigned calls = 0;
+        engine.addOutput<double>(input, [&](double) {
+            ++calls;
+            try {
+                engine.saveState();
+                FAIL() << "saved inside a cycle";
+            } catch (const std::runtime_error& e) {
+                EXPECT_STREQ(e.what(), "Engine::saveState() called during a cycle");
+            }
+        });
+        engine.step();
+        EXPECT_EQ(calls, 1U);
+        EXPECT_FALSE(store->hasSavedState());
+        EXPECT_NO_THROW(engine.saveState());
+    }
+}
+
+TEST(EngineStateTests, SnapshotsAndCyclesDoNotOverlap) {
+    struct ProbeStore final : IStateStore {
+        std::atomic<int>& active;
+        std::atomic<bool>& overlap;
+        ProbeStore(std::atomic<int>& a, std::atomic<bool>& o) : active(a), overlap(o) {}
+        void probe() const {
+            if (active.fetch_add(1) != 0) overlap = true;
+            std::this_thread::yield();
+            --active;
+        }
+        void save(const Nodes&) override { probe(); }
+        bool restore(const Nodes&) override { probe(); return false; }
+    };
+    std::atomic<int> active{0};
+    std::atomic<bool> overlap{false};
+    Engine engine;
+    auto input = AsyncInput<double>::make("x");
+    engine.addSource(input);
+    engine.addOutput<double>(input, [&](double) {
+        if (active.fetch_add(1) != 0) overlap = true;
+        std::this_thread::yield();
+        --active;
+    });
+    engine.setStateStore(std::make_shared<ProbeStore>(active, overlap));
+    std::barrier start(3);
+    std::thread cycles([&] {
+        start.arrive_and_wait();
+        for (int i = 0; i < 2000; ++i) {
+            input->post(static_cast<double>(i));
+            engine.step();
+        }
+    });
+    std::thread saves([&] {
+        start.arrive_and_wait();
+        for (int i = 0; i < 2000; ++i) engine.saveState();
+    });
+    start.arrive_and_wait();
+    for (int i = 0; i < 2000; ++i) engine.restoreState();
+    cycles.join();
+    saves.join();
+    EXPECT_FALSE(overlap.load());
+}
+
+TEST(EngineStateTests, SaveAndRestoreWhileRunIsActive) {
+    Engine engine;
+    auto input = AsyncInput<double>::make("x");
+    auto sum = RollingSumNode::make("sum", input, 8);
+    auto store = std::make_shared<InMemoryStateStore>();
+    engine.addSource(input);
+    engine.setStateStore(store);
+    std::promise<double> first, second, restored;
+    int calls = 0;
+    engine.addOutput<double>(sum, [&](double value) {
+        switch (++calls) {
+        case 1: first.set_value(value); break;
+        case 2: second.set_value(value); break;
+        case 3: restored.set_value(value); engine.stop(); break;
+        default: break;
+        }
+    });
+    input->post(1.);
+    std::thread runner([&] { engine.run(); });
+    EXPECT_EQ(first.get_future().get(), 1.);
+    engine.saveState();
+    input->post(2.);
+    EXPECT_EQ(second.get_future().get(), 3.);
+    EXPECT_TRUE(engine.restoreState());
+    engine.poke();
+    EXPECT_EQ(restored.get_future().get(), 1.);
+    runner.join();
+}
+
+TEST(EngineStateTests, ConcurrentRollingStatsSavesProduceRestorableState) {
+    Engine engine;
+    auto input = AsyncInput<double>::make("x");
+    auto stats = RollingStats::make("stats", input, 64);
+    engine.addSource(input);
+    engine.addOutput<double>(stats, [](double) {});
+    engine.setStateStore(std::make_shared<InMemoryStateStore>());
+    std::barrier start(2);
+    std::thread cycles([&] {
+        start.arrive_and_wait();
+        for (int i = 1; i <= 3000; ++i) {
+            input->post(static_cast<double>(i));
+            engine.step();
+        }
+    });
+    start.arrive_and_wait();
+    for (int i = 0; i < 3000; ++i) engine.saveState();
+    cycles.join();
+    EXPECT_TRUE(engine.restoreState());
+}
+
+TEST(EngineStateTests, SnapshotReentryIsRefusedAndThrowReleasesTheBoundary) {
+    struct ReenteringStore final : IStateStore {
+        Engine& engine;
+        bool reenter = true;
+        explicit ReenteringStore(Engine& e) : engine(e) {}
+        void save(const Nodes&) override {
+            if (!reenter) return;
+            EXPECT_THROW(engine.saveState(), std::runtime_error);
+            EXPECT_THROW(engine.restoreState(), std::runtime_error);
+            EXPECT_THROW(engine.step(), std::runtime_error);
+            throw std::runtime_error("store failed");
+        }
+        bool restore(const Nodes&) override { return false; }
+    };
+    Engine engine;
+    auto store = std::make_shared<ReenteringStore>(engine);
+    engine.setStateStore(store);
+    EXPECT_THROW(engine.saveState(), std::runtime_error);
+    store->reenter = false;
+    EXPECT_NO_THROW(engine.step());
+    EXPECT_NO_THROW(engine.saveState());
 }
 
 TEST(EngineStateTests, FeedbackRestartPreservesConsumedAndPendingSamples) {

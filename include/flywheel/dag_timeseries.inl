@@ -1077,6 +1077,12 @@ bool DeltaNode<T>::partials(EvalContext&, [[maybe_unused]] aad::Partials& out) {
 
 template<typename T>
 T DeltaNode<T>::doCompute(const T& x, State& s) {
+    if constexpr (std::is_integral_v<T> && std::is_signed_v<T>) {
+        if (s.hasPrev && ((s.prev > 0 && x < std::numeric_limits<T>::lowest() + s.prev)
+                       || (s.prev < 0 && x > std::numeric_limits<T>::max() + s.prev))) {
+            throw std::overflow_error("DeltaNode: difference is outside the output type");
+        }
+    }
     s.differenced = s.hasPrev;
     T delta  = s.hasPrev ? (x - s.prev) : T{};
     s.prev   = x;
@@ -1461,7 +1467,24 @@ bool RateLimiterNode<T>::partials(EvalContext&, [[maybe_unused]] aad::Partials& 
 
 template<typename T>
 T RateLimiterNode<T>::doCompute(const T& x, State& s) {
-    bool doEmit = !s.hasEmitted || (std::abs(x - s.lastEmitted) >= minDelta_);
+    bool doEmit = !s.hasEmitted;
+    if (s.hasEmitted) {
+        if constexpr (std::is_same_v<T, bool>) {
+            doEmit = (x != s.lastEmitted) >= minDelta_;
+        } else if constexpr (std::is_integral_v<T>) {
+            using U = std::make_unsigned_t<T>;
+            const U distance = x >= s.lastEmitted
+                ? static_cast<U>(static_cast<U>(x) - static_cast<U>(s.lastEmitted))
+                : static_cast<U>(static_cast<U>(s.lastEmitted) - static_cast<U>(x));
+            if constexpr (std::is_signed_v<T>) {
+                doEmit = minDelta_ <= 0 || distance >= static_cast<U>(minDelta_);
+            } else {
+                doEmit = distance >= minDelta_;
+            }
+        } else {
+            doEmit = std::abs(x - s.lastEmitted) >= minDelta_;
+        }
+    }
     s.passed = doEmit;
     if (doEmit) {
         s.lastEmitted = x;

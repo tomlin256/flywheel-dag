@@ -909,8 +909,17 @@ public:
         std::vector<double> dx;   ///< and the partials worked out from them
     };
 
-    void add(std::size_t input, double d);
-    const std::vector<Entry>& entries() const noexcept;
+    Partials() = default;
+    Partials(const Partials&) = default;
+    Partials& operator=(const Partials&) = default;
+    /// Moving leaves the source empty and reusable.
+    Partials(Partials&& other) noexcept;
+    Partials& operator=(Partials&& other) noexcept;
+
+    [[gnu::always_inline]] void add(std::size_t input, double d);
+    /// A view of the current entries, invalidated by clear(), add(), assignment,
+    /// or moving or destroying this Partials.
+    std::span<const Entry> entries() const noexcept;
     /// Empties the list and keeps its capacity, so a pass reuses one Partials
     /// for every node it asks.
     void clear() noexcept;
@@ -920,7 +929,9 @@ public:
     Work& work() noexcept;
 
 private:
+    void grow(std::size_t input, double d);
     std::vector<Entry> entries_;
+    std::size_t        size_ = 0;
     Work               work_;
 };
 

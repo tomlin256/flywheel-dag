@@ -725,6 +725,8 @@ private:
 // ─────────────────────────────────────────────────────────────────────────────
 // DeltaNode<T>  —  value − previous value (first difference)
 // Output: T  (zero on first tick)
+// A signed integral difference outside T throws std::overflow_error without
+// advancing the previous sample. Unsigned differences wrap modulo T's range.
 // An integral previous sample follows WindowNode's whole-number and maximum rules.
 // ─────────────────────────────────────────────────────────────────────────────
 template<typename T>
@@ -908,7 +910,8 @@ private:
 // RateLimiterNode<T>
 // Only emits a new value downstream if |Δ from last emission| >= minDelta; the
 // first value is always emitted.
-// Works on any numeric T that supports operator- and std::abs.
+// Integral distances are compared exactly, including across signed extremes.
+// Other numeric types must support operator- and std::abs.
 // An integral last emission follows WindowNode's whole-number and maximum rules.
 // Output: T (last emitted value)
 // ─────────────────────────────────────────────────────────────────────────────
