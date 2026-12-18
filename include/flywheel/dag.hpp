@@ -248,9 +248,19 @@ using EqualityPolicyPtr = std::shared_ptr<IEqualityPolicy>;
 // ─────────────────────────────────────────────────────────────────────────────
 // EvalContext — carries per-evaluation settings
 // ─────────────────────────────────────────────────────────────────────────────
+class EvalContext;
+
+class IEvaluationObserver {
+public:
+    virtual ~IEvaluationObserver() = default;
+    virtual void nodeEvaluated(INode& node, EvalContext& ctx) = 0;
+    virtual void stateRestored() = 0;
+};
+
 class EvalContext {
 public:
     bool forceRecompute = false;
+    IEvaluationObserver* observer = nullptr;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -619,6 +629,13 @@ protected:
     /// source, or a tweaked node returning its frozen value. A node that pulls
     /// calls endEval() instead.
     void markClean() noexcept { state_ = Dirtiness::Clean; unpulled_ = false; }
+
+    /// Record one completed sample evaluation for observers such as temporal
+    /// sensitivities. Clean source pulls do not call this.
+    void evaluationFinished(EvalContext& ctx) {
+        if (!ctx.observer) return;
+        ctx.observer->nodeEvaluated(*this, ctx);
+    }
 
     /// Only sources use this: once pulled, they become dirty only on delivery.
     bool heldUnpulled() const noexcept { return !unpulled_ && dirty(); }

@@ -55,6 +55,7 @@ ValuePtr UnaryOpNode<T,Op>::eval(EvalContext& ctx) {
     if (this->skipRecompute(ctx)) { this->endEval(); return this->cached_; }
     T result = Op{}(get_value<T>(av));
     this->notifyDownstream(slot_.emit(std::move(result)), eq_);
+    this->evaluationFinished(ctx);
     return this->cached_;
 }
 
@@ -134,6 +135,7 @@ ValuePtr BinaryOpNode<T,Op>::eval(EvalContext& ctx) {
     if (this->skipRecompute(ctx)) { this->endEval(); return this->cached_; }
     T result = Op{}(get_value<T>(av), get_value<T>(bv));
     this->notifyDownstream(slot_.emit(std::move(result)), eq_);
+    this->evaluationFinished(ctx);
     return this->cached_;
 }
 
@@ -231,6 +233,7 @@ ValuePtr NAryOpNode<T,Op>::eval(EvalContext& ctx) {
         if (this->skipRecompute(ctx)) { this->endEval(); return this->cached_; }
     }
     this->notifyDownstream(slot_.emit(std::move(total)), eq_);
+    this->evaluationFinished(ctx);
     return this->cached_;
 }
 
