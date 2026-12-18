@@ -15,6 +15,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -451,7 +452,7 @@ static nlohmann::json snapshot(const std::filesystem::path& path,
     return nlohmann::json::parse(in).at("nodes").at("node");
 }
 
-TEST(JsonStoreTests, RollingMinMaxTakesASnapshotOfALargerWindowAtItsOwn) {
+static void checkMinMaxRestore(std::size_t before, std::size_t after) {
     using Range = std::pair<double, double>;
     using Sample = double (*)(int);
     const Sample samples[] = {
@@ -461,33 +462,88 @@ TEST(JsonStoreTests, RollingMinMaxTakesASnapshotOfALargerWindowAtItsOwn) {
     TempDir tmp;
     const auto path = tmp.file("snap.json");
     for (const auto sample : samples) {
-        for (const std::size_t wide : {5u, 8u, 64u}) {
-            for (const std::size_t narrow : {0u, 1u, 4u}) {
-                for (const int count : {3, 20, 200}) {
-                    SCOPED_TRACE(::testing::Message() << wide << " -> " << narrow << " after " << count);
-                    auto input = Input<double>::make("x", 0.0);
-                    auto saved = RollingMinMaxNode::make("node", input, wide);
-                    auto twin = RollingMinMaxNode::make("node", input, narrow);
-                    EvalContext ctx;
-                    for (int k = 1; k <= count; ++k) {
-                        input->set(sample(k));
-                        saved->eval(ctx);
-                        twin->eval(ctx);
-                    }
-                    auto restored = RollingMinMaxNode::make("node", input, narrow);
-                    JsonFileStateStore store(path);
-                    store.save({saved});
-                    ASSERT_TRUE(store.restore({restored}));
-                    ASSERT_EQ(snapshot(path, restored), snapshot(path, twin));
-                    for (int k = count + 1; k <= count + 50; ++k) {
-                        input->set(sample(k));
-                        ASSERT_EQ(get_value<Range>(restored->eval(ctx)), get_value<Range>(twin->eval(ctx)));
-                        ASSERT_EQ(restored->filled(), twin->filled());
-                    }
+        for (const int count : {3, 20, 200}) {
+            SCOPED_TRACE(::testing::Message() << before << " -> " << after << " after " << count);
+            auto input = Input<double>::make("x", 0.0);
+            auto saved = RollingMinMaxNode::make("node", input, before);
+            auto full = RollingMinMaxNode::make("full", input, after);
+            auto twin = RollingMinMaxNode::make("node", input, after);
+            const int covered = std::min(count, std::max(static_cast<int>(before), 1));
+            EvalContext ctx;
+            for (int k = 1; k <= count; ++k) {
+                input->set(sample(k));
+                saved->eval(ctx);
+                full->eval(ctx);
+                if (before >= after || k > count - covered) twin->eval(ctx);
+            }
+            auto restored = RollingMinMaxNode::make("node", input, after);
+            JsonFileStateStore store(path);
+            store.save({saved});
+            ASSERT_TRUE(store.restore({restored}));
+            ASSERT_EQ(restored->filled(), twin->filled());
+            ASSERT_EQ(snapshot(path, restored), snapshot(path, twin));
+            for (int k = count + 1; k <= count + 80; ++k) {
+                input->set(sample(k));
+                const auto actual = get_value<Range>(restored->eval(ctx));
+                ASSERT_EQ(actual, get_value<Range>(twin->eval(ctx)));
+                ASSERT_EQ(restored->filled(), twin->filled());
+                const auto fullRange = get_value<Range>(full->eval(ctx));
+                if (restored->filled() == after) {
+                    ASSERT_EQ(actual, fullRange);
                 }
             }
         }
     }
+}
+
+TEST(JsonStoreTests, RollingMinMaxTakesASnapshotOfALargerWindowAtItsOwn) {
+    for (const auto wide : {5u, 8u, 64u})
+        for (const auto narrow : {0u, 1u, 4u}) checkMinMaxRestore(wide, narrow);
+}
+
+TEST(JsonStoreTests, RollingMinMaxFillsOnFromASnapshotOfASmallerWindow) {
+    for (const auto narrow : {0u, 1u, 4u})
+        for (const auto wide : {5u, 8u, 64u}) checkMinMaxRestore(narrow, wide);
+}
+
+TEST(JsonStoreTests, RollingMinMaxContinuesFromASnapshotOfItsOwnWindow) {
+    for (const auto window : {0u, 1u, 4u, 8u, 64u}) checkMinMaxRestore(window, window);
+}
+
+TEST(JsonStoreTests, RollingMinMaxSnapshotCountsItsTicksFromTheOldestSampleItCovers) {
+    TempDir tmp;
+    const auto path = tmp.file("snap.json");
+    auto input = Input<double>::make("x", 0.0);
+    auto saved = RollingMinMaxNode::make("node", input, 4);
+    EvalContext ctx;
+    for (int k = 1; k <= 20; ++k) { input->set(k); saved->eval(ctx); }
+    const nlohmann::json expected = {{"tick", 4}, {"minDeq.values", {17,18,19,20}},
+        {"minDeq.ticks", {0,1,2,3}}, {"maxDeq.values", {20}}, {"maxDeq.ticks", {3}}};
+    EXPECT_EQ(snapshot(path, saved), expected);
+
+    auto legacy = expected;
+    legacy["tick"] = 20;
+    legacy["minDeq.ticks"] = {16,17,18,19};
+    legacy["maxDeq.ticks"] = {19};
+    {
+        std::ofstream out(path);
+        out << nlohmann::json{{"version", 1}, {"nodes", {{"node", legacy}}}};
+    }
+    auto restored = RollingMinMaxNode::make("node", input, 4);
+    ASSERT_TRUE(JsonFileStateStore(path).restore({restored}));
+    EXPECT_EQ(restored->filled(), 4u);
+    EXPECT_EQ(snapshot(path, restored), expected);
+    using Range = std::pair<double, double>;
+    for (int k = 21; k <= 30; ++k) {
+        input->set(k);
+        EXPECT_EQ(get_value<Range>(restored->eval(ctx)), get_value<Range>(saved->eval(ctx)));
+    }
+
+    auto partial = RollingMinMaxNode::make("node", input, 8);
+    for (const int x : {3, 1, 2}) { input->set(x); partial->eval(ctx); }
+    const nlohmann::json young = {{"tick", 3}, {"minDeq.values", {1,2}}, {"minDeq.ticks", {1,2}},
+        {"maxDeq.values", {3,2}}, {"maxDeq.ticks", {0,2}}};
+    EXPECT_EQ(snapshot(path, partial), young);
 }
 
 template<typename Make>

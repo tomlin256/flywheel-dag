@@ -13,13 +13,16 @@
 #include "flywheel/dag_state_store.hpp"
 #include "flywheel/dag_timeseries.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <format>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace dag;
@@ -402,8 +405,87 @@ TEST(NodeStateTests, DelayNodeSaveRestore) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Delay restore after a size change
+// ─────────────────────────────────────────────────────────────────────────────
+
+TEST(NodeStateTests, DelayNodeRestoresWarmOnlyWithAFullBuffer) {
+    struct Case { std::size_t before, count, after; };
+    for (const Case c : {Case{4,20,8}, {7,20,8}, {0,20,8}, {4,20,4},
+                         {4,4,4}, {4,3,4}, {8,4,4}, {8,3,4}}) {
+        SCOPED_TRACE(::testing::Message() << c.before << " -> " << c.after << " after " << c.count);
+        auto in = Input<double>::make("x", 0.0);
+        auto saved = DelayNode<double>::make("delay", in, c.before, -1.0);
+        EvalContext ctx;
+        for (std::size_t k = 1; k <= c.count; ++k) {
+            in->set(static_cast<double>(k));
+            saved->eval(ctx);
+        }
+        InMemoryStateStore store;
+        store.save({saved});
+        auto restored = DelayNode<double>::make("delay", in, c.after, -1.0);
+        ASSERT_TRUE(store.restore({restored}));
+        const auto held = std::min(c.count, c.before);
+        EXPECT_EQ(restored->bufferedCount(), held);
+        EXPECT_EQ(restored->isWarm(), held == c.after && c.count > c.before);
+        for (std::size_t i = 1; i <= 12; ++i) {
+            in->set(static_cast<double>(c.count + i));
+            const bool warm = held + i > c.after;
+            EXPECT_EQ(get_value<double>(restored->eval(ctx)), warm ? static_cast<double>(c.count + i - c.after) : -1.0);
+            EXPECT_EQ(restored->isWarm(), warm);
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // RollingMinMaxNode save/restore — verify entry tick preservation
 // ─────────────────────────────────────────────────────────────────────────────
+
+TEST(NodeStateTests, RollingMinMaxFillsOnFromASnapshotOfASmallerWindow) {
+    using Range = std::pair<double, double>;
+    for (const std::size_t window : {4u, 0u}) {
+        auto in = Input<double>::make("x", 0.0);
+        auto saved = RollingMinMaxNode::make("mm", in, window);
+        EvalContext ctx;
+        for (int k = 1; k <= 20; ++k) { in->set(k); saved->eval(ctx); }
+        InMemoryStateStore store;
+        store.save({saved});
+        auto restored = RollingMinMaxNode::make("mm", in, 8);
+        ASSERT_TRUE(store.restore({restored}));
+        const auto held = std::max(window, std::size_t{1});
+        EXPECT_EQ(restored->filled(), held);
+        for (std::size_t i = 1; i <= 12; ++i) {
+            const auto newest = static_cast<double>(20 + i);
+            in->set(newest);
+            const auto count = std::min(held + i, std::size_t{8});
+            EXPECT_EQ(get_value<Range>(restored->eval(ctx)), (Range{newest + 1 - static_cast<double>(count), newest}));
+            EXPECT_EQ(restored->filled(), count);
+        }
+    }
+}
+
+TEST(NodeStateTests, AGateOnFilledOrIsWarmWaitsForARestoredNode) {
+    using Range = std::pair<double, double>;
+    using Result = std::optional<double>;
+    auto in = Input<double>::make("x", 0.0);
+    auto small = RollingMinMaxNode::make("mm", in, 4);
+    auto shortDelay = DelayNode<double>::make("delay", in, 4, -1.0);
+    EvalContext ctx;
+    for (int k = 1; k <= 20; ++k) { in->set(k); small->eval(ctx); shortDelay->eval(ctx); }
+    InMemoryStateStore store;
+    store.save({small, shortDelay});
+    auto mm = RollingMinMaxNode::make("mm", in, 8);
+    auto delay = DelayNode<double>::make("delay", in, 8, -1.0);
+    ASSERT_TRUE(store.restore({mm, delay}));
+    auto minGate = ComputeNode<Result, Range, WindowStatus>::make("minGate", {mm, mm->windowStatusNode()},
+        [](const Range& r, const WindowStatus& s) { return s.full() ? Result{r.first} : std::nullopt; });
+    auto delayGate = ComputeNode<Result, double>::make("delayGate", {delay},
+        [delay](double x) { return delay->isWarm() ? Result{x} : std::nullopt; });
+    for (int k = 21; k <= 28; ++k) {
+        in->set(k);
+        EXPECT_EQ(get_value<Result>(minGate->eval(ctx)), k >= 24 ? Result{k - 7.0} : std::nullopt);
+        EXPECT_EQ(get_value<Result>(delayGate->eval(ctx)), k >= 25 ? Result{k - 8.0} : std::nullopt);
+    }
+}
 
 TEST(NodeStateTests, RollingMinMaxSaveRestore) {
     auto inp    = Input<double>::make("x", 0.0);
