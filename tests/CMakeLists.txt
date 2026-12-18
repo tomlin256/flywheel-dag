@@ -578,6 +578,14 @@ if(_flywheel_dag_top_level)
       -P ${CMAKE_CURRENT_SOURCE_DIR}/check_ci_sanitizers.cmake)
 endif()
 
+# The Linux jobs log GCC's effective target, and CI runs the same x86-64 suite both at the default target and at baseline.
+if(_flywheel_dag_top_level)
+  add_test(NAME test_ci_targets
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_ci_targets.cmake)
+endif()
+
 # .clang-tidy and .clangd are the one configuration that the clang-tidy gate and the editor share, and the root registers the gate
 # after its last add_subdirectory. The check is build-tools' (cmake/shared/checks/check_clang_tidy_config.cmake), where its cases are
 # tested; its header has the rules: the header filter admits every header below HEADER_DIRS and the own header's canary below
