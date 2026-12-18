@@ -309,8 +309,11 @@ public:
     /// If the store left any node unfinished, finish every node it restored in
     /// one pass of publication, then one of settling. Marks from previous failed
     /// restores do not count. Outside an Engine a store calls finishRestore itself.
-    /// Every output is then due; the next cycle delivers a changed value even if
-    /// its restored node is already clean. Call between cycles on the eval thread:
+    /// Propagates the store's exception without finishing any nodes itself
+    /// (see IStateStore::restore()). If our finishRestore() throws, the restored
+    /// nodes hold the snapshot. When the store returns true or throws, every
+    /// output is due: the next cycle delivers changed values, including those
+    /// published before either finishRestore() threw. Call between cycles on the eval thread:
     /// it throws inside a cycle, but does not guard concurrent calls (flywheel-dag#107).
     bool restoreState();
 
@@ -442,8 +445,9 @@ private:
     std::vector<WatchedGroup>                    watched_;
     bool                                         flushListStale_ = false;   // addSource() sets it
     std::vector<OutputEntry>                     outputs_;
-    // One per output: owed a visit by cycle(). addOutput() sets it, so a new output is due; cycle()
-    // marks an output whose node is dirty, and clears it once it reaches the output.
+    // One per output: owed a visit by cycle(). addOutput() sets it for a new output;
+    // restoreState() sets all when a snapshot was applied or the store threw.
+    // cycle() marks a dirty output and clears it once it reaches the output.
     std::vector<bool>                        due_;
     EvalContext                              ctx_;
 

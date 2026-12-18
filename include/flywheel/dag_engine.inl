@@ -172,7 +172,15 @@ inline bool Engine::restoreState() {
     // A previous restore may have thrown or returned false. Only marks made
     // during this call belong to this snapshot.
     for (const auto& node : nodes) node->takeRestoreMark();
-    if (!store_->restore(nodes)) return false;
+    try {
+        if (!store_->restore(nodes)) return false;
+    } catch (...) {
+        // The store may have published a clean output before it threw.
+        std::fill(due_.begin(), due_.end(), true);
+        throw;
+    }
+    // Our own finishRestore() can also stop part-way through publication.
+    std::fill(due_.begin(), due_.end(), true);
     bool unfinished = false;
     std::erase_if(nodes, [&](const auto& node) {
         const auto mark = node->takeRestoreMark();
@@ -182,7 +190,6 @@ inline bool Engine::restoreState() {
     // A store may have settled some nodes before it published their inputs.
     // Settle them again with all the values in place.
     if (unfinished) finishRestore(nodes);
-    std::fill(due_.begin(), due_.end(), true);
     return true;
 }
 

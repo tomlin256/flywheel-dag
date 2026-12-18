@@ -12,10 +12,13 @@
 #include "flywheel/dag.hpp"
 #include "flywheel/dag_state_store.hpp"
 #include "flywheel/dag_timeseries.hpp"
+#include "stateful_node_rows.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <deque>
+#include <exception>
 #include <format>
 #include <memory>
 #include <optional>
@@ -46,8 +49,8 @@ static void feed(const std::shared_ptr<Input<double>>& inp,
 
 TEST(NodeStateTests, WriteReadDouble) {
     InMemoryStateStore store;
-    // MapNodeState is private to InMemoryStateStore, so an EWMANode's save/restore
-    // round-trip stands in for INodeState's double semantics.
+    // detail::MapNodeState is not part of the interface. Check double semantics
+    // through an EWMANode's save/restore round-trip.
     auto inp  = Input<double>::make("x", 0.0);
     auto ewma = EWMANode::make("ewma", inp, 0.5);
     EvalContext ctx;
@@ -358,8 +361,16 @@ TEST(NodeStateTests, RollingSumRestoredContinuesTheOriginal) {
     }
 }
 
-// A snapshot of more samples than the window is refused before the restore
-// changes anything: std::runtime_error, naming the node, the snapshot's length
+// Restore the node alone before the store gets a chance to put it back.
+template<typename Node>
+static void expectRefusedAlone(const Node& saved, Node& target) {
+    dag::detail::MapNodeState bag("node '" + target.name() + "'");
+    saved.saveState(bag);
+    EXPECT_THROW(target.restoreState(bag), std::runtime_error);
+}
+
+// Alone and through a store, a snapshot wider than the window is refused before
+// the restore changes anything: std::runtime_error, naming the node, the snapshot's length
 // and the window. The node goes on from the samples it held.
 TEST(NodeStateTests, RollingSumRefusesASnapshotOfALargerWindow) {
     for (const std::size_t savedWindow : {std::size_t{5}, std::size_t{8}}) {
@@ -374,6 +385,7 @@ TEST(NodeStateTests, RollingSumRefusesASnapshotOfALargerWindow) {
         auto narrow = RollingSumNode::make("rolling.sum", inp2, 4);
         EvalContext ctx2;
         for (const double x : {1.0, 2.0, 3.0}) { inp2->set(x); narrow->eval(ctx2); }
+        expectRefusedAlone(*wide, *narrow);
         try {
             store.restore({narrow});
             ADD_FAILURE() << "restored a snapshot of " << savedWindow << " samples into a window of 4";
@@ -773,6 +785,309 @@ TEST(InMemoryStoreTests, Reset) {
     EXPECT_FALSE(store.restore({stats}));
 }
 
+namespace {
+
+class LevelNode : public NodeBase, public IStatefulNode {
+public:
+    static auto make(std::string name, double level) {
+        return std::shared_ptr<LevelNode>(new LevelNode(std::move(name), level));
+    }
+
+    std::string name() const override { return name_; }
+    NodeKind kind() const override { return NodeKind::Input; }
+    std::vector<NodePtr> inputs() const override { return {}; }
+    ValuePtr eval(EvalContext&) override {
+        markClean();
+        return make_value(level);
+    }
+    void saveState(INodeState& s) const override {
+        s["level"] = level;
+        if (saveCount) s["count"] = count_;
+    }
+    void restoreState(const INodeState& s) override {
+        if (++restores_ == refuseAt) {
+            if (refusal) std::rethrow_exception(refusal);
+            throw std::runtime_error(std::format("LevelNode '{}' refuses restore {}", name_, restores_));
+        }
+        level = s["level"].as<double>();
+        count_ = s["count"].as<std::size_t>();
+        markDirty();
+    }
+    void publishRestored() override {
+        if (refusePublish) throw std::runtime_error("LevelNode '" + name_ + "' refuses to publish");
+    }
+
+    double level;
+    bool saveCount = true;
+    int refuseAt = 0;
+    std::exception_ptr refusal;
+    bool refusePublish = false;
+
+private:
+    LevelNode(std::string name, double value) : level(value), name_(std::move(name)) {}
+    std::string name_;
+    std::size_t count_ = 1;
+    int restores_ = 0;
+};
+
+auto withoutCount(const std::string& name, double level) {
+    auto node = LevelNode::make(name, level);
+    node->saveCount = false;
+    return node;
+}
+
+template<typename Run>
+void expectPlainError(Run run, const std::string& expected) {
+    try {
+        run();
+        FAIL() << "expected " << expected;
+    } catch (const std::runtime_error& e) {
+        EXPECT_EQ(e.what(), expected);
+        EXPECT_EQ(dynamic_cast<const std::nested_exception*>(&e), nullptr);
+    }
+}
+
+template<typename Out, typename Make>
+void checkRefusedGraph(Make make, const std::string& prefix, const std::string& limit) {
+    const auto error = std::format("{}: the snapshot holds 8 samples, more than the {} of 4", prefix, limit);
+    SCOPED_TRACE(error);
+    const auto graph = [&make](const auto& in, std::size_t width) {
+        return std::tuple{EWMANode::make("a", in, 0.5), make(in, width), EWMANode::make("b", in, 0.25)};
+    };
+    EvalContext ctx;
+    const auto values = [&ctx](const auto& nodes) {
+        const auto& [a, w, b] = nodes;
+        return std::tuple{get_value<double>(a->eval(ctx)), get_value<Out>(w->eval(ctx)),
+                          get_value<double>(b->eval(ctx))};
+    };
+
+    auto source = alwaysFiringInput();
+    auto saved = graph(source, 8);
+    for (int k = 1; k <= 20; ++k) { source->set(k); values(saved); }
+    const auto& [sa, sw, sb] = saved;
+    InMemoryStateStore store;
+    store.save({sa, sw, sb});
+
+    auto in = alwaysFiringInput();
+    auto target = graph(in, 4);
+    auto twin = graph(in, 4);
+    for (int k = 1; k <= 3; ++k) { in->set(k); values(target); values(twin); }
+    const auto& [a, w, b] = target;
+    expectPlainError([&] { store.restore({a, w, b}); }, error);
+    EXPECT_FALSE(a->dirty());
+    EXPECT_FALSE(w->dirty());
+    EXPECT_FALSE(b->dirty());
+    EXPECT_EQ(values(target), values(twin));
+    for (int k = 4; k <= 12; ++k) {
+        in->set(k);
+        EXPECT_EQ(values(target), values(twin)) << "sample " << k;
+    }
+}
+
+nlohmann::json savedJson(const StatefulNodePtr& node) {
+    auto obj = nlohmann::json::object();
+    dag::detail::JsonNodeState bag(obj, "node 'n'", true);
+    node->saveState(bag);
+    return obj;
+}
+
+} // namespace
+
+TEST(InMemoryStoreTests, ARefusedRestoreLeavesEveryNodeAsItWas) {
+    checkRefusedGraph<double>(
+        [](const auto& in, auto w) { return RollingSumNode::make("w", in, w); },
+        "RollingSumNode 'w'", "window");
+    checkRefusedGraph<double>(
+        [](const auto& in, auto w) { return RollingStats::make("w", in, w); },
+        "RollingStats 'w'", "window");
+    checkRefusedGraph<double>(
+        [](const auto& in, auto w) { return DelayNode<double>::make("w", in, w); },
+        "DelayNode 'w'", "delay");
+    checkRefusedGraph<std::deque<double>>(
+        [](const auto& in, auto w) { return WindowNode<double>::make("w", in, w); },
+        "WindowNode 'w'", "capacity");
+    checkRefusedGraph<double>(
+        [](const auto& in, auto w) { return ZScoreNode::make("w", in, w); },
+        "RollingStats 'w.stats'", "window");
+    checkRefusedGraph<double>(
+        [](const auto& in, auto w) { return OutlierGateNode::make("w", in, w); },
+        "RollingStats 'w.stats'", "window");
+}
+
+TEST(InMemoryStoreTests, ARestoreThatThrowsPutsBackTheNodeThatThrew) {
+    InMemoryStateStore store;
+    store.save({withoutCount("n", 7)});
+    auto n = LevelNode::make("n", 1);
+    expectPlainError([&] { store.restore({n}); }, "INodeState: node 'n': key absent: 'count'");
+    EXPECT_EQ(n->level, 1);
+}
+
+TEST(InMemoryStoreTests, ARestoreThatThrowsDoesNotTouchANodeTheSnapshotDoesNotHold) {
+    InMemoryStateStore store;
+    store.save({LevelNode::make("p", 5), withoutCount("r", 9), LevelNode::make("after", 10)});
+    auto p = LevelNode::make("p", 1);
+    auto x = LevelNode::make("x", 3);
+    auto r = LevelNode::make("r", 2);
+    auto after = LevelNode::make("after", 4);
+    EvalContext ctx;
+    for (const auto& node : {p, x, r, after}) node->eval(ctx);
+    expectPlainError([&] { store.restore({p, x, r, after}); }, "INodeState: node 'r': key absent: 'count'");
+    EXPECT_TRUE(p->dirty());
+    EXPECT_EQ(p->level, 1);
+    EXPECT_FALSE(x->dirty());
+    EXPECT_EQ(x->level, 3);
+    EXPECT_EQ(r->level, 2);
+    EXPECT_FALSE(after->dirty());
+    EXPECT_EQ(after->level, 4);
+}
+
+TEST(InMemoryStoreTests, ARefusedRestorePutsBackANodeReachedTwice) {
+    auto source = alwaysFiringInput();
+    auto savedZ = ZScoreNode::make("z", source, 4);
+    auto savedS = RollingStats::make("s", source, 8);
+    EvalContext ctx;
+    for (int k = 1; k <= 20; ++k) { source->set(k); savedZ->eval(ctx); savedS->eval(ctx); }
+    InMemoryStateStore store;
+    store.save({savedZ, savedS});
+
+    auto in = alwaysFiringInput();
+    auto s = RollingStats::make("s", in, 4);
+    auto z = ZScoreNode::make("z", in, s);
+    auto twinS = RollingStats::make("s", in, 4);
+    auto twinZ = ZScoreNode::make("z", in, twinS);
+    for (int k = 1; k <= 3; ++k) { in->set(k); z->eval(ctx); twinZ->eval(ctx); }
+    expectPlainError([&] { store.restore({z, s}); },
+                     "RollingStats 's': the snapshot holds 8 samples, more than the window of 4");
+    EXPECT_EQ(s->count(), 3u);
+    EXPECT_EQ(s->mean(), 2.);
+    for (int k = 4; k <= 12; ++k) {
+        in->set(k);
+        EXPECT_EQ(get_value<double>(z->eval(ctx)), get_value<double>(twinZ->eval(ctx)));
+        EXPECT_EQ(get_value<double>(s->eval(ctx)), get_value<double>(twinS->eval(ctx)));
+    }
+}
+
+TEST(InMemoryStoreTests, ANodeThatDoesNotTakeBackItsStateLeavesPartOfTheSnapshotAndSaysSo) {
+    for (bool missingCount : {false, true}) {
+        SCOPED_TRACE(missingCount);
+        auto source = alwaysFiringInput();
+        auto savedQ = EWMANode::make("q", source, 0.5);
+        feed(source, savedQ, {20, 30});
+        InMemoryStateStore store;
+        store.save({LevelNode::make("p", 5), savedQ, withoutCount("r", 9)});
+        auto p = LevelNode::make("p", 1);
+        if (missingCount) p->saveCount = false;
+        else p->refuseAt = 2;
+        auto in = alwaysFiringInput();
+        auto q = EWMANode::make("q", in, 0.5);
+        auto twin = EWMANode::make("q", in, 0.5);
+        auto r = LevelNode::make("r", 2);
+        EvalContext ctx;
+        in->set(4); q->eval(ctx); twin->eval(ctx);
+        const std::string original = "INodeState: node 'r': key absent: 'count'";
+        try {
+            store.restore({p, q, r});
+            FAIL() << "accepted a snapshot missing r's count";
+        } catch (const std::runtime_error& e) {
+            const auto rollback = missingCount ? "INodeState: node 'p': key absent: 'count'"
+                                               : "LevelNode 'p' refuses restore 2";
+            EXPECT_EQ(e.what(), std::format("IStateStore: the restore threw ({}), and node 'p' threw when put back "
+                                            "({}): the nodes hold part of the snapshot", original, rollback));
+            expectPlainError([&] { std::rethrow_if_nested(e); }, original);
+        }
+        EXPECT_EQ(p->level, missingCount ? 1 : 5);
+        EXPECT_EQ(r->level, 2);
+        in->set(8);
+        EXPECT_EQ(get_value<double>(q->eval(ctx)), get_value<double>(twin->eval(ctx)));
+    }
+}
+
+TEST(InMemoryStoreTests, AnExceptionOfAnyTypeIsRethrownOnceTheNodesArePutBack) {
+    for (bool restoreInt : {false, true}) {
+        for (bool putBackInt : {false, true}) {
+            SCOPED_TRACE(::testing::Message() << "restore int: " << restoreInt << ", put-back int: " << putBackInt);
+            InMemoryStateStore store;
+            store.save({LevelNode::make("p", 6), withoutCount("r", 9)});
+            auto p = LevelNode::make("p", 1);
+            if (putBackInt) {
+                p->refuseAt = 2;
+                p->refusal = std::make_exception_ptr(7);
+            }
+            auto r = LevelNode::make("r", 2);
+            if (restoreInt) {
+                r->refuseAt = 1;
+                r->refusal = std::make_exception_ptr(7);
+            }
+            const std::string absent = "INodeState: node 'r': key absent: 'count'";
+            const std::string nonStd = "an exception that is not a std::exception";
+            try {
+                store.restore({p, r});
+                FAIL() << "accepted refused snapshot";
+            } catch (int value) {
+                EXPECT_TRUE(restoreInt);
+                EXPECT_FALSE(putBackInt);
+                EXPECT_EQ(value, 7);
+            } catch (const std::runtime_error& e) {
+                if (putBackInt) {
+                    EXPECT_EQ(e.what(), std::format("IStateStore: the restore threw ({}), and node 'p' threw when put "
+                                                    "back ({}): the nodes hold part of the snapshot",
+                                                    restoreInt ? nonStd : absent, nonStd));
+                    if (restoreInt) {
+                        try {
+                            std::rethrow_if_nested(e);
+                            FAIL() << "restore's exception was not nested";
+                        } catch (int value) {
+                            EXPECT_EQ(value, 7);
+                        }
+                    } else {
+                        expectPlainError([&] { std::rethrow_if_nested(e); }, absent);
+                    }
+                } else {
+                    EXPECT_FALSE(restoreInt);
+                    EXPECT_EQ(e.what(), absent);
+                }
+            }
+            EXPECT_EQ(p->level, putBackInt ? 6 : 1);
+            EXPECT_EQ(r->level, 2);
+        }
+    }
+}
+
+TEST(InMemoryStoreTests, ARestoreWhoseSecondHalfThrowsLeavesTheSnapshot) {
+    InMemoryStateStore store;
+    store.save({LevelNode::make("p", 5), LevelNode::make("q", 9)});
+    auto p = LevelNode::make("p", 1);
+    auto q = LevelNode::make("q", 2);
+    q->refusePublish = true;
+    expectPlainError([&] { store.restore({p, q}); }, "LevelNode 'q' refuses to publish");
+    EXPECT_EQ(p->level, 5);
+    EXPECT_EQ(q->level, 9);
+}
+
+TEST(NodeStateTests, EveryStatefulNodeTakesBackWhatItSaved) {
+    for (const auto& row : stateful_node_rows::everyStatefulNode()) {
+        for (auto size : row.sizes) {
+            for (int count = 0; count <= 40; ++count) {
+                SCOPED_TRACE(::testing::Message() << row.name << " size " << size << " after " << count);
+                auto direct = row.make("n", size);
+                auto rollback = row.make("n", size);
+                for (int k = 1; k <= count; ++k) { direct.push(k); rollback.push(k); }
+                auto before = savedJson(direct.node);
+                InMemoryStateStore store;
+                store.save({direct.node});
+                ASSERT_TRUE(store.restore({direct.node}));
+                EXPECT_EQ(savedJson(direct.node), before);
+
+                auto r = LevelNode::make("r", 1);
+                r->refuseAt = 1;
+                store.save({rollback.node, r});
+                expectPlainError([&] { store.restore({rollback.node, r}); }, "LevelNode 'r' refuses restore 1");
+                EXPECT_EQ(savedJson(rollback.node), before);
+            }
+        }
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // WindowNode save/restore
 // ─────────────────────────────────────────────────────────────────────────────
@@ -792,6 +1107,7 @@ TEST(NodeStateTests, WindowNodeSaveRestore) {
     EXPECT_EQ(win->window(), win2->window());
 }
 
+// Check the node's refusal alone, then the store's rollback.
 template<typename Make, typename Observe>
 static void checkOversizedRestore(Make make, Observe observe, const std::string& prefix,
                                   const std::string& limit) {
@@ -814,6 +1130,7 @@ static void checkOversizedRestore(Make make, Observe observe, const std::string&
             node->eval(ctx);
             twin->eval(ctx);
         }
+        expectRefusedAlone(*wide, *node);
         try {
             store.restore({node});
             FAIL() << "accepted an oversized snapshot";
