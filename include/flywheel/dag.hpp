@@ -551,8 +551,9 @@ protected:
 
     // ── The resolve step ─────────────────────────────────────────────────────
     //
-    // Called by eval() AFTER it has pulled every input and BEFORE it invokes the
-    // functor. That order is the whole mechanism: pulling an input whose value
+    // Called by eval() AFTER it has pulled every input and, normally, BEFORE it
+    // invokes the functor. Floating-point n-ary sum and product fold as they
+    // pull, before this check. Pulling an input whose value
     // really changed makes that input call OUR invalidate() from inside its own
     // eval(), which upgrades us from Maybe to Dirty. So if we are still merely
     // Maybe once every input has been pulled, nothing we depend on moved, and a

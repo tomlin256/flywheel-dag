@@ -524,8 +524,8 @@ costs on six generic workloads, two of them as more than one row:
 | `gradient`, `tangent` | A derivative pass on every cycle, through an `EWMANode`, a `DifferentiableNode` and an n-ary product: a `GradientNode` of the root over its two sources, and a `TangentNode` of two roots along one source |
 
 The three `ops` rows are one graph, so their differences mean something where a row alone does not.
-`ops-moving` less `ops-compute` is what the shape of an n-ary op node costs: it pulls every input to
-learn whether it can skip, and again to fold them. `ops-moving` less `ops-held` is what a skip saves:
+`ops-moving` less `ops-compute` is what the shape of an n-ary op node costs or saves: a
+floating-point sum folds as it pulls, even if it then skips. `ops-moving` less `ops-held` is what a skip saves:
 in `ops-held` each multiple recomputes to the value it already publishes, and the three op nodes
 below pull their inputs and do nothing.
 
