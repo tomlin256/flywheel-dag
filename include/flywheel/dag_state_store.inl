@@ -19,6 +19,8 @@
 #include <cmath>
 #include <cstdint>
 #include <ctime>
+#include <deque>
+#include <exception>
 #include <fstream>
 #include <limits>
 #include <stdexcept>
@@ -96,31 +98,31 @@ template<> inline std::vector<double> INodeState::Value::as<std::vector<double>>
 }
 
 // =============================================================================
-// InMemoryStateStore::MapValue
+// detail::MapValue
 // =============================================================================
 
-inline InMemoryStateStore::MapValue::MapValue(const std::string& place, std::string key)
+inline detail::MapValue::MapValue(const std::string& place, std::string key)
     : place_(place), key_(std::move(key)) {}
 
-inline InMemoryStateStore::MapValue::Value&
-InMemoryStateStore::MapValue::operator=(double v) {
+inline detail::MapValue::Value&
+detail::MapValue::operator=(double v) {
     data_ = v; return *this;
 }
-inline InMemoryStateStore::MapValue::Value&
-InMemoryStateStore::MapValue::operator=(bool v) {
+inline detail::MapValue::Value&
+detail::MapValue::operator=(bool v) {
     data_ = v; return *this;
 }
-inline InMemoryStateStore::MapValue::Value&
-InMemoryStateStore::MapValue::operator=(std::size_t v) {
+inline detail::MapValue::Value&
+detail::MapValue::operator=(std::size_t v) {
     data_ = v; return *this;
 }
-inline InMemoryStateStore::MapValue::Value&
-InMemoryStateStore::MapValue::operator=(const std::vector<double>& v) {
+inline detail::MapValue::Value&
+detail::MapValue::operator=(const std::vector<double>& v) {
     data_ = v; return *this;
 }
 
 template<typename T>
-inline T InMemoryStateStore::MapValue::get(const char* expected) const {
+inline T detail::MapValue::get(const char* expected) const {
     if (!data_.has_value())
         throw std::runtime_error("INodeState: " + place_ + ": key absent: '" + key_ + "'");
     if (const auto* v = std::any_cast<T>(&data_)) return *v;
@@ -128,39 +130,39 @@ inline T InMemoryStateStore::MapValue::get(const char* expected) const {
                              + "' holds a value of another type, where " + expected + " is read");
 }
 
-inline double InMemoryStateStore::MapValue::asDouble() const {
+inline double detail::MapValue::asDouble() const {
     return get<double>("a number");
 }
-inline bool InMemoryStateStore::MapValue::asBool() const {
+inline bool detail::MapValue::asBool() const {
     return get<bool>("true or false");
 }
-inline std::size_t InMemoryStateStore::MapValue::asSizeT() const {
+inline std::size_t detail::MapValue::asSizeT() const {
     return get<std::size_t>("a whole number from 0");
 }
-inline std::vector<double> InMemoryStateStore::MapValue::asVecDouble() const {
+inline std::vector<double> detail::MapValue::asVecDouble() const {
     return get<std::vector<double>>("an array of numbers");
 }
 
 // =============================================================================
-// InMemoryStateStore::MapNodeState
+// detail::MapNodeState
 // =============================================================================
 
-inline InMemoryStateStore::MapNodeState::MapNodeState(std::string place)
+inline detail::MapNodeState::MapNodeState(std::string place)
     : place_(std::move(place)) {}
 
-inline bool InMemoryStateStore::MapNodeState::contains(std::string_view key) const {
+inline bool detail::MapNodeState::contains(std::string_view key) const {
     const auto it = values_.find(std::string(key));
     return it != values_.end() && it->second.hasValue();
 }
 
 inline INodeState::Value&
-InMemoryStateStore::MapNodeState::operator[](std::string_view key) {
+detail::MapNodeState::operator[](std::string_view key) {
     auto skey = std::string(key);
     return values_.try_emplace(skey, place_, skey).first->second;
 }
 
 inline const INodeState::Value&
-InMemoryStateStore::MapNodeState::operator[](std::string_view key) const {
+detail::MapNodeState::operator[](std::string_view key) const {
     auto it = values_.find(std::string(key));
     if (it == values_.end() || !it->second.hasValue())
         throw std::runtime_error(
@@ -169,7 +171,7 @@ InMemoryStateStore::MapNodeState::operator[](std::string_view key) const {
 }
 
 inline INodeState&
-InMemoryStateStore::MapNodeState::sub(std::string_view key) {
+detail::MapNodeState::sub(std::string_view key) {
     auto skey = std::string(key);
     auto& ptr = subs_[skey];
     if (!ptr) ptr = std::make_unique<MapNodeState>(place_ + ", sub-bag '" + skey + "'");
@@ -177,12 +179,86 @@ InMemoryStateStore::MapNodeState::sub(std::string_view key) {
 }
 
 inline const INodeState&
-InMemoryStateStore::MapNodeState::sub(std::string_view key) const {
+detail::MapNodeState::sub(std::string_view key) const {
     auto it = subs_.find(std::string(key));
     if (it == subs_.end() || !it->second)
         throw std::runtime_error(
             "INodeState: " + place_ + ": sub-bag absent: '" + std::string(key) + "'");
     return *it->second;
+}
+
+// =============================================================================
+// IStateStore
+// =============================================================================
+
+namespace detail {
+
+inline std::string restoreErrorText(const std::exception_ptr& error) {
+    try {
+        std::rethrow_exception(error);
+    } catch (const std::exception& e) {
+        return e.what();
+    } catch (...) {
+        return "an exception that is not a std::exception";
+    }
+}
+
+struct RestoreBackup {
+    explicit RestoreBackup(std::string nodeName)
+        : name(std::move(nodeName)), state("node '" + name + "'") {}
+    std::string name;
+    MapNodeState state;
+    bool reached = false;
+};
+
+inline void putBack(const std::vector<StatefulNodePtr>& nodes,
+                    const std::deque<RestoreBackup>& backups) {
+    std::exception_ptr failure;
+    std::size_t failedIndex = 0;
+    for (std::size_t i = 0; i < backups.size(); ++i) {
+        if (!backups[i].reached) continue;
+        try {
+            nodes[i]->restoreState(backups[i].state);
+        } catch (...) {
+            if (!failure) {
+                failure = std::current_exception();
+                failedIndex = i;
+            }
+        }
+    }
+    if (failure) {
+        std::throw_with_nested(std::runtime_error(
+            "IStateStore: the restore threw (" + restoreErrorText(std::current_exception())
+            + "), and node '" + backups[failedIndex].name + "' threw when put back ("
+            + restoreErrorText(failure) + "): the nodes hold part of the snapshot"));
+    }
+}
+
+} // namespace detail
+
+template<typename RestoreOne>
+inline void IStateStore::restoreEach(const std::vector<StatefulNodePtr>& nodes,
+                                     const RestoreOne& restoreOne) {
+    std::deque<detail::RestoreBackup> backups;
+    for (const auto& node : nodes) {
+        const auto* n = dynamic_cast<const INode*>(node.get());
+        if (!n) throw std::runtime_error("IStateStore::restoreEach: IStatefulNode is not an INode");
+        node->saveState(backups.emplace_back(n->name()).state);
+    }
+    std::vector<StatefulNodePtr> restored;
+    restored.reserve(nodes.size());
+    try {
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            auto& reached = backups[i].reached;
+            reached = true; // restoreOne may change the node before throwing.
+            reached = restoreOne(nodes[i]);
+            if (reached) restored.push_back(nodes[i]);
+        }
+    } catch (...) {
+        detail::putBack(nodes, backups);
+        throw;
+    }
+    finishRestore(restored);
 }
 
 // =============================================================================
@@ -208,9 +284,7 @@ inline bool InMemoryStateStore::restore(
     const std::vector<std::shared_ptr<IStatefulNode>>& nodes)
 {
     if (!hasSaved_) return false;
-    std::vector<StatefulNodePtr> restored;
-    restored.reserve(nodes.size());
-    for (auto& sn : nodes) {
+    restoreEach(nodes, [&](const auto& sn) {
         auto* n = dynamic_cast<const INode*>(sn.get());
         if (!n)
             throw std::runtime_error(
@@ -218,12 +292,11 @@ inline bool InMemoryStateStore::restore(
         auto it = store_.find(n->name());
         if (it == store_.end()) {
             spdlog::warn("InMemoryStateStore: no saved state for node '{}'", n->name());
-            continue;
+            return false;
         }
         sn->restoreState(it->second);
-        restored.push_back(sn);
-    }
-    finishRestore(restored);
+        return true;
+    });
     return true;
 }
 
@@ -493,9 +566,8 @@ inline bool JsonFileStateStore::restore(
     auto& nodesJson = envelope["nodes"];
 
     // ── Restore ────────────────────────────────────────────────────────────────
-    std::vector<StatefulNodePtr> restored;
-    restored.reserve(nodes.size());
-    for (auto& sn : nodes) {
+    std::size_t restored = 0;
+    restoreEach(nodes, [&](const auto& sn) {
         auto* n = dynamic_cast<const INode*>(sn.get());
         if (!n)
             throw std::runtime_error(
@@ -505,16 +577,16 @@ inline bool JsonFileStateStore::restore(
         if (it == nodesJson.end()) {
             spdlog::warn("JsonFileStateStore: no saved state for node '{}' — starting cold",
                          name);
-            continue;
+            return false;
         }
         detail::JsonNodeState state(*it, "node '" + name + "'", complete);
         sn->restoreState(state);
-        restored.push_back(sn);
-    }
+        ++restored;
+        return true;
+    });
 
-    finishRestore(restored);
     spdlog::info("JsonFileStateStore: restored {}/{} nodes from '{}'",
-                 restored.size(), nodes.size(), file_.string());
+                 restored, nodes.size(), file_.string());
     return true;
 }
 

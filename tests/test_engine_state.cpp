@@ -379,6 +379,150 @@ private:
     CountedSum(std::string name, NodePtr in) : StatefulNodeBase(std::move(name), std::move(in)) {}
 };
 
+struct RefusalGraph {
+    Engine engine;
+    std::shared_ptr<Input<double>> x = Input<double>::make("x", 0.);
+    std::vector<std::pair<std::string, double>> delivered;
+    RefusalGraph(std::size_t window, const std::shared_ptr<IStateStore>& store) {
+        engine.setStateStore(store);
+        for (const auto& node : std::vector<NodePtr>{EWMANode::make("a", x, 0.5),
+                 RollingSumNode::make("sum", x, window), EWMANode::make("b", x, 0.25)}) {
+            engine.addOutput<double>(node, [this, name = node->name()](double v) {
+                delivered.emplace_back(name, v);
+            });
+        }
+    }
+    void push(int k) { x->set(k); engine.step(); }
+};
+
+void checkRefusedGraph(int taken) {
+    auto store = std::make_shared<InMemoryStateStore>();
+    RefusalGraph saved(8, store), run(4, store), twin(4, store);
+    for (int k = 1; k <= 20; ++k) saved.push(k);
+    saved.engine.saveState();
+    for (int k = 1; k <= taken; ++k) { run.push(k); twin.push(k); }
+    EXPECT_THROW(run.engine.restoreState(), std::runtime_error);
+    if (taken != 0) {
+        for (const auto& node : run.engine.discoverStatefulNodes()) {
+            EXPECT_FALSE(std::dynamic_pointer_cast<INode>(node)->dirty());
+        }
+        run.engine.step();
+        twin.engine.step();
+        EXPECT_EQ(run.delivered.size(), 3U * static_cast<std::size_t>(taken));
+    }
+    for (int k = taken + 1; k <= 30; ++k) { run.push(k); twin.push(k); }
+    EXPECT_EQ(run.delivered.size(), 90U);
+    EXPECT_EQ(run.delivered, twin.delivered);
+}
+
+TEST(EngineStateTests, ARefusedRestoreLeavesAGraphThatHasNotRunAsItWas) { checkRefusedGraph(0); }
+TEST(EngineStateTests, ARefusedRestoreLeavesAGraphThatHasRunAsItWas) { checkRefusedGraph(10); }
+
+TEST(EngineStateTests, ANodePutBackIsFinishedByNoRestore) {
+    auto store = std::make_shared<InMemoryStateStore>();
+    auto x = Input<double>::make("x", 0.);
+    auto wide = RollingSumNode::make("w", x, 8);
+    auto first = CountedSum::make("first", x), second = CountedSum::make("second", x);
+    Engine engine;
+    engine.setStateStore(store);
+    engine.addOutput<double>(first, [](double) {});
+    engine.addOutput<double>(RollingSumNode::make("w", x, 4), [](double) {});
+    engine.addOutput<double>(second, [](double) {});
+    EvalContext ctx;
+    for (int k = 1; k <= 8; ++k) { x->set(k); wide->eval(ctx); }
+    store->save({first, wide});
+    EXPECT_THROW(engine.restoreState(), std::runtime_error);
+    EXPECT_EQ(first->publishes, 0);
+    store->save({second});
+    ASSERT_TRUE(engine.restoreState());
+    EXPECT_EQ(first->publishes, 0);
+    EXPECT_EQ(second->publishes, 1);
+}
+
+TEST(EngineStateTests, ARestoreWhoseSecondHalfThrowsDeliversWhatItPublishedAtTheNextStep) {
+    for (const auto& store : std::vector<std::shared_ptr<IStateStore>>{
+             std::make_shared<InMemoryStateStore>(), std::make_shared<PartialStore>()}) {
+        auto source = Input<double>::make("source", 0.);
+        auto avg = EWMANode::make("a", source, 0.5);
+        auto sum = CountedSum::make("b", source);
+        EvalContext ctx;
+        for (double v : {1., 2., 3.}) { source->set(v); avg->eval(ctx); sum->eval(ctx); }
+        store->save({avg, sum});
+
+        auto x = Input<double>::make("x", 1.);
+        auto a = EWMANode::make("a", x, 0.5);
+        auto b = CountedSum::make("b", x);
+        std::vector<std::pair<std::string, double>> delivered;
+        Engine engine;
+        engine.setStateStore(store);
+        engine.addOutput<double>(a, [&](double v) { delivered.emplace_back("a", v); });
+        engine.addOutput<double>(b, [&](double v) { delivered.emplace_back("b", v); });
+        engine.step();
+        delivered.clear();
+        b->refuse = true;
+        EXPECT_THROW(engine.restoreState(), std::runtime_error);
+        engine.step();
+        EXPECT_EQ(delivered, (decltype(delivered){{"a", 2.25}}));
+    }
+}
+
+TEST(EngineStateTests, ANodePutBackSavesWhatItSavedUntilItsNextSample) {
+    for (const auto& store : std::vector<std::shared_ptr<IStateStore>>{
+             std::make_shared<InMemoryStateStore>(), std::make_shared<PartialStore>()}) {
+        auto makeThreshold = [](const NodePtr& input) {
+            return ThresholdNode<double>::make("t", input, 3., ThresholdNode<double>::Direction::Above);
+        };
+        auto source = Input<double>::make("source", 0.);
+        auto savedM = CountedSum::make("m", source);
+        auto savedD = DeltaNode<double>::make("d", source);
+        auto savedT = makeThreshold(source);
+        EvalContext ctx;
+        for (double v : {1., 4.}) {
+            source->set(v); savedM->eval(ctx); savedD->eval(ctx); savedT->eval(ctx);
+        }
+        store->save({savedM, savedD, savedT});
+
+        auto x = Input<double>::make("x", 0.);
+        auto m = CountedSum::make("m", x);
+        auto d = DeltaNode<double>::make("d", x);
+        auto t = makeThreshold(x);
+        Engine engine;
+        engine.setStateStore(store);
+        engine.addOutput<double>(m, [](double) {});
+        engine.addOutput<double>(d, [](double) {});
+        engine.addOutput<bool>(t, [](bool) {});
+        engine.addOutput<double>(RollingSumNode::make("w", x, 4), [](double) {});
+        for (double v : {2., 9.}) { x->set(v); d->eval(ctx); }
+        m->refuse = true;
+        const auto checkState = [&](double delta) {
+            const auto state = graphState({d, t});
+            EXPECT_EQ(state.at("d").at("delta"), delta);
+            EXPECT_EQ(state.at("t").at("sampled"), true);
+        };
+        EXPECT_THROW(engine.restoreState(), std::runtime_error);
+        checkState(3.);
+
+        auto wide = RollingSumNode::make("w", source, 8);
+        for (int k = 1; k <= 10; ++k) { source->set(k); savedD->eval(ctx); wide->eval(ctx); }
+        auto other = std::make_shared<InMemoryStateStore>();
+        other->save({savedD, makeThreshold(source), wide});
+        engine.setStateStore(other);
+        try {
+            engine.restoreState();
+            FAIL() << "accepted a larger window";
+        } catch (const std::runtime_error& e) {
+            EXPECT_STREQ(e.what(), "RollingSumNode 'w': the snapshot holds 8 samples, more than the window of 4");
+        }
+        checkState(3.);
+        engine.setStateStore(std::make_shared<InMemoryStateStore>());
+        EXPECT_FALSE(engine.restoreState());
+        checkState(3.);
+        x->set(10.);
+        engine.step();
+        checkState(6.);
+    }
+}
+
 TEST(EngineStateTests, ANodeRestoredThroughAnEngineIsFinishedOnce) {
     auto memory = std::make_shared<InMemoryStateStore>();
     auto partial = std::make_shared<PartialStore>();

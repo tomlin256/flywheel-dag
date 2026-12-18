@@ -548,6 +548,15 @@ TEST(JsonStoreTests, RollingMinMaxSnapshotCountsItsTicksFromTheOldestSampleItCov
     EXPECT_EQ(snapshot(path, partial), young);
 }
 
+namespace {
+// Give the node the same bag alone before the store can put it back.
+void expectRefusedAlone(const StatefulNodePtr& node, nlohmann::json state, bool complete) {
+    const auto name = std::dynamic_pointer_cast<INode>(node)->name();
+    dag::detail::JsonNodeState bag(state, "node '" + name + "'", complete);
+    EXPECT_THROW(node->restoreState(bag), std::runtime_error);
+}
+} // namespace
+
 template<typename Make>
 static void checkMissingKeys(Make make) {
     TempDir tmp;
@@ -572,6 +581,7 @@ static void checkMissingKeys(Make make) {
             std::ofstream out(path);
             out << nlohmann::json{{"version", 1}, {"revision", 1}, {"nodes", {{"node", damaged}}}};
         }
+        expectRefusedAlone(node, damaged, true);
         try {
             JsonFileStateStore(path).restore({node});
             FAIL() << "accepted a snapshot missing " << key.key();
@@ -624,6 +634,50 @@ Json statesOf(const Path& path, const std::vector<StatefulNodePtr>& nodes) {
     return Json::parse(in).at("nodes");
 }
 
+TEST(JsonStoreTests, ARefusedRestoreLeavesEveryNodeAsItWas) {
+    TempDir tmp;
+    JsonFileStateStore store(tmp.file("snapshot.json"));
+    const auto warmed = [](std::size_t window, int count) {
+        auto x = Input<double>::make("x", 0.);
+        std::vector<StatefulNodePtr> nodes{EWMANode::make("a", x, 0.5),
+            RollingSumNode::make("sum", x, window), EWMANode::make("b", x, 0.25)};
+        EvalContext ctx;
+        for (int k = 1; k <= count; ++k) {
+            x->set(k);
+            for (const auto& node : nodes) std::dynamic_pointer_cast<INode>(node)->eval(ctx);
+        }
+        return nodes;
+    };
+    store.save(warmed(8, 20));
+    const auto nodes = warmed(4, 3);
+    const auto path = tmp.file("actual.json");
+    const auto before = statesOf(path, nodes);
+    try {
+        store.restore(nodes);
+        FAIL() << "accepted a larger window";
+    } catch (const std::runtime_error& e) {
+        EXPECT_STREQ(e.what(), "RollingSumNode 'sum': the snapshot holds 8 samples, more than the window of 4");
+    }
+    EXPECT_EQ(statesOf(path, nodes), before);
+}
+
+TEST(JsonStoreTests, AFileThatCannotBeReadLeavesTheNodesUntouched) {
+    TempDir tmp;
+    const auto path = tmp.file("snapshot.json");
+    JsonFileStateStore store(path);
+    auto [x, node] = makeWarmEwma("a", 0.5, {1., 2., 3.});
+    EvalContext ctx;
+    const auto before = node->eval(ctx);
+    for (const auto* file : {"not json", R"({"version":99,"nodes":{}})", R"({"version":1})"}) {
+        SCOPED_TRACE(file);
+        { std::ofstream out(path); out << file; }
+        EXPECT_THROW(store.restore({node}), std::runtime_error);
+        EXPECT_FALSE(node->dirty());
+        EXPECT_EQ(node->takeRestoreMark(), RestoreMark::None);
+        EXPECT_EQ(node->eval(ctx), before);
+    }
+}
+
 void writeState(const Path& path, const std::string& name, const Json& state, bool complete = true) {
     std::ofstream out(path);
     Json envelope{{"version", 1}, {"nodes", {{name, state}}}};
@@ -669,12 +723,16 @@ void expectRefused(const Path& path, const StatefulNodeRow& row, const Json& sta
         auto twin = subject(row, "twin");
         warm(node, taken);
         warm(twin, taken);
+        // Check the refusal alone and then through the store. A failed
+        // put-back can leave the same state; only the error distinguishes it.
+        expectRefusedAlone(node.node, state, complete);
         writeState(path, "n", state, complete);
         try {
             JsonFileStateStore(path).restore({node.node});
             FAIL() << "accepted invalid state";
         } catch (const std::runtime_error& e) {
             const std::string message(e.what());
+            EXPECT_FALSE(message.contains("threw when put back")) << message;
             EXPECT_TRUE(message.contains("'n'") || message.contains("'n.")) << message;
             for (const auto& name : keysAlong(key)) {
                 EXPECT_TRUE(message.contains("'" + name + "'")) << message;
@@ -878,6 +936,14 @@ private:
     Write write_;
 };
 
+// Exercise the node's refusal alone, before the in-memory store's rollback.
+void expectRefusedAlone(const StatefulNodePtr& node, const StatefulNodePtr& saved) {
+    const auto name = std::dynamic_pointer_cast<INode>(node)->name();
+    dag::detail::MapNodeState bag("node '" + name + "'");
+    saved->saveState(bag);
+    EXPECT_THROW(node->restoreState(bag), std::runtime_error);
+}
+
 TEST(JsonStoreTests, ASnapshotFileSaysWhetherItsBagsHoldEveryKey) {
     TempDir tmp;
     const auto path = tmp.file("snap.json");
@@ -934,9 +1000,11 @@ TEST(JsonStoreTests, ASnapshotFileSaysWhetherItsBagsHoldEveryKey) {
 
 TEST(InMemoryStoreTests, RefusesASnapshotThatLacksAKeyItsNodeWritesBesideItsState) {
     InMemoryStateStore store;
-    store.save({Writer::make("threshold", [](INodeState& s) { s["triggered"] = true; })});
+    auto saved = Writer::make("threshold", [](INodeState& s) { s["triggered"] = true; });
+    store.save({saved});
     auto node = ThresholdNode<double>::make("threshold", firingInput<double>("x"), 3.,
                                             ThresholdNode<double>::Direction::Above);
+    expectRefusedAlone(node, saved);
     try {
         store.restore({node});
         FAIL() << "accepted a missing sampled bit";
@@ -1099,7 +1167,9 @@ TEST(JsonStoreTests, ATypeErrorNamesTheNodeAndTheSubBagsItIsIn) {
 void expectWrongType(const StatefulNodePtr& node, const std::string& key, Write write) {
     const auto name = std::dynamic_pointer_cast<INode>(node)->name();
     InMemoryStateStore store;
-    store.save({Writer::make(name, write)});
+    auto saved = Writer::make(name, write);
+    store.save({saved});
+    expectRefusedAlone(node, saved);
     try {
         store.restore({node});
         FAIL() << "accepted invalid " << key;
@@ -1163,6 +1233,7 @@ TEST(JsonStoreTests, RollingMinMaxRefusesADequeItCouldNotHaveSaved) {
         for (double x : {1., 2., 1.5}) { in->set(x); node->eval(ctx); twin->eval(ctx); }
         auto changed = state;
         changed.at(key) = replacement;
+        expectRefusedAlone(node, changed, true);
         writeState(path, "mm", changed);
         try {
             JsonFileStateStore(path).restore({node});

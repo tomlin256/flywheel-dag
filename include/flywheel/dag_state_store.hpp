@@ -123,7 +123,8 @@ public:
 
     /// Write accumulated state into the provided state bag.
     /// All keys written here must round-trip through restoreState without data
-    /// loss.
+    /// loss. At any point in a run the node must accept its own saved state:
+    /// a store puts it back this way when another node refuses a snapshot.
     virtual void saveState(INodeState& state) const = 0;
 
     /// Restore state from the provided state bag.
@@ -169,18 +170,93 @@ public:
     /// Restore state into the provided nodes from a previously saved snapshot.
     /// Returns true  if a snapshot was available and applied.
     /// Returns false if no snapshot exists (first run — nodes left cold).
-    /// Throws std::runtime_error on unrecoverable parse/version errors.
     /// Call finishRestore() once every restoreState() succeeded, passing only
     /// the nodes actually restored. Inside an Engine, it finishes restored
     /// nodes on behalf of stores that do not finish them all.
+    /// Throw std::runtime_error on a parse/version error before changing any
+    /// node. On a node's refusal, put back the nodes reached and rethrow. A failure during
+    /// finishRestore() leaves the snapshot applied but only partly finished.
+    /// restoreEach() implements these node-level guarantees.
     virtual bool restore(const std::vector<std::shared_ptr<IStatefulNode>>& nodes) = 0;
+
+protected:
+    /// Save all nodes before the first restore (nodes can share nested state).
+    /// restoreOne(node) returns true if restored, false if skipped unchanged.
+    /// If it throws, restore the saved bags of all restored nodes, including
+    /// the one that threw, without publishing or settling. Rethrow the original
+    /// exception. If a put-back fails, still try the rest and throw runtime_error
+    /// naming the failed node and both errors, with the original exception nested.
+    ///
+    /// A put-back has the fidelity of the node's own snapshot, not a bitwise
+    /// copy of live state. Its complete bag includes supplementary output keys.
+    /// A two-phase node keeps its held value and dirty state; its restored state
+    /// remains unfinished until published, replaced by a restore, or sampled.
+    /// The next Engine restore discards old marks, so it won't finish a node
+    /// just because it was put back. Window reconstruction and integral
+    /// conversion have the same rounding limits as an ordinary restore.
+    /// On success finishRestore() publishes and settles only the restored nodes.
+    template<typename RestoreOne>
+    static void restoreEach(const std::vector<StatefulNodePtr>& nodes, const RestoreOne& restoreOne);
 };
+
+namespace detail {
+// ── MapValue —————————————————————————————————————————————————————————────
+// Holds a typed value and its key, referring to its owning bag's place.
+class MapValue : public INodeState::Value {
+public:
+    MapValue(const std::string& place, std::string key);
+    Value& operator=(double v)                     override;
+    Value& operator=(bool v)                       override;
+    Value& operator=(std::size_t v)                override;
+    Value& operator=(const std::vector<double>& v) override;
+
+    bool hasValue() const { return data_.has_value(); }
+
+private:
+    const std::string& place_;
+    std::string key_;
+    std::any data_;
+
+    template<typename T> T get(const char* expected) const;
+
+    double              asDouble()    const override;
+    bool                asBool()      const override;
+    std::size_t         asSizeT()     const override;
+    std::vector<double> asVecDouble() const override;
+};
+
+// ── MapNodeState ──────────────────────────────────────────────────────────
+// Built with its place in the snapshot; neither copied nor moved because
+// the values it owns refer to that place.
+class MapNodeState : public INodeState {
+public:
+    explicit MapNodeState(std::string place);
+    ~MapNodeState() override = default;
+    MapNodeState(const MapNodeState&) = delete;
+    MapNodeState& operator=(const MapNodeState&) = delete;
+    MapNodeState(MapNodeState&&) = delete;
+    MapNodeState& operator=(MapNodeState&&) = delete;
+
+    Value&       operator[](std::string_view key)       override;
+    const Value& operator[](std::string_view key) const override;
+    bool contains(std::string_view key) const override;
+    bool holdsEveryKey() const override { return true; }
+    INodeState&       sub(std::string_view key)       override;
+    const INodeState& sub(std::string_view key) const override;
+
+private:
+    std::string place_;
+    std::unordered_map<std::string, MapValue>                     values_;
+    std::unordered_map<std::string, std::unique_ptr<MapNodeState>> subs_;
+};
+
+} // namespace detail
 
 // =============================================================================
 // InMemoryStateStore
 //
 // In-process store for unit tests. Backed by an unordered_map of
-// MapNodeState objects (each implementing INodeState with std::any values).
+// detail::MapNodeState objects (each implementing INodeState with std::any values).
 // No filesystem access, no JSON.
 // =============================================================================
 class InMemoryStateStore : public IStateStore {
@@ -197,57 +273,7 @@ public:
     void reset();
 
 private:
-    // ── MapValue —————————————————————————————————————————————————————————────
-    // Holds a typed value and its key, referring to its owning bag's place.
-    class MapValue : public INodeState::Value {
-    public:
-        MapValue(const std::string& place, std::string key);
-        Value& operator=(double v)                     override;
-        Value& operator=(bool v)                       override;
-        Value& operator=(std::size_t v)                override;
-        Value& operator=(const std::vector<double>& v) override;
-
-        bool hasValue() const { return data_.has_value(); }
-
-    private:
-        const std::string& place_;
-        std::string key_;
-        std::any data_;
-
-        template<typename T> T get(const char* expected) const;
-
-        double              asDouble()    const override;
-        bool                asBool()      const override;
-        std::size_t         asSizeT()     const override;
-        std::vector<double> asVecDouble() const override;
-    };
-
-    // ── MapNodeState ──────────────────────────────────────────────────────────
-    // Built with its place in the snapshot; neither copied nor moved because
-    // the values it owns refer to that place.
-    class MapNodeState : public INodeState {
-    public:
-        explicit MapNodeState(std::string place);
-        ~MapNodeState() override = default;
-        MapNodeState(const MapNodeState&) = delete;
-        MapNodeState& operator=(const MapNodeState&) = delete;
-        MapNodeState(MapNodeState&&) = delete;
-        MapNodeState& operator=(MapNodeState&&) = delete;
-
-        Value&       operator[](std::string_view key)       override;
-        const Value& operator[](std::string_view key) const override;
-        bool contains(std::string_view key) const override;
-        bool holdsEveryKey() const override { return true; }
-        INodeState&       sub(std::string_view key)       override;
-        const INodeState& sub(std::string_view key) const override;
-
-    private:
-        std::string place_;
-        std::unordered_map<std::string, MapValue>                     values_;
-        std::unordered_map<std::string, std::unique_ptr<MapNodeState>> subs_;
-    };
-
-    std::unordered_map<std::string, MapNodeState> store_;
+    std::unordered_map<std::string, detail::MapNodeState> store_;
     bool hasSaved_ = false;
 };
 
@@ -261,6 +287,8 @@ private:
 //             renames into place.
 // restore() — returns false if the file does not exist (cold start).
 //             Throws std::runtime_error on malformed JSON or version mismatch.
+//             An unreadable file changes no node; a refused node read uses
+//             restoreEach() to put back the nodes reached.
 //             Files saved here carry revision 1; restore accepts a later revision
 //             as 1. A revision must be written as an integer in [1, 2^63).
 //             Without it, bags may lack keys introduced after the first format.
