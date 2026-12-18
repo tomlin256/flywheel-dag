@@ -663,7 +663,7 @@ if(_flywheel_dag_top_level)
 
   add_test(NAME test_comment_refs
     COMMAND ${CMAKE_COMMAND}
-      -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -DOPEN_ISSUES=31,81,103,104,107,111,115
+      -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -DOPEN_ISSUES=31,81,103,107,111,115
       -P ${_comment_refs_script})
 
   add_test(NAME test_comment_refs_accepts

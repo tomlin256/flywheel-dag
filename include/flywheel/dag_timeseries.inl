@@ -214,7 +214,7 @@ ValuePtr StatefulNodeBase<Derived, Out, In, State>::snapshotValue() const {
         if (value) {
             const Out x = get_value<Out>(value);
             const double number = static_cast<double>(x);
-            if (!std::isfinite(number) || detail::fromSnapshot<Out>(number) != x) return {};
+            if (!std::isnan(number) && detail::fromSnapshot<Out>(number) != x) return {};
         }
     }
     return value;

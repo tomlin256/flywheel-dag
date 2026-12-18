@@ -23,6 +23,7 @@
 #include <exception>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <unordered_set>
@@ -316,6 +317,23 @@ inline std::string describeJsonValue(const nlohmann::json& v) {
     return v.dump();
 }
 
+inline nlohmann::json encodeDouble(double v) {
+    if (std::isfinite(v)) return v;
+    if (std::isnan(v)) return "NaN";
+    return v < 0 ? "-Infinity" : "Infinity";
+}
+
+inline std::optional<double> decodeDouble(const nlohmann::json& v) {
+    if (v.is_number()) return v.get<double>();
+    if (v.is_string()) {
+        const auto& text = v.get_ref<const std::string&>();
+        if (text == "NaN") return std::numeric_limits<double>::quiet_NaN();
+        if (text == "Infinity") return std::numeric_limits<double>::infinity();
+        if (text == "-Infinity") return -std::numeric_limits<double>::infinity();
+    }
+    return {};
+}
+
 // JsonValue holds a JSON key and refers to its owning bag's object and place.
 class JsonValue : public INodeState::Value {
 public:
@@ -323,7 +341,7 @@ public:
         : obj_(obj), place_(place), key_(std::move(key)) {}
 
     INodeState::Value& operator=(double v) override {
-        obj_[key_] = v; return *this;
+        obj_[key_] = encodeDouble(v); return *this;
     }
     INodeState::Value& operator=(bool v) override {
         obj_[key_] = v; return *this;
@@ -332,14 +350,18 @@ public:
         obj_[key_] = v; return *this;
     }
     INodeState::Value& operator=(const std::vector<double>& v) override {
-        obj_[key_] = v; return *this;
+        nlohmann::json::array_t array;
+        array.reserve(v.size());
+        for (double x : v) array.push_back(encodeDouble(x));
+        obj_[key_] = std::move(array);
+        return *this;
     }
 
 private:
     double asDouble() const override {
         const auto& v = value();
-        if (!v.is_number()) refuse(v, "a number");
-        return v.get<double>();
+        if (const auto number = decodeDouble(v)) return *number;
+        refuse(v, "a number");
     }
     bool asBool() const override {
         const auto& v = value();
@@ -368,9 +390,10 @@ private:
         std::vector<double> result;
         result.reserve(v.size());
         for (const auto& element : v) {
-            if (!element.is_number())
+            const auto number = decodeDouble(element);
+            if (!number)
                 refuse(element, "an array of numbers", " at index " + std::to_string(result.size()));
-            result.push_back(element.get<double>());
+            result.push_back(*number);
         }
         return result;
     }
