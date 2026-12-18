@@ -13,6 +13,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <spdlog/spdlog.h>
 
 #include "dag_thread_fence.hpp"

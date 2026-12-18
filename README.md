@@ -450,6 +450,12 @@ cmake --preset relwithdebinfo-macos-arm64 -DFLYWHEEL_DAG_CLANG_TIDY=clang-tidy
 ctest --preset relwithdebinfo-macos-arm64 -R '^clang_tidy_' -j8
 ```
 
+Add `-DFLYWHEEL_DAG_INCLUDE_CLEANER=clang-include-cleaner` to configure the include-cleaner tests as well.
+They check every public header and its paired `.inl` for direct standard includes, treating the pair's includes as a
+union. The canary tests missing includes in both files. The check ignores project and dependency suggestions and a
+few platform-specific false positives; the headers-alone checks remain necessary for dependent template names.
+CI runs both tools at LLVM 23. On Ubuntu, `clang-include-cleaner-23` comes from `clang-tools-23`.
+
 `FLYWHEEL_DAG_CLANG_TIDY` is a command on `PATH` or a path to one, and empty is the only value that leaves the tests
 out: a configure that names a tool it cannot run, `OFF`, a true value such as `ON`, or a tool under a generator that
 writes no compile database of one configuration (Ninja Multi-Config, Xcode) fails. `FLYWHEEL_DAG_CLANG_TIDY_ARGS` adds
