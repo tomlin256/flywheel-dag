@@ -131,7 +131,12 @@ void WindowNode<T>::doSaveState(INodeState& s, const State& st) const {
 
 template<typename T>
 void WindowNode<T>::doRestoreState(const INodeState& s, State& st) {
-    auto vec = s["buf"].as<std::vector<double>>();
+    const auto vec = s["buf"].as<std::vector<double>>();
+    if (vec.size() > cap_)
+        throw std::runtime_error(
+            "WindowNode '" + this->name() + "': the snapshot holds "
+            + std::to_string(vec.size()) + " samples, more than the capacity of "
+            + std::to_string(cap_));
     st.buf.assign(vec.begin(), vec.end());
 }
 
@@ -258,14 +263,24 @@ inline void RollingStats::doSaveState(INodeState& s, const State& st) const {
 }
 
 inline void RollingStats::doRestoreState(const INodeState& s, State& st) {
-    auto vec = s["buf"].as<std::vector<double>>();
+    const auto vec = s["buf"].as<std::vector<double>>();
+    if (vec.size() > window_)
+        throw std::runtime_error(
+            "RollingStats '" + name() + "': the snapshot holds "
+            + std::to_string(vec.size()) + " samples, more than the window of "
+            + std::to_string(window_));
+    const double mean       = s["mean"].as<double>();
+    const double M2         = s["M2"].as<double>();
+    const double prevMean   = s["prevMean"].as<double>();
+    const double prevStddev = s["prevStddev"].as<double>();
+    const auto count        = s["count"].as<std::size_t>();
     st.buf.clear();
     for (double v : vec) st.buf.push_back(v);
-    st.mean       = s["mean"].as<double>();
-    st.M2         = s["M2"].as<double>();
-    st.prevMean   = s["prevMean"].as<double>();
-    st.prevStddev = s["prevStddev"].as<double>();
-    st.count      = s["count"].as<std::size_t>();
+    st.mean       = mean;
+    st.M2         = M2;
+    st.prevMean   = prevMean;
+    st.prevStddev = prevStddev;
+    st.count      = count;
     // The snapshot holds the samples and not the front and back: every sample
     // goes to the back, which takes the stats as saved. Until the window first
     // fills they are the back's own, so the back is the saved node's to the bit,
@@ -574,15 +589,21 @@ inline void RollingMinMaxNode::doRestoreState(const INodeState& s, State& st) {
     auto maxVals  = s["maxDeq.values"].as<std::vector<double>>();
     auto maxTicks = s["maxDeq.ticks"].as<std::vector<double>>();
 
-    st.minDeq.clear();
-    for (std::size_t i = 0; i < minVals.size(); ++i)
-        st.minDeq.push_back({minVals[i], static_cast<std::size_t>(minTicks[i])});
-
-    st.maxDeq.clear();
-    for (std::size_t i = 0; i < maxVals.size(); ++i)
-        st.maxDeq.push_back({maxVals[i], static_cast<std::size_t>(maxTicks[i])});
-
-    st.tick = s["tick"].as<std::size_t>();
+    const auto tick = s["tick"].as<std::size_t>();
+    // push() evicts before appending, so even a zero window holds its newest entry.
+    const auto retained = std::max(window_, std::size_t{1});
+    const auto oldest = tick - std::min(tick, retained);
+    const auto restoreDeque = [oldest](RingBuffer<Entry>& deque, const std::vector<double>& values,
+                                       const std::vector<double>& ticks) {
+        deque.clear();
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            const auto idx = static_cast<std::size_t>(ticks[i]);
+            if (idx >= oldest) deque.push_back({values[i], idx});
+        }
+    };
+    restoreDeque(st.minDeq, minVals, minTicks);
+    restoreDeque(st.maxDeq, maxVals, maxTicks);
+    st.tick = tick;
 }
 
 inline void RollingMinMaxNode::push(double x, State& s) {
@@ -1066,8 +1087,9 @@ inline void OutlierGateNode::doSaveState(INodeState& s, const State& st) const {
 }
 
 inline void OutlierGateNode::doRestoreState(const INodeState& s, State& st) {
-    st.lastWasOutlier = s["lastWasOutlier"].as<bool>();
+    const bool lastWasOutlier = s["lastWasOutlier"].as<bool>();
     zNode_->restoreState(s.sub("zscore"));
+    st.lastWasOutlier = lastWasOutlier;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1313,10 +1335,16 @@ void DelayNode<T>::doSaveState(INodeState& s, const State& st) const {
 
 template<typename T>
 void DelayNode<T>::doRestoreState(const INodeState& s, State& st) {
-    auto vec = s["buf"].as<std::vector<double>>();
+    const auto vec = s["buf"].as<std::vector<double>>();
+    if (vec.size() > delay_)
+        throw std::runtime_error(
+            "DelayNode '" + this->name() + "': the snapshot holds "
+            + std::to_string(vec.size()) + " samples, more than the delay of "
+            + std::to_string(delay_));
+    const bool warm = s["warm"].as<bool>();
     st.buf.clear();
     for (double v : vec) st.buf.push_back(static_cast<T>(v));
-    st.warm = s["warm"].as<bool>();
+    st.warm = warm;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

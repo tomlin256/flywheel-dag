@@ -15,6 +15,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -441,6 +442,108 @@ TEST(JsonStoreTests, RollingSumSnapshotHoldsItsThreeKeys) {
     std::set<std::string> keys;
     for (const auto& [key, value] : snapshot.at("nodes").at("sum").items()) keys.insert(key);
     EXPECT_EQ(keys, (std::set<std::string>{"buf", "sum", "sinceRecompute"}));
+}
+
+static nlohmann::json snapshot(const std::filesystem::path& path,
+                               const std::shared_ptr<IStatefulNode>& node) {
+    JsonFileStateStore(path).save({node});
+    std::ifstream in(path);
+    return nlohmann::json::parse(in).at("nodes").at("node");
+}
+
+TEST(JsonStoreTests, RollingMinMaxTakesASnapshotOfALargerWindowAtItsOwn) {
+    using Range = std::pair<double, double>;
+    using Sample = double (*)(int);
+    const Sample samples[] = {
+        [](int k) -> double { return k; }, [](int k) -> double { return -k; },
+        [](int k) { return std::fmod(k * ((std::sqrt(5.0) - 1.0) / 2.0), 1.0); }
+    };
+    TempDir tmp;
+    const auto path = tmp.file("snap.json");
+    for (const auto sample : samples) {
+        for (const std::size_t wide : {5u, 8u, 64u}) {
+            for (const std::size_t narrow : {0u, 1u, 4u}) {
+                for (const int count : {3, 20, 200}) {
+                    SCOPED_TRACE(::testing::Message() << wide << " -> " << narrow << " after " << count);
+                    auto input = Input<double>::make("x", 0.0);
+                    auto saved = RollingMinMaxNode::make("node", input, wide);
+                    auto twin = RollingMinMaxNode::make("node", input, narrow);
+                    EvalContext ctx;
+                    for (int k = 1; k <= count; ++k) {
+                        input->set(sample(k));
+                        saved->eval(ctx);
+                        twin->eval(ctx);
+                    }
+                    auto restored = RollingMinMaxNode::make("node", input, narrow);
+                    JsonFileStateStore store(path);
+                    store.save({saved});
+                    ASSERT_TRUE(store.restore({restored}));
+                    ASSERT_EQ(snapshot(path, restored), snapshot(path, twin));
+                    for (int k = count + 1; k <= count + 50; ++k) {
+                        input->set(sample(k));
+                        ASSERT_EQ(get_value<Range>(restored->eval(ctx)), get_value<Range>(twin->eval(ctx)));
+                        ASSERT_EQ(restored->filled(), twin->filled());
+                    }
+                }
+            }
+        }
+    }
+}
+
+template<typename Make>
+static void checkMissingKeys(Make make) {
+    TempDir tmp;
+    const auto path = tmp.file("snap.json");
+    auto input = Input<double>::make("x", 0.0);
+    auto saved = make(input);
+    EvalContext ctx;
+    for (const double x : {6.0, 7.0, 8.0, 1000.0}) { input->set(x); saved->eval(ctx); }
+    const auto state = snapshot(path, saved);
+    for (const auto& key : state.items()) {
+        SCOPED_TRACE(key.key());
+        auto damaged = state;
+        damaged.erase(key.key());
+        auto node = make(input);
+        auto twin = make(input);
+        for (int k = 1; k <= 3; ++k) {
+            input->set(k);
+            node->eval(ctx);
+            twin->eval(ctx);
+        }
+        {
+            std::ofstream out(path);
+            out << nlohmann::json{{"version", 1}, {"nodes", {{"node", damaged}}}};
+        }
+        try {
+            JsonFileStateStore(path).restore({node});
+            FAIL() << "accepted a snapshot missing " << key.key();
+        } catch (const std::runtime_error& e) {
+            EXPECT_NE(std::string(e.what()).find(key.key()), std::string::npos) << e.what();
+        }
+        ASSERT_EQ(snapshot(path, node), snapshot(path, twin));
+        for (int k = 4; k <= 12; ++k) {
+            input->set(k);
+            node->eval(ctx);
+            twin->eval(ctx);
+            ASSERT_EQ(snapshot(path, node), snapshot(path, twin));
+        }
+    }
+}
+
+TEST(JsonStoreTests, RollingStatsRefusesASnapshotThatLacksAKey) {
+    checkMissingKeys([](const auto& in) { return RollingStats::make("node", in, 4); });
+}
+
+TEST(JsonStoreTests, DelayNodeRefusesASnapshotThatLacksAKey) {
+    checkMissingKeys([](const auto& in) { return DelayNode<double>::make("node", in, 4); });
+}
+
+TEST(JsonStoreTests, RollingMinMaxRefusesASnapshotThatLacksAKey) {
+    checkMissingKeys([](const auto& in) { return RollingMinMaxNode::make("node", in, 4); });
+}
+
+TEST(JsonStoreTests, OutlierGateRefusesASnapshotThatLacksAKey) {
+    checkMissingKeys([](const auto& in) { return OutlierGateNode::make("node", in, 4, 3.0); });
 }
 
 int main(int argc, char** argv) {
