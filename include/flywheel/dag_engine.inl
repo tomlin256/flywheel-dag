@@ -252,6 +252,19 @@ Engine::discoverStatefulNodes() const {
     return result;
 }
 
+inline void Engine::checkOrphans() const {
+    const SnapshotScope scope(*this, "checkOrphans");
+    const auto reached = discoverStatefulNodes();
+    std::unordered_set<const IStatefulNode*> seen;
+    for (const auto& node : reached) seen.insert(node.get());
+    for (const auto& node : dag::detail::statefulNodeRegistry().live()) {
+        if (!seen.insert(node.get()).second || !node->persistState()) continue;
+        const auto named = std::dynamic_pointer_cast<INode>(node);
+        spdlog::warn("Engine::checkOrphans: stateful node '{}' is not reachable from a registered output",
+                     named->name());
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Module installation
 // ─────────────────────────────────────────────────────────────────────────────
