@@ -65,8 +65,9 @@
 //
 // Input<T> (with wake hook)
 //   Use makeInput<T>() for config / parameter values you set from application
-//   code.  set() propagates dirty flags through the graph AND wakes the engine,
-//   so the effect is visible on the very next cycle.
+//   code on the eval thread, including from output callbacks. set() is not
+//   thread-safe; use AsyncInput::post() for updates from other threads. set()
+//   propagates dirty flags through the graph AND wakes the engine.
 //
 // Thread safety
 //   run() must be called from exactly one thread.  stop() and poke() are safe
@@ -261,7 +262,7 @@ public:
     void addSource(std::shared_ptr<IFlushable> src);
 
     /// Create a synchronous Input<T> that wakes the engine on set().
-    /// This is the right type for thresholds, configuration, user-driven params.
+    /// Set on the eval thread, not from feed threads; use AsyncInput for those.
     template<typename T>
     dag::InputPtr<T> makeInput(
         std::string name, T initial = T{},

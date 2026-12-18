@@ -139,10 +139,7 @@ const T& get_value(const ValuePtr& v);
 // use_count() is a sound sole-ownership test only when every copy of the
 // pointer is made on one thread. That holds for compute, time-series and op
 // nodes and for AsyncInput::flush(), which the engine drives on the eval
-// thread. It does not hold for Input<T>::set(), which Engine::makeInput
-// documents as callable from application code, so Input<T>::set() allocates
-// (flywheel-dag#31 asks which thread may call it). Do not add a slot to
-// anything reachable off the eval thread.
+// thread. Do not add a slot to anything reachable off the eval thread.
 // ─────────────────────────────────────────────────────────────────────────────
 template<typename T>
 class ValueSlot {
@@ -687,6 +684,10 @@ void wire(const NodePtr& self, const std::vector<NodePtr>& ins);
 // An optional wake hook, installed with setWakeHook(), is called at the end of
 // set() whenever the value changes. The engine uses it to wake its event loop
 // without polling.
+//
+// set() and get() are not synchronized. Call them on the eval thread, including
+// from an output callback, or before evaluation starts or after it stops, with
+// no concurrent graph access. For updates from other threads use AsyncInput.
 // ─────────────────────────────────────────────────────────────────────────────
 template<typename T>
 class Input : public NodeBase, public std::enable_shared_from_this<Input<T>> {

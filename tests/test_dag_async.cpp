@@ -2047,6 +2047,26 @@ TEST(EngineRun, RunsAgainAfterACallbackThrows) {
     EXPECT_EQ(seen, std::vector<double>{2.0});
 }
 
+TEST(EngineRun, InputSetOnEvalThreadBetweenStepsAndInCallback) {
+    Engine engine;
+    auto x = engine.makeInput<int>("x", 0);
+    std::vector<int> seen;
+    engine.addOutput<int>(x, [&](const int& v) {
+        seen.push_back(v);
+        if (v == 1) x->set(2);
+    });
+
+    x->set(1);
+    engine.step();
+    engine.step();
+    x->set(3);
+    engine.step();
+    x->set(3);
+    engine.step();
+
+    EXPECT_EQ(seen, (std::vector<int>{1, 2, 3}));
+}
+
 // The flag a refused run() found set belongs to the run already going, so the refusal must leave
 // it set.
 TEST(EngineRun, ARunCalledWhileRunningThrowsAndLeavesTheRunGoing) {
