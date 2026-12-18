@@ -304,9 +304,8 @@ bench::Row solve(long cycles) {
 // 0. Two rows differ in one thing each from ops-moving, so a difference between
 // their timings is that one thing:
 //
-//   ops-compute  the fold is a ComputeNode. A SumNode pulls every input to
-//                learn whether it can skip, and again to fold them, so its
-//                excess over this row is what the op-node shape costs. The two
+//   ops-compute  the fold is a ComputeNode. Its excess or shortfall against
+//                ops-moving is what the op-node shape costs or saves. The two
 //                rows add the same values in the same order, so their checksums
 //                are equal.
 //   ops-held     the signal moves above the cap. The source fires on every
