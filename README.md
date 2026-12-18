@@ -394,6 +394,9 @@ The presets set the tree, the build type and a sanitizer kind's mode, and nothin
 cmake --preset relwithdebinfo-macos-arm64 -Werror=author -Werror=deprecated
 ```
 
+CI runs the Linux x86-64 suite both with GCC's default target and with `-march=x86-64`, the baseline target.
+The Linux CI and sanitizer jobs print GCC's effective `-march`; the sanitizer jobs use the default target.
+
 `-Werror=author` makes a CMake author warning an error. It is CMake 4.4's name for what earlier releases call `dev`,
 and a CMake before 4.4 ignores it without a word, so a strict configure wants CMake 4.4 or later.
 `-Werror=deprecated` makes deprecations errors on any CMake.
