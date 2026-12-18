@@ -78,6 +78,16 @@ public:
     virtual Value&       operator[](std::string_view key)       = 0;
     virtual const Value& operator[](std::string_view key) const = 0;
 
+    /// True if the bag holds a value for this key. Older bag implementations
+    /// answer no so a node uses its documented stand-in for an optional key.
+    virtual bool contains(std::string_view /*key*/) const { return false; }
+
+    /// True if this snapshot holds every applicable key written by the engine's
+    /// classes at its revision. They reject a missing key in such a bag. An
+    /// unversioned bag can predate a key; nodes read it only when present.
+    /// This does not promise that a newer application-defined key is present.
+    virtual bool holdsEveryKey() const { return false; }
+
     /// Return a scoped sub-bag for a named child.
     /// Used when a node delegates serialisation to an owned inner node
     /// (e.g. ZScoreNode → sub("stats") → RollingStats).
@@ -86,14 +96,26 @@ public:
     virtual const INodeState& sub(std::string_view key) const = 0;
 };
 
+enum class RestoreMark : std::uint8_t { None, Finished, Unfinished };
+
+/// One upstream walk shared by all nodes settling in the same restore.
+class RestoreSources {
+public:
+    using List = std::vector<std::pair<std::shared_ptr<const NodeBase>, ValuePtr>>;
+    using ListPtr = std::shared_ptr<const List>;
+
+    /// Null if any leaf cannot identify deliveries, or has one waiting.
+    ListPtr behind(const NodePtr& node);
+    static bool givenSince(const ListPtr& list);
+
+private:
+    std::unordered_map<const INode*, ListPtr> visited_;
+};
+
 // =============================================================================
-// IStatefulNode
-//
-// Mixin for DAG nodes that accumulate state over time.
-//
-// NAME CONTRACT: node names (INode::name()) must be unique across the entire
-// DAG and stable across restarts. Do not embed timestamps, pointer addresses,
-// or other runtime-variable data in node names.
+// IStatefulNode — mixin for DAG nodes that accumulate state over time.
+// Node names must be unique across the entire DAG and stable across restarts.
+// Do not embed timestamps, pointer addresses, or other runtime-variable data.
 // =============================================================================
 class IStatefulNode {
 public:
@@ -108,8 +130,16 @@ public:
     /// If a required key is absent, has the wrong type or holds a value the
     /// node's class documents as refused, throw std::runtime_error naming the
     /// node and leave the node as it was.
-    /// Must call this->invalidate() after restoring so downstream re-evaluates.
+    /// Legacy bags may lack supplementary output keys (holdsEveryKey()).
+    /// Restore the state alone: finishRestore() publishes after all reads
+    /// succeed. Until publication or a new sample, save the restored state
+    /// together with any supplementary values the snapshot supplied.
     virtual void restoreState(const INodeState& state) = 0;
+
+    virtual void publishRestored() {}
+    virtual void settleRestored(RestoreSources& /*sources*/) {}
+    /// Forget that a restore reached this node, without discarding its state.
+    virtual RestoreMark takeRestoreMark() { return RestoreMark::None; }
 
     /// Opt-out for stateful nodes that should not be persisted.
     /// Default: persisted. Override to return false for diagnostic / transient
@@ -118,6 +148,9 @@ public:
 };
 
 using StatefulNodePtr = std::shared_ptr<IStatefulNode>;
+
+/// Publish every restored value before settling any node. No input is pulled.
+void finishRestore(const std::vector<StatefulNodePtr>& nodes);
 
 // =============================================================================
 // IStateStore
@@ -137,6 +170,9 @@ public:
     /// Returns true  if a snapshot was available and applied.
     /// Returns false if no snapshot exists (first run — nodes left cold).
     /// Throws std::runtime_error on unrecoverable parse/version errors.
+    /// Call finishRestore() once every restoreState() succeeded, passing only
+    /// the nodes actually restored. Inside an Engine, it finishes restored
+    /// nodes on behalf of stores that do not finish them all.
     virtual bool restore(const std::vector<std::shared_ptr<IStatefulNode>>& nodes) = 0;
 };
 
@@ -200,6 +236,8 @@ private:
 
         Value&       operator[](std::string_view key)       override;
         const Value& operator[](std::string_view key) const override;
+        bool contains(std::string_view key) const override;
+        bool holdsEveryKey() const override { return true; }
         INodeState&       sub(std::string_view key)       override;
         const INodeState& sub(std::string_view key) const override;
 
@@ -223,6 +261,11 @@ private:
 //             renames into place.
 // restore() — returns false if the file does not exist (cold start).
 //             Throws std::runtime_error on malformed JSON or version mismatch.
+//             Files saved here carry revision 1; restore accepts a later revision
+//             as 1. A revision must be written as an integer in [1, 2^63).
+//             Without it, bags may lack keys introduced after the first format.
+//             The version check accepts an integer that narrows to 1 through
+//             an int, even if it is not 1 (flywheel-dag#115).
 //             Missing nodes are logged at warn level but do not abort restore.
 // =============================================================================
 class JsonFileStateStore : public IStateStore {

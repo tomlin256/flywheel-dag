@@ -68,6 +68,7 @@ MemoizedComputeNode<Out, Ins...>::make(
 template<typename Out, typename... Ins>
 ValuePtr MemoizedComputeNode<Out, Ins...>::eval(EvalContext& ctx) {
     if (!dirty() && !ctx.forceRecompute) return cached_;
+    countEval<sizeof...(Ins)>();
     beginEval();
 
     // Evaluate all upstream inputs; values are now stable for this cycle.
@@ -99,6 +100,7 @@ ValuePtr MemoizedComputeNode<Out, Ins...>::eval(EvalContext& ctx) {
 
     auto newV = slot_.emit(result);
     if (!eq_->equal(cached_, newV)) {
+        countForcedChange<sizeof...(Ins)>();
         cached_ = newV;
         notifyDownstream();
     }

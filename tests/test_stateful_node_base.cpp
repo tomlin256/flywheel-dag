@@ -17,6 +17,9 @@
 #include "flywheel/dag.hpp"
 #include "flywheel/dag_timeseries.hpp"
 #include "flywheel/dag_state_store.hpp"
+#include "flywheel/dag_memoize.hpp"
+#include "flywheel/dag_replay.hpp"
+#include "test_nodes.hpp"
 
 using namespace dag;
 using namespace dag::ts;
@@ -26,14 +29,15 @@ using namespace dag::ts;
 // ─────────────────────────────────────────────────────────────────────────────
 struct SumNodeState { double sum = 0.0; };
 
-class SumNode : public StatefulNodeBase<SumNode, double, double, SumNodeState> {
+template<bool GivesValue>
+class TestSum : public StatefulNodeBase<TestSum<GivesValue>, double, double, SumNodeState> {
 public:
     using State = SumNodeState;
 
-    static std::shared_ptr<SumNode> make(std::string name, NodePtr upstream,
+    static std::shared_ptr<TestSum> make(std::string name, NodePtr upstream,
                                          EqualityPolicyPtr eq = nullptr) {
-        auto self = std::shared_ptr<SumNode>(
-            new SumNode(std::move(name), std::move(upstream), std::move(eq)));
+        auto self = std::shared_ptr<TestSum>(
+            new TestSum(std::move(name), std::move(upstream), std::move(eq)));
         wire(self, self->inputs());
         return self;
     }
@@ -51,12 +55,17 @@ public:
         st.sum = s["sum"].as<double>();
     }
 
+    std::optional<double> doRestoredValue(const State& st) const requires GivesValue {
+        return st.sum;
+    }
+
 private:
-    SumNode(std::string n, NodePtr up, EqualityPolicyPtr eq)
-        : StatefulNodeBase<SumNode, double, double, SumNodeState>(
+    TestSum(std::string n, NodePtr up, EqualityPolicyPtr eq)
+        : StatefulNodeBase<TestSum, double, double, SumNodeState>(
               std::move(n), std::move(up), std::move(eq))
     {}
 };
+using SumNode = TestSum<false>;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper: push a value through the DAG and return the sum node's output.
@@ -71,6 +80,151 @@ static double evalSum(const std::shared_ptr<Input<double>>& inp,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Restore into a different branch so the first pull has to distinguish a
+// delivery from the work of initializing that branch.
+static InMemoryStateStore sumSnapshot() {
+    auto x = Input<double>::make("x", 1.0);
+    auto sum = RollingSumNode::make("restored", x, 8);
+    EvalContext ctx;
+    for (double n : {1., 2., 3.}) {
+        x->set(n);
+        sum->eval(ctx);
+    }
+    InMemoryStateStore store;
+    store.save({sum});
+    return store;
+}
+
+TEST(StatefulNodeBase, EitherSourceOfANewBranchCanGiveTheFirstSample) {
+    auto store = sumSnapshot();
+    for (int changed : {0, 1, 2}) {
+        auto x = Input<double>::make("x", 1.);
+        auto y = Input<double>::make("y", 2.);
+        auto add = ComputeNode<double, double, double>::make(
+            "add", {x, y}, [](double a, double b) { return a + b; });
+        auto sum = RollingSumNode::make("restored", add, 8);
+        ASSERT_TRUE(store.restore({sum}));
+        if (changed == 1) x->set(10.);
+        if (changed == 2) y->set(10.);
+        EvalContext ctx;
+        EXPECT_EQ(get_value<double>(sum->eval(ctx)), changed == 0 ? 6. : changed == 1 ? 18. : 17.);
+        EXPECT_EQ(sum->filled(), changed == 0 ? 3U : 4U);
+    }
+}
+
+TEST(StatefulNodeBase, ZeroInputComputationsDistinguishStartupFromALaterDelivery) {
+    auto store = sumSnapshot();
+    for (int kind = 0; kind != 4; ++kind) {
+        for (int scenario = 0; scenario != 6; ++scenario) {
+            SCOPED_TRACE(::testing::Message() << kind << ":" << scenario);
+            double factor = 2.;
+            auto read = [&factor] { return factor; };
+            NodePtr k;
+            if (kind == 0) k = ComputeNode<double>::make("k", {}, read);
+            if (kind == 1) k = InPlaceComputeNode<double>::make("k", {}, [&](double& v) { v = read(); });
+            if (kind == 2) {
+                MemoizedComputeNode<double>::clearCache();
+                k = MemoizedComputeNode<double>::make("k", {}, read);
+            }
+            if (kind == 3) k = TweakableComputeNode<double>::make("k", {}, read);
+            auto x = Input<double>::make("x", 3.);
+            auto product = ComputeNode<double, double, double>::make(
+                "product", {x, k}, [](double a, double b) { return a * b; });
+            auto sum = RollingSumNode::make("restored", product, 8);
+            EvalContext ctx;
+            if (scenario != 0) k->eval(ctx);
+            if (scenario == 2) k->invalidate();
+            ASSERT_TRUE(store.restore({sum}));
+            if (scenario == 3) k->invalidate();
+            if (scenario == 5) { factor = 4.; MemoizedComputeNode<double>::clearCache(); }
+            EvalContext pull;
+            pull.forceRecompute = scenario >= 4;
+            k->eval(pull); // another output runs first
+            const bool sampled = scenario == 2 || scenario == 3 || scenario == 5;
+            EXPECT_EQ(get_value<double>(sum->eval(ctx)), sampled ? 6. + 3. * factor : 6.);
+            EXPECT_EQ(sum->filled(), sampled ? 4U : 3U);
+        }
+    }
+}
+
+TEST(StatefulNodeBase, AReplayCycleOnlySamplesSourcesWithADelivery) {
+    using namespace dag::async;
+    auto store = sumSnapshot();
+    for (bool firstCycleDelivers : {false, true}) {
+        const unsigned seq = firstCycleDelivers ? 1 : 2;
+        auto clock = ReplayCoordinator::make({{1, 1}, {2, 2}}, 0);
+        auto x = ReplayInput<double>::make("x", {{seq, 10.}}, clock);
+        auto q = ReplayQueue<double>::make("q", {{seq, {4., 6.}}}, clock);
+        auto total = ComputeNode<double, std::vector<double>>::make(
+            "batch", {q}, [](const auto& batch) {
+                double result = 0.;
+                for (auto v : batch) result += v;
+                return result;
+            });
+        auto a = RollingSumNode::make("restored", x, 8);
+        auto b = RollingSumNode::make("restored", total, 8);
+        ASSERT_TRUE(store.restore({a}));
+        ASSERT_TRUE(store.restore({b}));
+        EvalContext ctx;
+        for (unsigned cycle = 1; cycle <= 2; ++cycle) {
+            clock->flush();
+            x->flush();
+            q->flush();
+            for (const auto& sum : {a, b}) {
+                EXPECT_EQ(get_value<double>(sum->eval(ctx)), cycle < seq ? 6. : 16.);
+                EXPECT_EQ(sum->filled(), cycle < seq ? 3U : 4U);
+            }
+        }
+    }
+}
+
+TEST(StatefulNodeBase, AnOpaqueLeafOrAForcedPullCountsAsASample) {
+    auto store = sumSnapshot();
+    EvalContext ctx;
+    auto opaque = RollingSumNode::make("restored", test_nodes::AlwaysFiring::make(2.), 8);
+    ASSERT_TRUE(store.restore({opaque}));
+    EXPECT_EQ(get_value<double>(opaque->eval(ctx)), 8.);
+    auto x = Input<double>::make("x", 2.);
+    auto forced = RollingSumNode::make("restored", x, 8);
+    ASSERT_TRUE(store.restore({forced}));
+    ctx.forceRecompute = true;
+    EXPECT_EQ(get_value<double>(forced->eval(ctx)), 8.);
+}
+
+TEST(StatefulNodeBase, PendingDeliveryBeforeRestoreIsNotLostBehindANewBranch) {
+    auto store = sumSnapshot();
+    for (bool pending : {false, true}) {
+        EvalContext ctx;
+        auto x = Input<double>::make("x", 4.);
+        x->eval(ctx);
+        auto twice = ComputeNode<double, double>::make("twice", {x}, [](double v) { return 2. * v; });
+        auto sum = RollingSumNode::make("restored", twice, 8);
+        if (pending) x->set(5.);
+        ASSERT_TRUE(store.restore({sum}));
+        EXPECT_EQ(get_value<double>(sum->eval(ctx)), pending ? 16. : 6.);
+        EXPECT_EQ(sum->filled(), pending ? 4U : 3U);
+    }
+}
+
+TEST(StatefulNodeBase, AnIdleQueueFlushIsNotASampleEvenWhenItClearsAnOldBatch) {
+    auto store = sumSnapshot();
+    for (bool post : {false, true}) {
+        EvalContext ctx;
+        auto q = dag::async::AsyncQueue<double>::make("queue");
+        q->post(4.);
+        q->flush();
+        q->eval(ctx);
+        auto batch = ComputeNode<double, std::vector<double>>::make(
+            "first", {q}, [](const auto& items) { return items.empty() ? 0. : items.front(); });
+        auto sum = RollingSumNode::make("restored", batch, 8);
+        ASSERT_TRUE(store.restore({sum}));
+        if (post) q->post(10.);
+        q->flush();
+        EXPECT_EQ(get_value<double>(sum->eval(ctx)), post ? 16. : 6.);
+        EXPECT_EQ(sum->filled(), post ? 4U : 3U);
+    }
+}
+
 // Test 1 — eval() accumulates correctly over N ticks
 // ─────────────────────────────────────────────────────────────────────────────
 TEST(StatefulNodeBase, AccumulatesCorrectly) {
@@ -260,6 +414,129 @@ TEST(StatefulNodeBase, EqualityPolicyComparesAgainstTheLastPublishedValue) {
     EXPECT_EQ(seen, (std::vector<double>{0.25, 1.0, 1.75, 2.5}));
     EXPECT_DOUBLE_EQ(get_value<double>(node->eval(ctx)), 2.5)
         << "eval() returns the last published value, not the latest sum (3.0)";
+}
+
+TEST(StatefulNodeBase, AClassCanGiveItsRestoredValueWithoutSampling) {
+    auto old = Input<double>::make("old", 6.);
+    auto saved = SumNode::make("sum", old);
+    EvalContext ctx;
+    saved->eval(ctx);
+    InMemoryStateStore store;
+    store.save({saved});
+    auto fresh = Input<double>::make("fresh", 2.);
+    auto optsIn = TestSum<true>::make("sum", fresh);
+    auto ordinary = SumNode::make("sum", fresh);
+    ASSERT_TRUE(store.restore({optsIn, ordinary}));
+    EXPECT_EQ(get_value<double>(optsIn->eval(ctx)), 6.);
+    EXPECT_EQ(get_value<double>(ordinary->eval(ctx)), 8.);
+    fresh->set(10.);
+    EXPECT_EQ(get_value<double>(optsIn->eval(ctx)), 16.);
+}
+
+TEST(StatefulNodeBase, FailedPublicationAndFailedPullBothPreserveAnEarlierWatch) {
+    auto old = Input<double>::make("old", 6.);
+    auto saved = SumNode::make("sum", old);
+    EvalContext ctx;
+    saved->eval(ctx);
+    InMemoryStateStore store;
+    store.save({saved});
+
+    bool rejectPublish = false;
+    auto policy = std::make_shared<PredicateEqualityPolicy>(
+        [&rejectPublish](const ValuePtr&, const ValuePtr&) {
+            if (rejectPublish) throw std::runtime_error("publish");
+            return false;
+        });
+    bool rejectPull = true;
+    auto fresh = Input<double>::make("fresh", 2.);
+    auto upstream = ComputeNode<double, double>::make("pull", {fresh}, [&rejectPull](double x) {
+        if (rejectPull) throw std::runtime_error("pull");
+        return x;
+    });
+    auto restored = TestSum<true>::make("sum", upstream, policy);
+    ASSERT_TRUE(store.restore({restored}));
+
+    old->set(1.);
+    saved->eval(ctx); // 7 in state, but the rejected publication must leave 6 held
+    store.save({saved});
+    rejectPublish = true;
+    EXPECT_THROW(store.restore({restored}), std::runtime_error);
+    EXPECT_EQ(restored->takeRestoreMark(), RestoreMark::Unfinished);
+    rejectPublish = false;
+    EXPECT_THROW(restored->eval(ctx), std::runtime_error);
+    rejectPull = false;
+    EXPECT_EQ(get_value<double>(restored->eval(ctx)), 6.);
+    fresh->set(10.);
+    EXPECT_EQ(get_value<double>(restored->eval(ctx)), 17.);
+}
+
+namespace {
+class FallibleLeaf final : public NodeBase {
+public:
+    static std::shared_ptr<FallibleLeaf> make() { return std::shared_ptr<FallibleLeaf>(new FallibleLeaf); }
+    ValuePtr heldValue() const override { return value_; }
+    bool givenSince(const ValuePtr& held) const override {
+        if (reject) throw std::runtime_error("cannot say");
+        return value_ != held;
+    }
+    ValuePtr eval(EvalContext&) override {
+        markClean();
+        return value_;
+    }
+    void set(double x) {
+        value_ = make_value(x);
+        invalidate();
+    }
+    NodeKind kind() const override { return NodeKind::Input; }
+    std::string name() const override { return "leaf"; }
+    std::vector<NodePtr> inputs() const override { return {}; }
+    bool reject = false;
+private:
+    FallibleLeaf() = default;
+    void propagate(Dirtiness incoming) override {
+        if (reject) throw std::runtime_error("consumer refuses invalidation");
+        NodeBase::propagate(incoming);
+    }
+    ValuePtr value_ = make_value(2.);
+};
+}
+
+TEST(StatefulNodeBase, AFailedSourceQueryKeepsWatchingUntilAnInputIsGiven) {
+    auto store = sumSnapshot();
+    for (bool give : {true, false}) {
+        auto source = FallibleLeaf::make();
+        auto sum = RollingSumNode::make("restored", source, 8);
+        ASSERT_TRUE(store.restore({sum}));
+        EvalContext ctx;
+        source->reject = true;
+        EXPECT_THROW(sum->eval(ctx), std::runtime_error);
+        source->reject = false;
+        if (give) source->set(10.);
+        EXPECT_EQ(get_value<double>(sum->eval(ctx)), give ? 16. : 6.);
+    }
+}
+
+TEST(StatefulNodeBase, AConsumerThrowAfterPublicationEndsTheOldWatch) {
+    auto old = Input<double>::make("old", 6.);
+    auto saved = SumNode::make("sum", old);
+    EvalContext ctx;
+    saved->eval(ctx);
+    InMemoryStateStore store;
+    store.save({saved});
+    auto source = Input<double>::make("new", 2.);
+    auto sum = TestSum<true>::make("sum", source);
+    ASSERT_TRUE(store.restore({sum}));
+    auto consumer = FallibleLeaf::make();
+    sum->addDownstream(consumer);
+    old->set(1.);
+    saved->eval(ctx);
+    store.save({saved});
+    consumer->reject = true;
+    EXPECT_THROW(store.restore({sum}), std::runtime_error);
+    EXPECT_EQ(sum->takeRestoreMark(), RestoreMark::Finished);
+    consumer->reject = false;
+    source->set(10.);
+    EXPECT_EQ(get_value<double>(sum->eval(ctx)), 17.);
 }
 
 int main(int argc, char **argv) {

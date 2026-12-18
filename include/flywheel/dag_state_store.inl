@@ -17,13 +17,66 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <ctime>
 #include <fstream>
 #include <limits>
 #include <stdexcept>
 #include <utility>
+#include <unordered_set>
 
 namespace dag {
+
+inline RestoreSources::ListPtr RestoreSources::behind(const NodePtr& node) {
+    const auto [it, fresh] = visited_.try_emplace(node.get());
+    if (!fresh) return it->second;
+    // References into the map survive rehash as the walk visits more nodes.
+    auto& result = it->second;
+    const auto inputs = node->inputs();
+    if (inputs.empty()) {
+        if (auto leaf = std::dynamic_pointer_cast<const NodeBase>(node)) {
+            if (auto held = leaf->heldValue()) {
+                auto list = std::make_shared<List>();
+                list->emplace_back(std::move(leaf), std::move(held));
+                result = std::move(list);
+            }
+        }
+        return result;
+    }
+
+    ListPtr first;
+    std::shared_ptr<List> merged;
+    std::unordered_set<const NodeBase*> seen;
+    for (const auto& input : inputs) {
+        auto list = behind(input);
+        if (!list) return nullptr;
+        if (!first) { first = list; continue; }
+        if (first == list) continue;
+        if (!merged) {
+            merged = std::make_shared<List>(*first);
+            for (const auto& entry : *first) seen.insert(entry.first.get());
+        }
+        for (const auto& entry : *list) {
+            if (seen.insert(entry.first.get()).second) merged->push_back(entry);
+        }
+    }
+    result = merged ? ListPtr(std::move(merged)) : std::move(first);
+    return result;
+}
+
+inline bool RestoreSources::givenSince(const ListPtr& list) {
+    if (!list) return true;
+    for (const auto& [source, held] : *list) {
+        if (source->givenSince(held)) return true;
+    }
+    return false;
+}
+
+inline void finishRestore(const std::vector<StatefulNodePtr>& nodes) {
+    RestoreSources sources;
+    for (const auto& node : nodes) node->publishRestored();
+    for (const auto& node : nodes) node->settleRestored(sources);
+}
 
 // =============================================================================
 // INodeState::Value — as<T>() explicit specialisations
@@ -95,6 +148,11 @@ inline std::vector<double> InMemoryStateStore::MapValue::asVecDouble() const {
 inline InMemoryStateStore::MapNodeState::MapNodeState(std::string place)
     : place_(std::move(place)) {}
 
+inline bool InMemoryStateStore::MapNodeState::contains(std::string_view key) const {
+    const auto it = values_.find(std::string(key));
+    return it != values_.end() && it->second.hasValue();
+}
+
 inline INodeState::Value&
 InMemoryStateStore::MapNodeState::operator[](std::string_view key) {
     auto skey = std::string(key);
@@ -150,6 +208,8 @@ inline bool InMemoryStateStore::restore(
     const std::vector<std::shared_ptr<IStatefulNode>>& nodes)
 {
     if (!hasSaved_) return false;
+    std::vector<StatefulNodePtr> restored;
+    restored.reserve(nodes.size());
     for (auto& sn : nodes) {
         auto* n = dynamic_cast<const INode*>(sn.get());
         if (!n)
@@ -161,7 +221,9 @@ inline bool InMemoryStateStore::restore(
             continue;
         }
         sn->restoreState(it->second);
+        restored.push_back(sn);
     }
+    finishRestore(restored);
     return true;
 }
 
@@ -264,8 +326,8 @@ private:
 // moved because the values it owns refer to that place.
 class JsonNodeState : public INodeState {
 public:
-    JsonNodeState(nlohmann::json& obj, std::string place)
-        : obj_(obj), place_(std::move(place)) {
+    JsonNodeState(nlohmann::json& obj, std::string place, bool complete = false)
+        : obj_(obj), place_(std::move(place)), complete_(complete) {
         if (!obj_.is_object())
             throw std::runtime_error("INodeState: " + place_ + " holds "
                                      + describeJsonValue(obj_) + ", where an object is read");
@@ -275,6 +337,9 @@ public:
     JsonNodeState& operator=(const JsonNodeState&) = delete;
     JsonNodeState(JsonNodeState&&) = delete;
     JsonNodeState& operator=(JsonNodeState&&) = delete;
+
+    bool contains(std::string_view key) const override { return obj_.contains(key); }
+    bool holdsEveryKey() const override { return complete_; }
 
     INodeState::Value& operator[](std::string_view key) override {
         return getOrCreate(std::string(key));
@@ -300,7 +365,7 @@ private:
     JsonNodeState& child(const std::string& key) const {
         auto& ptr = subs_[key];
         if (!ptr)
-            ptr = std::make_unique<JsonNodeState>(obj_.at(key), place_ + ", sub-bag '" + key + "'");
+            ptr = std::make_unique<JsonNodeState>(obj_.at(key), place_ + ", sub-bag '" + key + "'", complete_);
         return *ptr;
     }
 
@@ -313,6 +378,7 @@ private:
 
     nlohmann::json& obj_;
     std::string place_;
+    bool complete_;
     mutable std::unordered_map<std::string, std::unique_ptr<JsonValue>>     proxies_;
     mutable std::unordered_map<std::string, std::unique_ptr<JsonNodeState>> subs_;
 };
@@ -332,6 +398,7 @@ inline void JsonFileStateStore::save(
     // ── Build JSON envelope ────────────────────────────────────────────────────
     nlohmann::json envelope;
     envelope["version"] = 1;
+    envelope["revision"] = 1;
 
     // UTC timestamp (seconds precision is enough)
     auto now      = std::chrono::system_clock::now();
@@ -349,7 +416,7 @@ inline void JsonFileStateStore::save(
                 "JsonFileStateStore::save: IStatefulNode is not an INode");
         nlohmann::json nodeObj = nlohmann::json::object();
         const auto name = n->name();
-        detail::JsonNodeState state(nodeObj, "node '" + name + "'");
+        detail::JsonNodeState state(nodeObj, "node '" + name + "'", true);
         sn->saveState(state);
         nodesJson[name] = std::move(nodeObj);
     }
@@ -408,6 +475,17 @@ inline bool JsonFileStateStore::restore(
             "JsonFileStateStore: unsupported snapshot version "
             + std::to_string(version) + " in '" + file_.string() + "'");
 
+    const auto revision = envelope.find("revision");
+    const bool complete = revision != envelope.end();
+    if (complete) {
+        // The parser represents a positive integer token as unsigned. Larger
+        // than uint64_t or written with a fraction/exponent, it is a float.
+        if (!revision->is_number_unsigned() || *revision == 0 ||
+            !std::in_range<std::int64_t>(revision->get<nlohmann::json::number_unsigned_t>()))
+            throw std::runtime_error(
+                "JsonFileStateStore: invalid 'revision' field in '" + file_.string() + "'");
+    }
+
     if (!envelope.contains("nodes") || !envelope["nodes"].is_object())
         throw std::runtime_error(
             "JsonFileStateStore: missing 'nodes' object in '" + file_.string() + "'");
@@ -415,7 +493,8 @@ inline bool JsonFileStateStore::restore(
     auto& nodesJson = envelope["nodes"];
 
     // ── Restore ────────────────────────────────────────────────────────────────
-    int restored = 0;
+    std::vector<StatefulNodePtr> restored;
+    restored.reserve(nodes.size());
     for (auto& sn : nodes) {
         auto* n = dynamic_cast<const INode*>(sn.get());
         if (!n)
@@ -428,13 +507,14 @@ inline bool JsonFileStateStore::restore(
                          name);
             continue;
         }
-        detail::JsonNodeState state(*it, "node '" + name + "'");
+        detail::JsonNodeState state(*it, "node '" + name + "'", complete);
         sn->restoreState(state);
-        ++restored;
+        restored.push_back(sn);
     }
 
+    finishRestore(restored);
     spdlog::info("JsonFileStateStore: restored {}/{} nodes from '{}'",
-                 restored, nodes.size(), file_.string());
+                 restored.size(), nodes.size(), file_.string());
     return true;
 }
 

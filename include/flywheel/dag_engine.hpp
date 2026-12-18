@@ -48,9 +48,9 @@
 //   output stays due until a cycle reaches it, so a node or a callback that
 //   throws out of a cycle leaves the outputs the cycle did not reach to the
 //   next cycle.  A new output starts due, so the first cycle after it is
-//   registered delivers the value its node holds then.  A registration, step()
-//   or run() made inside a cycle, from a callback, a node's eval() or a source's
-//   flush(), throws (addOutput(), step()).
+//   registered delivers the value its node holds then. A registration, restore,
+//   step() or run() made inside a cycle, from a callback, a node's eval() or a
+//   source's flush(), throws.
 //
 // Flush list
 //   A cycle flushes from a list the engine builds out of the sources and groups
@@ -304,7 +304,14 @@ public:
 
     /// Restore the stateful nodes that discoverStatefulNodes() finds.
     /// Returns the result of IStateStore::restore() (false = cold start / no
-    /// saved state), and false without a store.
+    /// saved state), and false without a store. A restored node holds the value
+    /// its state gives until another sample reaches it (a pending sample counts).
+    /// If the store left any node unfinished, finish every node it restored in
+    /// one pass of publication, then one of settling. Marks from previous failed
+    /// restores do not count. Outside an Engine a store calls finishRestore itself.
+    /// Every output is then due; the next cycle delivers a changed value even if
+    /// its restored node is already clean. Call between cycles on the eval thread:
+    /// it throws inside a cycle, but does not guard concurrent calls (flywheel-dag#107).
     bool restoreState();
 
     /// Walk the live DAG from every registered output (via INode::inputs(),
@@ -388,10 +395,10 @@ private:
     // True from the count at the top of cycle() to the count in its guard, a throw included
     // (cycles_ and timedCycles_). Ask it on the thread that runs cycles: timedCycles_ is a plain
     // field that thread writes. cycle() asks it of a step() or run(), refuseInCycle() of a
-    // registration.
+    // registration or restore.
     bool cycleInFlight() const;
 
-    // Throws if a cycle is in flight. install(), addOutput() and addFeedback() call it before they
+    // Throws if a cycle is in flight. install(), addOutput(), addFeedback() and restoreState() call it before they
     // change anything.
     void refuseInCycle(std::string_view call) const;
 

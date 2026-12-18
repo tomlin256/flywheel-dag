@@ -461,6 +461,11 @@ public:
     /// The engine's pre-eval dirty snapshot reads it.
     bool dirty() const override { return state_ != Dirtiness::Clean; }
 
+    /// A leaf can identify deliveries without evaluating. Null means it cannot
+    /// say, or already has a delivery waiting: the next pull counts as a sample.
+    virtual ValuePtr heldValue() const { return nullptr; }
+    virtual bool givenSince(const ValuePtr& held) const { return heldValue() != held; }
+
     /// Which of the two invalidation behaviours this node was built with.
     InvalidationMode invalidationMode() const noexcept { return mode_; }
 
@@ -614,7 +619,31 @@ protected:
     /// A node that pulls nothing calls this when it is up to date again: a
     /// source, or a tweaked node returning its frozen value. A node that pulls
     /// calls endEval() instead.
-    void markClean() noexcept { state_ = Dirtiness::Clean; }
+    void markClean() noexcept { state_ = Dirtiness::Clean; unpulled_ = false; }
+
+    /// Only sources use this: once pulled, they become dirty only on delivery.
+    bool heldUnpulled() const noexcept { return !unpulled_ && dirty(); }
+
+    // A compute node without inputs gets samples from its caller. Ignore its
+    // first evaluation; thereafter count dirty pulls (even of the same value)
+    // and forced clean pulls that actually publish.
+    template<std::size_t Arity> void countEval() noexcept {
+        if constexpr (Arity == 0) evalCount_ += state_ != Dirtiness::Clean;
+    }
+    template<std::size_t Arity> void countForcedChange() noexcept {
+        if constexpr (Arity == 0) evalCount_ += state_ == Dirtiness::Clean;
+    }
+    template<std::size_t Arity> ValuePtr heldCount() const {
+        if constexpr (Arity == 0) {
+            if (!evalCount_ || !dirty()) return make_value(evalCount_);
+        }
+        return nullptr;
+    }
+    bool countedSince(const ValuePtr& held) const {
+        const auto count = get_value<std::uint32_t>(held);
+        if (count != 0) return dirty() || evalCount_ != count;
+        return evalCount_ > 1 || (evalCount_ == 1 && dirty());
+    }
     /// Mark self dirty WITHOUT cascading — for sources staging a new value and
     /// for tweak() publishing a frozen one. Both cascade separately via
     /// notifyDownstream().
@@ -634,10 +663,12 @@ private:
     [[gnu::cold, gnu::noinline]] void stayDirty() { cascadeMaybe(); }
 
     Dirtiness state_ = Dirtiness::Dirty;
+    bool unpulled_ = true;
     /// const: chosen once, at construction, by the code that wrote the functor.
     const InvalidationMode mode_;
     /// A "maybe" reached this node since its last beginEval().
     bool heardMaybe_ = false;
+    std::uint32_t evalCount_ = 0;
     std::vector<std::weak_ptr<INode>> downstream_;
 };
 // ─────────────────────────────────────────────────────────────────────────────
@@ -673,6 +704,7 @@ public:
     std::string name() const override;
     std::vector<NodePtr> inputs() const override;
     NodeKind kind() const override { return NodeKind::Input; }
+    ValuePtr heldValue() const override { return heldUnpulled() ? nullptr : value_; }
 
 private:
     Input(std::string n, T initial, EqualityPolicyPtr eq);
@@ -695,6 +727,8 @@ using InputPtr = std::shared_ptr<Input<T>>;
 template<typename Out, typename... Ins>
 class ComputeNode : public NodeBase, public std::enable_shared_from_this<ComputeNode<Out, Ins...>> {
 public:
+    ValuePtr heldValue() const override { return heldCount<sizeof...(Ins)>(); }
+    bool givenSince(const ValuePtr& held) const override { return countedSince(held); }
     using Fn = std::function<Out(const Ins&...)>;
     using InputTuple = std::tuple<std::conditional_t<true, NodePtr, Ins>...>;
 
@@ -790,6 +824,8 @@ class InPlaceComputeNode
     : public NodeBase,
       public std::enable_shared_from_this<InPlaceComputeNode<Out, Ins...>> {
 public:
+    ValuePtr heldValue() const override { return heldCount<sizeof...(Ins)>(); }
+    bool givenSince(const ValuePtr& held) const override { return countedSince(held); }
     /// Writes this cycle's value into `out`. See the contract above: `out` holds
     /// the previous cycle's value on entry.
     using Fn = std::function<void(Out& out, const Ins&...)>;
@@ -992,6 +1028,8 @@ class TweakableComputeNode
     , public std::enable_shared_from_this<TweakableComputeNode<Out, Ins...>>
 {
 public:
+    ValuePtr heldValue() const override { return heldCount<sizeof...(Ins)>(); }
+    bool givenSince(const ValuePtr& held) const override { return countedSince(held); }
     using Fn = std::function<Out(const Ins&...)>;
     using InputTuple = std::tuple<std::conditional_t<true, NodePtr, Ins>...>;
 

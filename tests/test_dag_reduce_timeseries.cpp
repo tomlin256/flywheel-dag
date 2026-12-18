@@ -178,6 +178,44 @@ struct Chain {
 // Each node's last update, at another sample
 // ─────────────────────────────────────────────────────────────────────────────
 
+TEST(ReductionTimeseries, ARestoredNodeIsAConstantUntilItTakesASample) {
+    const std::array<Make, 8> makers{
+        makeEwma, makeMean, makeSum, makeScore, makeGate,
+        [](const NodePtr& up) -> NodePtr { return ts::DelayNode<double>::make("delay", up, 0); },
+        [](const NodePtr& up) -> NodePtr { return ts::DeltaNode<double>::make("delta", up); },
+        [](const NodePtr& up) -> NodePtr { return ts::RateLimiterNode<double>::make("limit", up, 1.0); }};
+    for (const Make make : makers) {
+        Fed twin(make), restored(make);
+        SCOPED_TRACE(twin.node->name());
+        for (const double v : {2.0, 3.0, 7.0}) twin.feed(v);
+        InMemoryStateStore store;
+        store.save({std::dynamic_pointer_cast<IStatefulNode>(twin.node)});
+        ASSERT_TRUE(store.restore({std::dynamic_pointer_cast<IStatefulNode>(restored.node)}));
+
+        auto base = std::dynamic_pointer_cast<NodeBase>(restored.node);
+        std::array<ReduceReads::Use, 1> use{};
+        ReduceReads reads(use);
+        base->reduceReads(restored.ctx, reads);
+        EXPECT_EQ(use[0], ReduceReads::Use::Unread);
+        aad::Partials out;
+        ASSERT_TRUE(base->partials(restored.ctx, out));
+        EXPECT_TRUE(out.entries().empty());
+        EXPECT_EQ(restored.value(), twin.value());
+        EXPECT_EQ(aad::adjoints(restored.node, {restored.x})[0], 0.0);
+        Reduction held = reduce(restored.node, {restored.x});
+        EXPECT_EQ(held.size(), 0u);
+        EXPECT_EQ(held({-33.0}), twin.value());
+
+        EXPECT_EQ(restored.feed(12.0), twin.feed(12.0));
+        EXPECT_EQ(aad::adjoints(restored.node, {restored.x}), aad::adjoints(twin.node, {twin.x}));
+        if (base->reduceStep()) {
+            Reduction actual = reduce(restored.node, {restored.x});
+            Reduction expected = reduce(twin.node, {twin.x});
+            EXPECT_EQ(actual({-33.0}), expected({-33.0}));
+        }
+    }
+}
+
 // The first sample is taken whole, so the function is the identity there, to
 // the bit. After it, the sample is blended in with weight α.
 TEST(ReductionTimeseries, AnEwmaAppliesItsLastUpdateToAnotherSample) {

@@ -22,6 +22,7 @@
 #include "flywheel/dag_engine.hpp"
 #include "flywheel/dag_state_store.hpp"
 #include "flywheel/dag_timeseries.hpp"
+#include "stateful_node_rows.hpp"
 
 using namespace dag;
 using namespace dag::ts;
@@ -36,6 +37,154 @@ double get_value(const std::shared_ptr<Node>& n) {
 // ─────────────────────────────────────────────────────────────────────────────
 // TimeSeries Tests
 // ─────────────────────────────────────────────────────────────────────────────
+
+namespace {
+using Snapshot = nlohmann::json;
+
+Snapshot snapshotOf(const StatefulNodePtr& node) {
+    Snapshot json = Snapshot::object();
+    dag::detail::JsonNodeState state(json, "node 'n'");
+    node->saveState(state);
+    return json;
+}
+
+void readSnapshot(const StatefulNodePtr& node, Snapshot json, bool complete) {
+    dag::detail::JsonNodeState state(json, "node 'n'", complete);
+    node->restoreState(state);
+}
+}
+
+TEST(TimeSeriesTests, AStandInIsNotSavedAsAValueBeforeTheNextSample) {
+    for (const auto& row : stateful_node_rows::everyStatefulNode()) {
+        const char* key = nullptr;
+        if (row.name == "DeltaNode<double>") key = "delta";
+        else if (row.name == "DelayNode<double>") key = "delayed";
+        else if (row.name == "LatchedDebounceNode") key = "edge";
+        else continue;
+        SCOPED_TRACE(row.name);
+        auto source = row.make("n", 1);
+        for (int k = 1; k <= 3; ++k) source.push(k);
+        auto legacy = snapshotOf(source.node);
+        ASSERT_EQ(legacy.erase(key), 1u);
+        auto standIn = legacy;
+        standIn["standIn"] = true;
+
+        for (bool fresh : {false, true}) {
+            auto node = row.make("n", 1);
+            ValuePtr before;
+            if (!fresh) {
+                for (int k = 1; k <= 5; ++k) before = node.push(k);
+            }
+            for (bool complete : {false, true}) {
+                readSnapshot(node.node, complete ? standIn : legacy, complete);
+                EXPECT_EQ(snapshotOf(node.node), standIn);
+                finishRestore({node.node});
+                EvalContext ctx;
+                const ValuePtr held = std::dynamic_pointer_cast<INode>(node.node)->eval(ctx);
+                if (before) {
+                    EXPECT_EQ(held, before);
+                } else if (row.name == "LatchedDebounceNode") {
+                    EXPECT_FALSE(get_value<std::optional<bool>>(held).has_value());
+                } else {
+                    EXPECT_EQ(get_value<double>(held), 0.0);
+                }
+                EXPECT_EQ(snapshotOf(node.node), standIn);
+            }
+            node.push(4);
+            const auto next = snapshotOf(node.node);
+            EXPECT_TRUE(next.contains(key));
+            EXPECT_FALSE(next.contains("standIn"));
+
+            for (bool complete : {false, true}) {
+                auto both = standIn;
+                both[key] = row.name == "LatchedDebounceNode" ? Snapshot(false) : Snapshot(99.0);
+                try {
+                    readSnapshot(node.node, both, complete);
+                    FAIL() << "accepted standIn beside " << key;
+                } catch (const std::runtime_error& e) {
+                    EXPECT_TRUE(std::string_view(e.what()).contains("both 'standIn' and '" + std::string(key) + "'"));
+                }
+                EXPECT_EQ(snapshotOf(node.node), next);
+                auto bad = standIn;
+                bad["standIn"] = 1;
+                EXPECT_THROW(readSnapshot(node.node, bad, complete), std::runtime_error);
+                EXPECT_EQ(snapshotOf(node.node), next);
+            }
+        }
+    }
+}
+
+TEST(TimeSeriesTests, NonfiniteDeltaAndDelayedValuesSaveAStandIn) {
+    EvalContext ctx;
+    for (const double sign : {-1.0, 1.0}) {
+        const double max = std::numeric_limits<double>::max() * sign;
+        auto input = Input<double>::make("x", -max);
+        auto delta = DeltaNode<double>::make("n", input);
+        delta->eval(ctx);
+        input->set(max);
+        ASSERT_TRUE(std::isinf(get_value<double>(delta->eval(ctx))));
+        const auto bag = snapshotOf(delta);
+        EXPECT_EQ(bag.at("standIn"), true);
+        EXPECT_FALSE(bag.contains("delta"));
+    }
+    for (const double x : {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+        auto input = Input<double>::make("x", x);
+        auto delay = DelayNode<double>::make("n", input, 1);
+        delay->eval(ctx);
+        input->set(2.0);
+        ASSERT_FALSE(std::isfinite(get_value<double>(delay->eval(ctx))));
+        const auto bag = snapshotOf(delay);
+        EXPECT_EQ(bag.at("standIn"), true);
+        EXPECT_FALSE(bag.contains("delayed"));
+    }
+}
+
+TEST(TimeSeriesTests, OnlyASnapshotWithoutASampledKeyDefaultsToSampled) {
+    EvalContext ctx;
+    for (const auto& row : stateful_node_rows::everyStatefulNode()) {
+        if (row.name != "ThresholdNode" && row.name != "DebounceCountNode" && row.name != "LatchedDebounceNode")
+            continue;
+        SCOPED_TRACE(row.name);
+        auto original = row.make("n", 1);
+        auto unsampled = snapshotOf(original.node);
+        ASSERT_EQ(unsampled.at("sampled"), false);
+        auto legacy = unsampled;
+        legacy.erase("sampled");
+        auto node = row.make("n", 1);
+        node.push(10);
+        readSnapshot(node.node, unsampled, true);
+        EXPECT_EQ(snapshotOf(node.node), unsampled);
+        finishRestore({node.node});
+        EXPECT_EQ(snapshotOf(node.node), unsampled);
+        EXPECT_TRUE(node.same(node.push(11), original.push(11)));
+
+        readSnapshot(node.node, legacy, false);
+        finishRestore({node.node});
+        const auto held = std::dynamic_pointer_cast<INode>(node.node)->eval(ctx);
+        if (row.name != "LatchedDebounceNode") {
+            EXPECT_FALSE(get_value<bool>(held));
+        }
+        EXPECT_EQ(snapshotOf(node.node).at("sampled"), true);
+    }
+}
+
+TEST(TimeSeriesTests, AZScoreNodeGivesTheStatsItSharesTheirRestoredValue) {
+    auto x = Input<double>::make("x", 1.0);
+    auto original = ZScoreNode::make("z", x, 4);
+    EvalContext ctx;
+    for (const double sample : {1.0, 2.0, 9.0}) {
+        x->set(sample);
+        original->eval(ctx);
+    }
+    InMemoryStateStore store;
+    store.save({original});
+    auto y = Input<double>::make("y", 0.0);
+    auto stats = RollingStats::make("shared", y, 4);
+    auto restored = ZScoreNode::make("z", y, stats);
+    ASSERT_TRUE(store.restore({restored}));
+    EXPECT_EQ(get_value<double>(stats->eval(ctx)), 4.0);
+    EXPECT_EQ(stats->count(), 3u);
+}
 
 // RollingStats + ZScore — detect anomalies in ramp + spike
 // ─────────────────────────────────────────────────────────────────────────────

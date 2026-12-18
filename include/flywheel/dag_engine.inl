@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <spdlog/spdlog.h>
 
 #include "dag_thread_fence.hpp"
@@ -165,8 +166,24 @@ inline void Engine::saveState() const {
 }
 
 inline bool Engine::restoreState() {
+    refuseInCycle("restoreState");
     if (!store_) return false;
-    return store_->restore(discoverStatefulNodes());
+    auto nodes = discoverStatefulNodes();
+    // A previous restore may have thrown or returned false. Only marks made
+    // during this call belong to this snapshot.
+    for (const auto& node : nodes) node->takeRestoreMark();
+    if (!store_->restore(nodes)) return false;
+    bool unfinished = false;
+    std::erase_if(nodes, [&](const auto& node) {
+        const auto mark = node->takeRestoreMark();
+        if (mark == RestoreMark::Unfinished) unfinished = true;
+        return mark == RestoreMark::None;
+    });
+    // A store may have settled some nodes before it published their inputs.
+    // Settle them again with all the values in place.
+    if (unfinished) finishRestore(nodes);
+    std::fill(due_.begin(), due_.end(), true);
+    return true;
 }
 
 inline Engine::StatefulList Engine::walkStatefulNodes() const {
