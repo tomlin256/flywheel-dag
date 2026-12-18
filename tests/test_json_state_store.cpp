@@ -391,7 +391,7 @@ TEST(JsonStoreTests, RollingStatsSaveRestoreRoundTrip) {
     auto inp   = Input<double>::make("x", 0.0);
     auto stats = RollingStats::make("stats", inp, 5);
     EvalContext ctx;
-    for (double v : {10.0, 11.0, 12.0, 13.0, 14.0}) {
+    for (double v : {10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0}) {
         inp->set(v); stats->eval(ctx);
     }
 
@@ -405,17 +405,13 @@ TEST(JsonStoreTests, RollingStatsSaveRestoreRoundTrip) {
 
     inp->set(15.0);  stats->eval(ctx);
     inp2->set(15.0); stats2->eval(ctx);
-    EXPECT_NEAR(stats->mean(),   stats2->mean(),   1e-9);
-    EXPECT_NEAR(stats->stddev(), stats2->stddev(), 1e-9);
+    EXPECT_EQ(stats->mean(),   stats2->mean());
+    EXPECT_EQ(stats->stddev(), stats2->stddev());
 }
 
-// A RollingStats snapshot holds the samples and the stats, and not the front and
-// back the node splits its window into: restoreState() puts every sample in the
-// back, with the snapshot's stats. The stats restore as saved and are read until
-// the node next takes a sample. A full window flips at that sample, which builds
-// the front from the samples and empties the back, so from then on the stats are
-// the window's. This snapshot, written by hand, holds a window of 100 zeros with
-// a mean and an M2 that are not 0.
+// A legacy RollingStats snapshot has no front size, so restoreState() puts every
+// sample in the back with the snapshot's stats. This snapshot, written by hand,
+// holds a window of 100 zeros with a mean and an M2 that are not 0.
 TEST(JsonStoreTests, RollingStatsRestoresASnapshotWithoutTheFrontAndBack) {
     TempDir tmp;
     auto snapFile = tmp.file("snap.json");
@@ -474,9 +470,8 @@ TEST(JsonStoreTests, RollingStatsRestoredBeforeItsWindowFillsContinuesItsStats) 
     }
 }
 
-// A RollingStats snapshot holds six keys and no others, so a snapshot any
-// version since v1.4.0 saves restores in any other.
-TEST(JsonStoreTests, RollingStatsSnapshotHoldsItsSixKeys) {
+// A RollingStats snapshot holds seven keys and no others.
+TEST(JsonStoreTests, RollingStatsSnapshotHoldsItsSevenKeys) {
     TempDir tmp;
     auto snapFile = tmp.file("snap.json");
 
@@ -490,7 +485,24 @@ TEST(JsonStoreTests, RollingStatsSnapshotHoldsItsSixKeys) {
     const nlohmann::json snapshot = nlohmann::json::parse(in);
     std::set<std::string> keys;
     for (const auto& [key, value] : snapshot.at("nodes").at("stats").items()) keys.insert(key);
-    EXPECT_EQ(keys, (std::set<std::string>{"buf", "mean", "M2", "prevMean", "prevStddev", "count"}));
+    EXPECT_EQ(keys, (std::set<std::string>{
+        "buf", "mean", "M2", "prevMean", "prevStddev", "count", "frontSize"}));
+}
+
+TEST(JsonStoreTests, RollingStatsRefusesAFrontLargerThanItsSamples) {
+    TempDir tmp;
+    const auto path = tmp.file("snap.json");
+    {
+        std::ofstream out(path);
+        out << R"({"version": 1, "saved_at": "2026-12-18T00:00:00Z", "nodes": {"stats": )"
+            << R"({"buf": [1.0, 2.0], "mean": 1.5, "M2": 0.5, "prevMean": 1.0, )"
+            << R"("prevStddev": 1.0, "count": 2, "frontSize": 3}}})";
+    }
+
+    auto inp   = Input<double>::make("x", 0.0);
+    auto stats = RollingStats::make("stats", inp, 4);
+    EXPECT_THROW(JsonFileStateStore(path).restore({stats}), std::runtime_error);
+    EXPECT_EQ(stats->count(), 0u);
 }
 
 // A RollingSumNode snapshot whose sum carries the rounding of samples that have
@@ -650,7 +662,7 @@ void expectRefusedAlone(const StatefulNodePtr& node, nlohmann::json state, bool 
 } // namespace
 
 template<typename Make>
-static void checkMissingKeys(Make make) {
+static void checkMissingKeys(Make make, std::set<std::string> optionalKeys = {}) {
     TempDir tmp;
     const auto path = tmp.file("snap.json");
     auto input = Input<double>::make("x", 0.0);
@@ -659,6 +671,7 @@ static void checkMissingKeys(Make make) {
     for (const double x : {6.0, 7.0, 8.0, 1000.0}) { input->set(x); saved->eval(ctx); }
     const auto state = snapshot(path, saved);
     for (const auto& key : state.items()) {
+        if (optionalKeys.contains(key.key())) continue;
         SCOPED_TRACE(key.key());
         auto damaged = state;
         damaged.erase(key.key());
@@ -691,7 +704,7 @@ static void checkMissingKeys(Make make) {
 }
 
 TEST(JsonStoreTests, RollingStatsRefusesASnapshotThatLacksAKey) {
-    checkMissingKeys([](const auto& in) { return RollingStats::make("node", in, 4); });
+    checkMissingKeys([](const auto& in) { return RollingStats::make("node", in, 4); }, {"frontSize"});
 }
 
 TEST(JsonStoreTests, DelayNodeRefusesASnapshotThatLacksAKey) {
@@ -856,6 +869,12 @@ TEST(JsonStoreTests, EveryStatefulNodeRefusesASnapshotThatLacksAKey) {
             for (const auto& key : keysOf(state)) {
                 auto incomplete = state;
                 incomplete.at(key.parent_pointer()).erase(key.back());
+                if (key.back() == "frontSize") {
+                    auto legacy = incomplete;
+                    legacy.at(key.parent_pointer())[key.back()] = 0;
+                    expectRestores(path, row, incomplete, legacy, false);
+                    continue;
+                }
                 expectRefused(path, row, incomplete, key);
                 // Older snapshots need neither the sampled bit nor the held
                 // value, but all state keys they used to write remain required.
