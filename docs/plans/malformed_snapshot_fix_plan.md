@@ -1,6 +1,6 @@
 # A Malformed Snapshot Is Refused Before the Restore Changes Anything
 
-**Status: Proposed.** D1 to D7 below are my defaults, each one a place to edit before approving.
+**Status: Implemented.** D1 to D7 were adopted. See Outcome for validation and its limits.
 
 Closes [flywheel-dag#99](https://github.com/tomlin256/flywheel-dag/issues/99).
 
@@ -614,13 +614,21 @@ Commit: `docs: record the outcome`.
 - **Assumptions:** flywheel-dag#88 and flywheel-dag#98 have landed as their plans say;
   `build/relwithdebinfo-macos-arm64` is configured and current, with clang-tidy on; `ubuntu-dev` is up.
 
-## Progress
+## Outcome
 
-| Step | Status | Notes |
-|---|---|---|
-| 0 — Approval | Proposed | |
-| 1 — Every key read first, every absent key named with its node, and a node's greatest value taken back | | |
-| 2 — The stores check a value's type, and an integral node its values | | |
-| 3 — `RollingMinMaxNode` refuses a deque it could not have saved, and `RollingStats` a count | | |
-| 4 — The comments | | |
-| 5 — Close | | |
+`482def1` implements Steps 1 to 4 together, on the landed window fixes. The 12 new tests cover
+both stores. The shared rows exercise all 14 stateful classes and the four integral variants;
+removing a row made the coverage check fail by name. Review also identified a non-object JSON
+sub-bag: opening it now reports the bag's path instead of blaming a missing key inside it.
+The guarantee is per node, not per store: flywheel-dag#100 still covers a later node refusing
+after an earlier node has restored.
+
+On macOS arm64 all 146 CTest tests passed, including clang-tidy. The three state-store and engine
+state suites passed under AddressSanitizer and UndefinedBehaviorSanitizer, and the benchmark
+invariants matched. Configuration used the CI flags; CMake emitted two non-target-directive
+warnings in the fetched GoogleTest sources.
+
+The unmodified JSON suite passed in isolation and caught 15 selected changes to read order,
+integral endpoints, count notation, and diagnostic names and paths. The prototype's complete
+red-first and mutation matrices were not rerun. No Linux build was run locally; Linux validation
+is left to CI.
