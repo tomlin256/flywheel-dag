@@ -1,6 +1,6 @@
 # A Windowed Node Refuses a Snapshot of a Larger Window, Before It Changes Anything
 
-**Status: Proposed.** D1 to D3 below are my defaults, each one a place to edit before approving.
+**Status: Implemented.** D1 to D3 were accepted as proposed.
 
 Closes [flywheel-dag#88](https://github.com/tomlin256/flywheel-dag/issues/88).
 
@@ -253,11 +253,18 @@ Commit: `docs: record the outcome`.
   today: D2 drops only what lies before the window.
 - **Assumptions:** `build/relwithdebinfo-macos-arm64` is configured and current, with clang-tidy on; `ubuntu-dev` is up.
 
-## Progress
+## Outcome
 
-| Step | Status | Notes |
-|---|---|---|
-| 0 — Approval | Proposed | |
-| 1 — The fix, tests first | | |
-| 2 — The comments | | |
-| 3 — Close | | |
+`dd76a47` implements D1 to D3 without changing the snapshot format or push paths.
+`66805b1` documents the restore contracts; `736a44c` addresses a clang-tidy finding in a test.
+
+All nine new tests failed on the original headers, with all 45 existing tests in the two suites passing.
+All 54 passed after the fix. The min/max test compared the saved deques at restore and followed each of
+the 81 cases for 50 more samples. The mutation control passed and all 15 mutations were caught. The
+failure sets matched the table except that the full-window `>=` mutations for `RollingStats` and
+`DelayNode` also failed their respective missing-key tests: those fixtures save a full window.
+
+On macOS arm64, all 145 CTest tests passed with the strict flags and clang-tidy 23.1.7 enabled;
+`bench_hot_path --invariants` matched the checked-in file. With `ubuntu-dev` unavailable, an Ubuntu 24.04
+arm64 container ran the strict GCC 13.3 build and all 93 CTest tests passed. The one test unit subsequently
+changed for clang-tidy was rebuilt and passed on GCC as well.
