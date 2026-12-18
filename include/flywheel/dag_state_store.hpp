@@ -297,8 +297,7 @@ private:
 //             Files saved here carry revision 1; restore accepts a later revision
 //             as 1. A revision must be written as an integer in [1, 2^63).
 //             Without it, bags may lack keys introduced after the first format.
-//             The version check accepts an integer that narrows to 1 through
-//             an int, even if it is not 1 (flywheel-dag#115).
+//             The version must be the integer 1.
 //             Missing nodes are logged at warn level but do not abort restore.
 // =============================================================================
 class JsonFileStateStore : public IStateStore {

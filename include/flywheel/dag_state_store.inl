@@ -565,11 +565,11 @@ inline bool JsonFileStateStore::restore(
             "JsonFileStateStore: missing or invalid 'version' field in '"
             + file_.string() + "'");
 
-    int version = envelope["version"].get<int>();
+    const auto& version = envelope["version"];
     if (version != 1)
         throw std::runtime_error(
             "JsonFileStateStore: unsupported snapshot version "
-            + std::to_string(version) + " in '" + file_.string() + "'");
+            + version.dump() + " in '" + file_.string() + "'");
 
     const auto revision = envelope.find("revision");
     const bool complete = revision != envelope.end();

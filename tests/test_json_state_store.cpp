@@ -242,6 +242,63 @@ TEST(JsonStoreTests, VersionMismatchThrows) {
     EXPECT_THROW(store.restore({ewma}), std::runtime_error);
 }
 
+TEST(JsonStoreTests, WrappedVersionIsRejectedBeforeRestoringNodes) {
+    TempDir tmp;
+    const auto snapFile = tmp.file("snap.json");
+    const auto beforeFile = tmp.file("before.json");
+    const auto afterFile = tmp.file("after.json");
+    auto sourceInput = Input<double>::make("source", 0.0);
+    auto source = EWMANode::make("ewma", sourceInput, 0.5);
+    auto targetInput = Input<double>::make("target", 0.0);
+    auto target = EWMANode::make("ewma", targetInput, 0.5);
+    EvalContext ctx;
+    for (const double value : {1.0, 2.0, 3.0}) {
+        sourceInput->set(value);
+        source->eval(ctx);
+    }
+    for (const double value : {7.0, 8.0, 9.0}) {
+        targetInput->set(value);
+        target->eval(ctx);
+    }
+    JsonFileStateStore(snapFile).save({source});
+
+    nlohmann::json envelope;
+    {
+        std::ifstream in(snapFile);
+        ASSERT_TRUE(in.is_open());
+        in >> envelope;
+    }
+    envelope["version"] = 4294967297ULL;
+    {
+        std::ofstream out(snapFile);
+        ASSERT_TRUE(out.is_open());
+        out << envelope;
+        ASSERT_TRUE(out.good());
+    }
+
+    JsonFileStateStore(beforeFile).save({target});
+    try {
+        JsonFileStateStore(snapFile).restore({target});
+        FAIL() << "accepted a version that narrows to 1";
+    } catch (const std::runtime_error& e) {
+        EXPECT_NE(std::string(e.what()).find("unsupported snapshot version 4294967297"),
+                  std::string::npos) << e.what();
+    }
+    JsonFileStateStore(afterFile).save({target});
+
+    nlohmann::json before;
+    nlohmann::json after;
+    {
+        std::ifstream in(beforeFile);
+        in >> before;
+    }
+    {
+        std::ifstream in(afterFile);
+        in >> after;
+    }
+    EXPECT_EQ(after.at("nodes").at("ewma"), before.at("nodes").at("ewma"));
+}
+
 TEST(JsonStoreTests, MalformedJsonThrows) {
     TempDir tmp;
     auto snapFile = tmp.file("snap.json");
