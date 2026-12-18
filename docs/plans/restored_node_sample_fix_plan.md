@@ -1,6 +1,10 @@
 # A Restored Node Takes No Sample Until One Reaches It
 
-**Status: Proposed.** D1 to D9 below are my defaults, each one a place to edit before approving. Two are Rob's to
+**Status: implemented.** D9 uses design A (per-node tracking); D2 accepts pre-change snapshots with stand-ins,
+requires applicable keys in new snapshots, and leaves the version-field change to flywheel-dag#115.
+Linux validation is assigned to CI. The measurements and alternatives below describe the prototype.
+
+**Original proposal.** D1 to D9 below are my defaults, each one a place to edit before approving. Two are Rob's to
 decide. D9 chooses between 8 bytes in each stateful node and a table outside the nodes, both measured, with Step 1's
 timings. D2 sets this plan's own bar against the rule that a missing required value is a loud error, as
 flywheel-dag#98's D3 does: a snapshot saved after this change holds every key that applies and is refused without one,
@@ -1701,7 +1705,32 @@ Commit: `docs: record the outcome`.
 | Before approval: what a publish lets go | Done | over `f37e77d` (A) and `9f5ecf5` (B): `ARestoredNodeLetsGoOfWhatItKeptWhenItPublishes` counts the instances of a node's type alive after two restores and reads no table; the hand-made changes that keep the value the snapshot kept, in the track under (A) and in the table under (B), fail it alone, and those that keep the sources an earlier restore kept fail it and `ARestoredNodeLetsGoOfWhatItKeptOfItsSources`; on the Mac with Apple clang 21 the five suites pass, 169 of 169 under each design, with no warning, and clang-tidy 23 finds nothing in the test's file; the engine's code is unchanged |
 | Before approval: when a node is finished, in the comments | Done | over `bee4c69` (A) and `6a47a81` (B), whose two comments on the engine's first take, reworded with flywheel-dag#100's, are this plan's (Step 2): `IStatefulNode::restoreState()` and `takeRestoreMark()`, the phase `Restored` and `unfinished` in `detail::RestoreTrack` (A) and `detail::RestoreMarks` (B), and the comments in `StatefulNodeBase::restoreState()` and `takeRestoreMark()` say that a node is unfinished until a `publishRestored()` publishes the value the state gives, or finds that it gives none, and not until one returns: a consumer whose invalidation throws leaves the node published. Comments only, the plan's eight sentences with them; on the Mac with Apple clang 21 the five suites pass, 169 of 169 under each design, with no warning |
 | Before approval: the reviewer's part 2e, and the final tops | Done | no code defect in reviews 6 and 7. The tops `4dbee32` (A) and `62bf383` (B), over `7ba2820` and `9146fa2`, from which they differ in one comment of the test of what a publish lets go; the final runs on `7ba2820` and `9146fa2`, on the Mac with clang-tidy and the CI flags, under ASan and UBSan, and with GCC 13.3 in `ubuntu-dev` (The fix: the final tops). On them the change that keeps the value the snapshot kept after the publish fails `ARestoredNodeLetsGoOfWhatItKeptWhenItPublishes` alone, under (A) and as its counterpart under (B), which its row now says; the row the test of what a publish lets go supersedes says so; the `aad::Partials` design is named as flywheel-dag#116 in its row; the `extract()` sentence puts the entry back if `givenSince()` or the pull throws; (A)'s time behind one chain of 100 is 0.137 ms and 0.135 ms; and the plan names the commits its rounds called tips |
-| 0 — Approval | Proposed | |
-| 1 — The fix, tests first | | |
-| 2 — The comments | | |
-| 3 — Close | | |
+| 0 — Approval | Done | Design A and legacy stand-ins approved. |
+| 1 — The fix | Done | `bf3d7f2`, on the landed flywheel-dag#99 implementation. See Outcome for validation limits. |
+| 2 — The comments | Done | Public contracts and the between-cycles rule updated with the implementation. |
+| 3 — Close | Done | Local macOS validation below; Linux assigned to CI. Store-wide rollback remains flywheel-dag#100. |
+
+## Outcome
+
+The reported eight-slot sum now delivers 6 once and stays at three samples through two empty steps.
+The next post of 10 delivers 16 over four samples, as in the uninterrupted graph. The graph-twin tests
+cover all 14 built-in stateful classes, fresh and live restores, delivery order, and a snapshot taken before
+any sample. The store tests also cover the integral variants, applicable keys, legacy stand-ins and partial
+custom-store finishes. An in-cycle engine restore is refused before touching the store.
+
+All 146 macOS arm64 CTest checks passed, including clang-tidy, with the strict CI configure flags.
+The six restore-related suites passed under ASan/UBSan. The sanitizer run caught a skipped sample in a new
+test that made an integral rate limiter take the absolute value of the least signed integer; the test now
+feeds consecutive samples to both graphs.
+
+The benchmark invariants matched unchanged: zero allocations per cycle in all nine rows. In six alternating
+runs per binary, median ns/cycle before/after were 255.7/250.3 (chain), 222.5/220.9 (idle-queues),
+116.6/118.0 (ingest), 349.1/354.9 (solve), 263.5/254.6 (ops-compute), 280.1/275.3 (ops-moving),
+190.5/191.9 (ops-held), 419.3/416.1 (gradient) and 452.7/437.9 (tangent). Eleven arm64 layout checks matched
+the proposed sizes, including the 40-byte restore track and the single added pointer on stateful nodes.
+
+Seven isolated mutations were caught: dropping a pending source delivery, a forced clean publish, a dirty
+same-value evaluation, the second source of a branch, or a forced sample; and treating an idle queue flush
+as a delivery in either live or replay mode. The unmodified control passed. These checks do not repeat the
+prototype's entire mutation matrix, instruction counts, alternative design, or alignment sweep. No Linux
+build was run locally.
