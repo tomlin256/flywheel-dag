@@ -222,10 +222,9 @@ using ReplayInputPtr = std::shared_ptr<ReplayInput<T>>;
 // ReplayQueue<T> — replay counterpart of AsyncQueue<T>.
 //
 // Applies its whole recorded batch on the matching-seq cycle and mirrors
-// AsyncQueue::flush(): always refresh value_ (to [] on a non-matching cycle, so
-// downstream never reads a stale batch), but dirty + invalidate only for a
-// non-empty batch. Recorded batches are expected non-empty; an empty one dirties
-// nothing.
+// AsyncQueue::flush(): refresh value_ to a cached [] when no items arrive, so
+// downstream never reads a stale batch, without allocating or dirtying the node.
+// A recorded empty batch is consumed but dirties nothing.
 // ─────────────────────────────────────────────────────────────────────────────
 template<typename T>
 class ReplayQueue
@@ -260,6 +259,7 @@ private:
 
     std::string                               name_;
     ValuePtr                                  value_;   // holds std::vector<T>
+    ValuePtr                                  emptyValue_;
     std::vector<ReplaySample<std::vector<T>>> batches_;
     std::size_t                               cursor_ = 0;
     ReplayCoordinatorPtr                      coord_;
