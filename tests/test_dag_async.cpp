@@ -2183,6 +2183,40 @@ TEST(EngineWakeHook, APostStillWakesARunningEngine) {
 // send it.
 // ─────────────────────────────────────────────────────────────────────────────
 
+TEST(EngineStop, AStopBeforeRunCancelsOneRunWithoutACycle) {
+    Engine engine;
+    auto x = engine.makeInput<int>("x", 1);
+    std::vector<int> seen;
+    engine.addOutput<int>(x, [&](const int& value) {
+        seen.push_back(value);
+        engine.stop();
+    });
+
+    engine.stop();
+    engine.stop();
+    std::thread runner([&engine] { engine.run(); });
+    runner.join();
+    EXPECT_EQ(engine.cycleCount(), 0u);
+    EXPECT_TRUE(seen.empty());
+
+    engine.run();
+    EXPECT_EQ(engine.cycleCount(), 1u);
+    EXPECT_EQ(seen, std::vector<int>{1});
+}
+
+TEST(EngineStop, ACancelledRunStillRefusesASecondRunInsideAStep) {
+    Engine engine;
+    auto x = engine.makeInput<int>("x", 1);
+    std::string nested;
+    engine.addOutput<int>(x, [&](const int&) {
+        engine.stop();
+        nested = runAndCatch(engine);
+    });
+
+    engine.step();
+    EXPECT_EQ(nested, "Engine::step() or Engine::run() called during a cycle");
+}
+
 // It cannot aim at the gap between run()'s test of its wait and its block, which is a few
 // instructions wide (test_wake_state.cpp holds a waiter there). It pins the wiring: a stop() that does
 // not reach the wait leaves run() asleep for ever, which ctest reports as a timeout, not a wrong
