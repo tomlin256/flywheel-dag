@@ -1550,7 +1550,7 @@ TEST(WindowStatusCompanion, RollingMinMaxNode) {
 
 TEST(WindowStatusCompanion, DelayNode) {
     expectCompanionFollowsTheWindow<double>([](const NodePtr& in) {
-        return DelayNode<double>::make("delay", in, kStatusWindow);
+        return DelayNode<double>::make("delay", in, kStatusWindow - 1);
     });
 }
 

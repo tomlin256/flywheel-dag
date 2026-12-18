@@ -476,11 +476,14 @@ TEST(NodeStateTests, DelayNodeRestoresWarmOnlyWithAFullBuffer) {
         const auto held = std::min(c.count, c.before);
         EXPECT_EQ(restored->bufferedCount(), held);
         EXPECT_EQ(restored->isWarm(), held == c.after && c.count > c.before);
+        EXPECT_EQ(restored->filled(), restored->isWarm() ? c.after + 1 : held);
+        const auto status = restored->windowStatusNode();
         for (std::size_t i = 1; i <= 12; ++i) {
             in->set(static_cast<double>(c.count + i));
             const bool warm = held + i > c.after;
             EXPECT_EQ(get_value<double>(restored->eval(ctx)), warm ? static_cast<double>(c.count + i - c.after) : -1.0);
             EXPECT_EQ(restored->isWarm(), warm);
+            EXPECT_EQ(get_value<WindowStatus>(status->eval(ctx)).full(), warm);
         }
     }
 }

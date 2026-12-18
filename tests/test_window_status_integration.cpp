@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -156,17 +157,24 @@ TEST(WindowStatusIntegration, RollingStatsStatusDirtyPropagation)
 
 TEST(WindowStatusIntegration, DelayNodeCapacityFilled)
 {
-    auto inp = Input<double>::make("x", 1.0);
-    auto dly = DelayNode<double>::make("d",
-        std::static_pointer_cast<INode>(inp), 3);
-
-    EvalContext ctx;
-    dly->eval(ctx);
-    EXPECT_EQ(dly->capacity(), 3u);
-    EXPECT_EQ(dly->filled(),   1u);
-
-    inp->set(2.0); EvalContext c2; dly->eval(c2);
-    EXPECT_EQ(dly->filled(), 2u);
+    for (const std::size_t delay : {0u, 3u}) {
+        auto inp = Input<double>::make("x", 0.0);
+        auto dly = DelayNode<double>::make("d", inp, delay, -1.0);
+        auto statusNode = dly->windowStatusNode();
+        EXPECT_EQ(dly->capacity(), delay + 1);
+        EXPECT_EQ(dly->filled(), 0u);
+        for (std::size_t push = 1; push <= delay + 2; ++push) {
+            EvalContext ctx;
+            inp->set(static_cast<double>(push));
+            const auto status = get_value<WindowStatus>(statusNode->eval(ctx));
+            EXPECT_EQ(status.capacity, delay + 1);
+            EXPECT_EQ(status.filled, std::min(push, delay + 1));
+            EXPECT_EQ(status.full(), push > delay);
+            EXPECT_EQ(status.full(), dly->isWarm());
+            EXPECT_EQ(get_value<double>(dly->eval(ctx)),
+                      push > delay ? static_cast<double>(push - delay) : -1.0);
+        }
+    }
 }
 
 TEST(WindowStatusIntegration, DelayNodeStatusNodeFiresOncePerTick)
@@ -182,12 +190,12 @@ TEST(WindowStatusIntegration, DelayNodeStatusNodeFiresOncePerTick)
         ++callCount;
     });
 
-    for (int i = 1; i <= 3; ++i) {
+    for (int i = 1; i <= 5; ++i) {
         inp->set(static_cast<double>(i));
         engine.step();
     }
-    // Status changes on each of the 3 fill ticks.
-    EXPECT_EQ(callCount, 3);
+    // Four changes through the first delayed output; none once full.
+    EXPECT_EQ(callCount, 4);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

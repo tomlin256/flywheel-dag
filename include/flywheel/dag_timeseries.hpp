@@ -782,6 +782,8 @@ private:
 // ZScoreNode
 // (x − μ) / σ  using a single shared RollingStats node, with μ and σ taken
 // before x joins the window. 0 while σ < 1e-12, as on the first samples.
+// The stats' window status includes x: when it first reads full, the score
+// used one fewer sample than the window. The next score uses a full window.
 // Output: double
 // Overrides eval() to also drive the inner RollingStats node each cycle.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1028,9 +1030,12 @@ public:
     /// this flag only if the saved node was warm and held exactly delay samples.
     bool isWarm() const;
 
-    // IWindowed
-    std::size_t capacity() const noexcept override { return delay_; }
-    std::size_t filled()   const noexcept override { return this->state_.buf.size(); }
+    // Warm-up counts the buffered samples and, once warm, the sample emitted.
+    // A delay of zero is therefore full on its first push, not before.
+    std::size_t capacity() const noexcept override { return delay_ + 1; }
+    std::size_t filled()   const noexcept override {
+        return this->state_.buf.size() + static_cast<std::size_t>(this->state_.warm);
+    }
     NodePtr windowStatusNode() const override;
 
     /// No input for a delay of a tick or more, whose value is an older sample
