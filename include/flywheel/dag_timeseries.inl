@@ -283,6 +283,7 @@ ValuePtr StatefulNodeBase<Derived, Out, In, State>::eval(EvalContext& ctx) {
     // cycle, and the policy would compare against the previous evaluation
     // instead of the last published value.
     this->notifyDownstream(slot_.emit(std::move(result)), eq_);
+    this->evaluationFinished(ctx);
     return this->cached_;
 }
 
@@ -425,6 +426,7 @@ void StatefulNodeBase<Derived, Out, In, State>::reduceReads(EvalContext& ctx, Re
 template<typename Derived, typename Out, typename In, typename State>
 ValuePtr StatefulNodeBase<Derived, Out, In, State>::evalRestored(EvalContext& ctx) {
     using Phase = detail::RestoreTrack::Phase;
+    if (ctx.observer) ctx.observer->stateRestored();
     // Neither a source that cannot answer nor an unsuccessful pull ends the watch.
     if (restore_->phase == Phase::Watching && !ctx.forceRecompute &&
         !RestoreSources::givenSince(restore_->sources)) {
@@ -1359,6 +1361,7 @@ inline ValuePtr ZScoreNode::eval(EvalContext& ctx) {
     double z  = score(x, mu, sd);
     // notifyDownstream() owns cached_ — see StatefulNodeBase::eval.
     this->notifyDownstream(slot_.emit(z), eq_);
+    this->evaluationFinished(ctx);
     return this->cached_;
 }
 
@@ -1489,6 +1492,7 @@ inline ValuePtr OutlierGateNode::eval(EvalContext& ctx) {
     double out = state_.lastWasOutlier ? mu : x;
     // notifyDownstream() owns cached_ — see StatefulNodeBase::eval.
     this->notifyDownstream(slot_.emit(out), eq_);
+    this->evaluationFinished(ctx);
     return this->cached_;
 }
 

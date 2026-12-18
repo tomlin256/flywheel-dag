@@ -181,6 +181,15 @@ aad::tangents({f}, {{x, 1.0}});     // forward, one sweep: {eʸ}, the derivative
 - The other `dag::ts` nodes give the derivative of their last update with respect to the sample it
   took, the state it started from held fixed: an EWMA's is its α. That is the latest sample's
   share, and does not count what earlier samples put into the state.
+- `aad::TemporalTangentNode` is the distinct API for forward sensitivities through successive
+  samples. It tracks EWMANode, RollingStats, RollingSumNode, EWMATickRateNode, DeltaNode<double>,
+  DelayNode<double>, ZScoreNode, OutlierGateNode and RateLimiterNode<double>, plus ordinary
+  differentiable ops in the same chain. `ComputeNode` functors remain opaque barriers;
+  `ConditionNode` follows only its selected branch. Structured and discrete outputs are barriers.
+  Create and evaluate it before the graph consumes its first sample, and make it the first pull of
+  each sample: a source sample is tracked once, and graph inputs must remain stable through the
+  update and tangent callback. Restoring node state resets temporal sensitivities; they are not
+  persisted. Existing `Tape` and `TangentNode` retain their local-current-sample semantics.
 - An output callback fires only when the output's value changes, and a gradient can change while
   the value does not: x·y is 6 at (2, 3) and at (3, 2). For an engine to deliver sensitivities,
   register an `aad::GradientNode`, whose value is the gradient:
@@ -334,7 +343,7 @@ include of a unit, so none needs another to come first (`test_headers_alone`).
 | `dag_compute_module.hpp` | `dag::async` | `IComputeModule` — self-contained subgraphs |
 | `dag_timeseries.hpp` | `dag::ts` | `RollingStats`, `RollingSumNode`, `RollingMinMaxNode`, `EWMANode`, `EWMATickRateNode`, `DeltaNode`, `DelayNode`, `makeTimeDelayNode`, `ThresholdNode`, `ZScoreNode`, `OutlierGateNode`, `RateLimiterNode`, `DebounceCountNode`, `LatchedDebounceNode`, `WindowNode` |
 | `dag_ops.hpp` | `dag::ops` | `SumNode`, `ProductNode`, `DiffNode`, `DivideNode`, `NegateNode`, `ExpNode`, `LnNode`, `PowerNode`, `SqrtNode`, `SinNode`, `CosNode`, `TanNode`, `AsinNode`, `AcosNode`, `AtanNode`, `Atan2Node`, `Derivative` |
-| `dag_aad.hpp` | `dag::aad` | `Tape`, `adjoints`, `tangents`, `DifferentiableNode`, `Dual`, `GradientNode`, `TangentNode` |
+| `dag_aad.hpp` | `dag::aad` | `Tape`, `adjoints`, `tangents`, `DifferentiableNode`, `Dual`, `GradientNode`, `TangentNode`, `TemporalTangentNode` |
 | `dag_reduce.hpp` | `dag` | `reduce`, `Reduction`, `ReductionNode` — a subgraph as a function, with a gradient or a Jacobian, and a node that solves on it |
 | `dag_state_store.hpp` | `dag` | `IStatefulNode`, `IStateStore`, `InMemoryStateStore`, `JsonFileStateStore` |
 | `dag_memoize.hpp` | `dag` | `MemoizedComputeNode` |

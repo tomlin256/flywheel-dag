@@ -184,7 +184,12 @@ template<typename T>
 void Input<T>::setWakeHook(std::function<void()> hook) { wakeHook_ = std::move(hook); }
 
 template<typename T>
-ValuePtr Input<T>::eval(EvalContext&) { markClean(); return value_; }
+ValuePtr Input<T>::eval(EvalContext& ctx) {
+    const bool sampled = dirty();
+    markClean();
+    if (sampled) evaluationFinished(ctx);
+    return value_;
+}
 
 template<typename T>
 std::string Input<T>::name() const { return name_; }
@@ -235,7 +240,9 @@ ValuePtr ComputeNode<Out, Ins...>::eval(EvalContext& ctx) {
     if (!dirty() && !ctx.forceRecompute) return cached_;
     countEval<sizeof...(Ins)>();
     beginEval();
-    return applyInputs(ctx, std::index_sequence_for<Ins...>{});
+    ValuePtr result = applyInputs(ctx, std::index_sequence_for<Ins...>{});
+    evaluationFinished(ctx);
+    return result;
 }
 
 template<typename Out, typename... Ins>
@@ -385,7 +392,9 @@ ValuePtr InPlaceComputeNode<Out, Ins...>::eval(EvalContext& ctx) {
     if (!dirty() && !ctx.forceRecompute) return cached_;
     countEval<sizeof...(Ins)>();
     beginEval();
-    return applyInputs(ctx, std::index_sequence_for<Ins...>{});
+    ValuePtr result = applyInputs(ctx, std::index_sequence_for<Ins...>{});
+    evaluationFinished(ctx);
+    return result;
 }
 
 // The one line that differs from ComputeNode::publish, and the reason this class
@@ -562,6 +571,7 @@ ValuePtr TweakableComputeNode<Out, Ins...>::eval(EvalContext& ctx) {
         // the engine to collect.
         countEval<sizeof...(Ins)>();
         markClean();
+        evaluationFinished(ctx);
         return cached_;
     }
     if (!dirty() && !ctx.forceRecompute) return cached_;
@@ -569,7 +579,9 @@ ValuePtr TweakableComputeNode<Out, Ins...>::eval(EvalContext& ctx) {
     // Normal computation path.
     countEval<sizeof...(Ins)>();
     beginEval();
-    return applyInputs(ctx, std::index_sequence_for<Ins...>{});
+    ValuePtr result = applyInputs(ctx, std::index_sequence_for<Ins...>{});
+    evaluationFinished(ctx);
+    return result;
 }
 
 template<typename Out, typename... Ins>
@@ -759,12 +771,17 @@ inline ValuePtr ConditionNode::eval(EvalContext& ctx) {
     const bool cond = get_value<bool>(condition_->eval(ctx));
     taken_ = cond;
     const ValuePtr newV = cond ? trueBranch_->eval(ctx) : falseBranch_->eval(ctx);
-    if (skipRecompute(ctx)) { endEval(); return cached_; }
+    if (skipRecompute(ctx)) {
+        endEval();
+        evaluationFinished(ctx);
+        return cached_;
+    }
     if (!eq_->equal(cached_, newV)) {
         cached_ = newV;
         notifyDownstream();
     }
     endEval();
+    evaluationFinished(ctx);
     return cached_;
 }
 

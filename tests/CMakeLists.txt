@@ -7,6 +7,7 @@ set(FLYWHEEL_DAG_TESTS
   test_aad_partials
   test_aad_reverse
   test_aad_tangent_node
+  test_aad_temporal_tangent
   test_aad_tape
   test_aad_timeseries
   test_allocation_counter
