@@ -25,8 +25,13 @@ jobs:
         include:
           - os: ubuntu-latest
             preset: relwithdebinfo-linux-x86_64
+            cxxflags: ""
+          - os: ubuntu-latest
+            preset: relwithdebinfo-linux-x86_64
+            cxxflags: -march=x86-64
           - os: macos-latest
             preset: relwithdebinfo-macos-arm64
+            cxxflags: ""
     runs-on: ${{ matrix.os }}
     # Far above a normal run; the bound is for a hung test, which otherwise
     # runs until GitHub's six-hour job cap.
@@ -39,6 +44,13 @@ jobs:
       run: |
         cmake --version | head -1
         c++ --version | head -1
+        if [ "${{ runner.os }}" = Linux ]; then
+          c++ ${{ matrix.cxxflags }} -Q --help=target | grep -E '^[[:space:]]+-march='
+        fi
+
+    - name: Verify baseline target
+      if: matrix.cxxflags == '-march=x86-64'
+      run: c++ ${{ matrix.cxxflags }} -Q --help=target | grep -E '^[[:space:]]+-mfma[[:space:]]+\[disabled\]'
 
     # cmake/shared/ is a copy of build-tools at a tag. test_build_tools_copy
     # holds it to its MANIFEST; this holds it, and the MANIFEST, to the tag.
@@ -58,7 +70,7 @@ jobs:
     # build type is the preset's: relwithdebinfo is RelWithDebInfo, the project's
     # own default, the configuration consumers get.
     - name: Configure
-      run: cmake --preset ${{ matrix.preset }} -Werror=author -Werror=deprecated
+      run: cmake --preset ${{ matrix.preset }} -Werror=author -Werror=deprecated -DCMAKE_CXX_FLAGS="${{ matrix.cxxflags }}"
 
     - name: Build
       run: cmake --build --preset ${{ matrix.preset }} --parallel 4
