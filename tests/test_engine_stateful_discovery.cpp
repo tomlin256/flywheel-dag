@@ -288,6 +288,17 @@ TEST(StatefulOrphans, UsesIdentityAndIncludesNodesFromOtherEngines) {
     EXPECT_NE(log.text().find("'same_name'"), std::string::npos);
 }
 
+TEST(StatefulOrphans, ReportsOwnedStateNotExposedAsAnInput) {
+    auto input = Input<double>::make("input", 0.0);
+    auto zscore = ZScoreNode::make("zscore", input, 4);
+    Engine engine;
+    engine.addOutput<double>(zscore, [](const double&) {});
+    LogCapture log;
+    engine.checkOrphans();
+    EXPECT_NE(log.text().find("'zscore.stats'"), std::string::npos);
+    EXPECT_EQ(log.text().find("'zscore'"), std::string::npos);
+}
+
 TEST(StatefulOrphans, RefusesCallsFromACycle) {
     auto input = Input<double>::make("input", 0.0);
     Engine engine;
