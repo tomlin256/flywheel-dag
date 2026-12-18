@@ -28,6 +28,10 @@
 //  • RollingMinMaxNode, WindowNode and DelayNode accept a window of 0, and a
 //    delay of 0 passes each sample through. WindowNode accepts SIZE_MAX as
 //    well: its std::deque keeps no spare slot, and the window never fills.
+//  • RollingStats, RollingSumNode, DelayNode and WindowNode reject a snapshot
+//    with more samples than their window: restoreState() throws std::runtime_error,
+//    naming the node, before changing it. RollingMinMaxNode keeps only the
+//    candidates its own window would retain.
 //
 // Node catalogue
 // ──────────────
@@ -304,6 +308,7 @@ static_assert(sizeof(RateLimiterNodeState<double>)
 // ─────────────────────────────────────────────────────────────────────────────
 // WindowNode<T>
 // Keeps the last `capacity` values. Output: std::deque<T>.
+// A snapshot with more than `capacity` samples is refused without changing the window.
 // ─────────────────────────────────────────────────────────────────────────────
 template<typename T>
 class WindowNode
@@ -370,7 +375,8 @@ private:
 // builds the front from the samples and empties the back: it splits the window
 // where the one saved did not, and continues to within rounding. Restored with
 // fewer samples than its window, a node continues from the snapshot's stats,
-// whatever rounding they carry, until its window fills.
+// whatever rounding they carry, until its window fills. A snapshot of more samples
+// than the window is refused before the samples or stats change.
 //
 // `window` is at least 1 and less than SIZE_MAX: make() throws
 // std::invalid_argument for 0 and for SIZE_MAX.
@@ -513,6 +519,8 @@ using RollingSumNodePtr = std::shared_ptr<RollingSumNode>;
 // RollingMinMaxNode
 // Sliding min and max via two monotonic deques, O(1) amortized.
 // Output: std::pair<double,double>  {min, max}
+// A snapshot holds the tick and both deques' candidates with their ticks.
+// Restore drops candidates older than this window; even at zero, the newest remains.
 // `window` is less than SIZE_MAX: make() throws std::invalid_argument for
 // SIZE_MAX.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -878,6 +886,7 @@ private:
 // DelayNode<T>
 // N-tick ring buffer.  Returns the value from exactly N ticks ago.
 // On the first N ticks the output is `initialValue` (default T{}).
+// A snapshot of more than N samples is refused without changing the buffer or warm flag.
 // Output: T
 // `delay` is less than SIZE_MAX: make() throws std::invalid_argument for
 // SIZE_MAX.
