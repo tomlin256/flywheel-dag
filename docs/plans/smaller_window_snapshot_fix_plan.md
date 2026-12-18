@@ -1,7 +1,6 @@
 # After a Snapshot of a Smaller Window, DelayNode::isWarm() and RollingMinMaxNode::filled() Count What the Node Holds
 
-**Status: Proposed.** D1 to D3 below are my defaults, each one a place to edit before approving. D3 sets this plan's own
-bar against the rule that a missing required value is a loud error, and is Rob's to decide.
+**Status: Implemented.** D1 to D3 were accepted as proposed; legacy snapshots remain readable.
 
 Closes [flywheel-dag#98](https://github.com/tomlin256/flywheel-dag/issues/98).
 
@@ -352,11 +351,18 @@ Commit: `docs: record the outcome`.
 - **Assumptions:** flywheel-dag#88's fix is committed; `build/relwithdebinfo-macos-arm64` is configured and current,
   with clang-tidy on; `ubuntu-dev` is up.
 
-## Progress
+## Outcome
 
-| Step | Status | Notes |
-|---|---|---|
-| 0 — Approval | Proposed | |
-| 1 — The fix, tests first | | |
-| 2 — The comments | | |
-| 3 — Close | | |
+`8eae21f` changes only the delay restore and the min/max save in the engine; `610a05d` documents
+their contracts. In the 4-to-8 case, min/max first reports full at sample 24 and the delay first
+reports warm at sample 25, when it emits 17. A legacy min/max snapshot remains readable, with its
+original coverage limitation when restored into a larger window.
+
+Five new tests failed on the original headers; the same-window control and all existing tests passed.
+With the fix, all 60 tests in the two suites passed. All twelve Step 1 mutations were caught and the
+unmodified control passed. The failure sets matched the table except that saving capacity instead
+of coverage also failed `RollingMinMaxTakesASnapshotOfALargerWindowAtItsOwn` for a partial window.
+
+The strict macOS arm64 build passed all 145 CTest tests including clang-tidy, and benchmark invariants
+matched the checked-in file. With `ubuntu-dev` unavailable, Ubuntu 24.04 arm64 in Docker ran the
+strict GCC 13.3 build and all 93 CTest tests passed.
