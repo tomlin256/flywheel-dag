@@ -36,10 +36,11 @@ struct Row {
 struct Options {
     long        cycles     = kDefaultCycles;
     bool        invariants = false;
+    bool        queueArrivals = false;
     std::string error;
 };
 
-/// Parses `bench_hot_path [cycles] [--invariants]`, the flag in either position.
+/// Parses the cycle count and optional flags in either order.
 Options parseArgs(int argc, const char* const argv[]);
 
 /// The table for people: a heading, then one line per row.

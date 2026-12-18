@@ -44,6 +44,8 @@ Options parseArgs(int argc, const char* const argv[]) {
         const std::string arg = argv[i];
         if (arg == "--invariants") {
             options.invariants = true;
+        } else if (arg == "--queue-arrivals") {
+            options.queueArrivals = true;
         } else if (arg.rfind("--", 0) == 0) {
             options.error = "unknown flag " + arg;
             return options;
@@ -57,6 +59,8 @@ Options parseArgs(int argc, const char* const argv[]) {
             haveCycles = true;
         }
     }
+    if (options.invariants && options.queueArrivals)
+        options.error = "--queue-arrivals cannot be combined with --invariants";
     return options;
 }
 

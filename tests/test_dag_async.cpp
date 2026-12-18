@@ -532,6 +532,19 @@ TEST(AsyncQueue, BatchValueSurvivesALaterEmptyFlush) {
     EXPECT_TRUE(get_value<std::vector<int>>(q->eval(ctx)).empty());
 }
 
+TEST(AsyncQueue, AlternatingEmptyAndNonemptyFlushes) {
+    auto q = AsyncQueue<int>::make("q");
+    EvalContext ctx;
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_EQ(q->flush(), 0u);
+        EXPECT_TRUE(get_value<std::vector<int>>(q->eval(ctx)).empty());
+        q->post(i);
+        q->post(i + 10);
+        EXPECT_EQ(q->flush(), 2u);
+        EXPECT_EQ(get_value<std::vector<int>>(q->eval(ctx)), (std::vector<int>{i, i + 10}));
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // FeedRegistry
 // ─────────────────────────────────────────────────────────────────────────────
