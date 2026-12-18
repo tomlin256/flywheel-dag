@@ -864,7 +864,8 @@ TEST(JsonStoreTests, EveryStatefulNodeRefusesASnapshotThatLacksAKey) {
                     if (row.name == "LatchedDebounceNode" && !legacy.contains("edge"))
                         legacy["standIn"] = true;
                     expectRestores(path, row, incomplete, legacy, false);
-                } else if (key.back() == "delta" || key.back() == "delayed" || key.back() == "edge") {
+                } else if (key.back() == "delta" || key.back() == "delayed" || key.back() == "edge"
+                           || key.back() == "deltaExact" || key.back() == "delayedExact") {
                     auto legacy = incomplete;
                     legacy["standIn"] = true;
                     expectRestores(path, row, incomplete, legacy, false);
@@ -929,11 +930,7 @@ TEST(JsonStoreTests, EveryStatefulNodeTakesNoSampleAtAnEvaluationThatBringsItNon
             const auto state = statesOf(path, {saved.node});
             ASSERT_TRUE(JsonFileStateStore(path).restore({fresh.node}));
             auto held = node->eval(ctx);
-            if (row.name == "DeltaNode<int64_t>" && count == 3) {
-                EXPECT_EQ(get_value<std::int64_t>(held), 0);
-            } else {
-                expectSameValue(row, fresh, held, prior);
-            }
+            expectSameValue(row, fresh, held, prior);
             EXPECT_EQ(statesOf(path, {fresh.node}), state);
             expectSameValue(row, fresh, fresh.push(count + 1), saved.push(count + 1));
         }
@@ -1241,6 +1238,151 @@ TEST(JsonStoreTests, AnIntegerNodeTakesEveryValueOfItsTypeAndNoOther) {
     checkIntegerBounds<unsigned>(path);
     checkIntegerBounds<std::int64_t>(path);
     checkIntegerBounds<std::uint64_t>(path);
+}
+
+template<typename T>
+void checkExactIntegerSnapshots(IStateStore& store, T sample) {
+    auto input = Input<T>::make("input", T{});
+    auto window = WindowNode<T>::make("window", input, 2);
+    auto delay = DelayNode<T>::make("delay", input, 1);
+    auto delta = DeltaNode<T>::make("delta", input);
+    EvalContext ctx;
+    window->eval(ctx);
+    delay->eval(ctx);
+    delta->eval(ctx);
+    input->set(sample);
+    window->eval(ctx);
+    delay->eval(ctx);
+    delta->eval(ctx);
+    store.save({window, delay, delta});
+
+    auto fresh = Input<T>::make("fresh", sample);
+    auto restoredWindow = WindowNode<T>::make("window", fresh, 2);
+    auto restoredDelay = DelayNode<T>::make("delay", fresh, 1);
+    auto restoredDelta = DeltaNode<T>::make("delta", fresh);
+    ASSERT_TRUE(store.restore({restoredWindow, restoredDelay, restoredDelta}));
+    EXPECT_EQ(restoredWindow->window().back(), sample);
+    EXPECT_EQ(get_value<T>(restoredDelta->eval(ctx)), sample);
+    fresh->set(static_cast<T>(sample + 1));
+    input->set(static_cast<T>(sample + 1));
+    EXPECT_EQ(get_value<T>(restoredDelay->eval(ctx)), sample);
+    EXPECT_EQ(get_value<T>(restoredDelta->eval(ctx)), T{1});
+    EXPECT_EQ(get_value<T>(delta->eval(ctx)), T{1});
+}
+
+TEST(JsonStoreTests, IntegralSnapshotsKeepValuesBeyondDoublePrecisionInBothStores) {
+    TempDir tmp;
+    InMemoryStateStore memory;
+    JsonFileStateStore json(tmp.file("snap.json"));
+    for (IStateStore* store : {static_cast<IStateStore*>(&memory), static_cast<IStateStore*>(&json)}) {
+        checkExactIntegerSnapshots(*store, std::int64_t{9007199254740993LL});
+        checkExactIntegerSnapshots(*store, std::int64_t{-9007199254740993LL});
+        checkExactIntegerSnapshots(*store, std::uint64_t{0x8000000000000001ULL});
+    }
+}
+
+TEST(JsonStoreTests, IntegralBuffersPreserveEndpointsAndRateLimiterPreservesItsEmission) {
+    TempDir tmp;
+    for (bool file : {false, true}) {
+        InMemoryStateStore memory;
+        JsonFileStateStore json(tmp.file("snap.json"));
+        IStateStore& store = file ? static_cast<IStateStore&>(json) : static_cast<IStateStore&>(memory);
+        auto input = Input<std::int64_t>::make("x", 0);
+        auto window = WindowNode<std::int64_t>::make("window", input, 2);
+        auto delay = DelayNode<std::int64_t>::make("delay", input, 2);
+        auto rate = RateLimiterNode<std::int64_t>::make("rate", input, 2);
+        EvalContext ctx;
+        input->set(std::numeric_limits<std::int64_t>::min());
+        window->eval(ctx); delay->eval(ctx);
+        input->set(std::numeric_limits<std::int64_t>::max());
+        window->eval(ctx); delay->eval(ctx); rate->eval(ctx);
+        store.save({window, delay, rate});
+
+        auto fresh = Input<std::int64_t>::make("fresh", 0);
+        auto w = WindowNode<std::int64_t>::make("window", fresh, 2);
+        auto d = DelayNode<std::int64_t>::make("delay", fresh, 2);
+        auto r = RateLimiterNode<std::int64_t>::make("rate", fresh, 2);
+        ASSERT_TRUE(store.restore({w, d, r}));
+        EXPECT_EQ(w->window().front(), std::numeric_limits<std::int64_t>::min());
+        EXPECT_EQ(w->window().back(), std::numeric_limits<std::int64_t>::max());
+        EXPECT_EQ(get_value<std::int64_t>(r->eval(ctx)), std::numeric_limits<std::int64_t>::max());
+        fresh->set(std::numeric_limits<std::int64_t>::max() - 1);
+        EXPECT_EQ(get_value<std::int64_t>(d->eval(ctx)), std::numeric_limits<std::int64_t>::min());
+        EXPECT_EQ(get_value<std::int64_t>(r->eval(ctx)), std::numeric_limits<std::int64_t>::max());
+    }
+}
+
+TEST(JsonStoreTests, WarmIntegralDelayRestoresItsPublishedValue) {
+    TempDir tmp;
+    for (bool file : {false, true}) {
+        InMemoryStateStore memory;
+        JsonFileStateStore json(tmp.file("snap.json"));
+        IStateStore& store = file ? static_cast<IStateStore&>(json) : static_cast<IStateStore&>(memory);
+        constexpr std::int64_t sample = 9007199254740993LL;
+        auto input = Input<std::int64_t>::make("x", sample);
+        auto delay = DelayNode<std::int64_t>::make("n", input, 1);
+        EvalContext ctx;
+        delay->eval(ctx);
+        input->set(sample + 1);
+        EXPECT_EQ(get_value<std::int64_t>(delay->eval(ctx)), sample);
+        store.save({delay});
+        auto fresh = Input<std::int64_t>::make("fresh", sample + 1);
+        auto restored = DelayNode<std::int64_t>::make("n", fresh, 1);
+        ASSERT_TRUE(store.restore({restored}));
+        EXPECT_EQ(get_value<std::int64_t>(restored->eval(ctx)), sample);
+        fresh->set(sample + 2);
+        EXPECT_EQ(get_value<std::int64_t>(restored->eval(ctx)), sample + 1);
+    }
+}
+
+TEST(JsonStoreTests, IntegralNodesRefuseMalformedExactValuesAndAcceptLegacyValues) {
+    TempDir tmp;
+    const auto path = tmp.file("snap.json");
+    auto input = Input<std::int64_t>::make("x", 0);
+    auto node = DeltaNode<std::int64_t>::make("n", input);
+    for (const Json& bad : {Json::array({1}), Json::array({-1, 0}),
+                            Json::array({0, 0x1p32}), Json::array({0.5, 0}),
+                            Json::array({0, 0, 0, 0})}) {
+        writeState(path, "n", {{"prevExact", bad}, {"hasPrev", true}}, false);
+        EXPECT_THROW(JsonFileStateStore(path).restore({node}), std::runtime_error);
+    }
+    writeState(path, "n", {{"prev", 42.0}, {"hasPrev", true}, {"delta", 3.0}}, false);
+    ASSERT_TRUE(JsonFileStateStore(path).restore({node}));
+    EvalContext ctx;
+    EXPECT_EQ(get_value<std::int64_t>(node->eval(ctx)), 3);
+    input->set(43);
+    EXPECT_EQ(get_value<std::int64_t>(node->eval(ctx)), 1);
+}
+
+TEST(JsonStoreTests, ExactIntegerBuffersKeepUnsignedMaximumAndRejectAmbiguousSnapshots) {
+    TempDir tmp;
+    const auto path = tmp.file("snap.json");
+    auto input = Input<std::uint64_t>::make("x", std::numeric_limits<std::uint64_t>::max());
+    auto window = WindowNode<std::uint64_t>::make("n", input, 1);
+    auto delay = DelayNode<std::uint64_t>::make("d", input, 1);
+    EvalContext ctx;
+    window->eval(ctx);
+    delay->eval(ctx);
+    JsonFileStateStore store(path);
+    store.save({window, delay});
+    auto fresh = Input<std::uint64_t>::make("fresh", 0);
+    auto restoredWindow = WindowNode<std::uint64_t>::make("n", fresh, 1);
+    auto restoredDelay = DelayNode<std::uint64_t>::make("d", fresh, 1);
+    ASSERT_TRUE(store.restore({restoredWindow, restoredDelay}));
+    EXPECT_EQ(restoredWindow->window().front(), std::numeric_limits<std::uint64_t>::max());
+    fresh->set(1);
+    EXPECT_EQ(get_value<std::uint64_t>(restoredDelay->eval(ctx)), std::numeric_limits<std::uint64_t>::max());
+
+    writeState(path, "n", {{"buf", {42.0}}}, false);
+    ASSERT_TRUE(store.restore({restoredWindow}));
+    EXPECT_EQ(restoredWindow->window().front(), 42u);
+    writeState(path, "n", {{"buf", {42.0}}, {"bufExact", {42.0, 0.0}}}, false);
+    EXPECT_THROW(store.restore({restoredWindow}), std::runtime_error);
+    EXPECT_EQ(restoredWindow->window().front(), 42u);
+
+    auto small = WindowNode<std::int8_t>::make("n", Input<std::int8_t>::make("s", 0), 1);
+    writeState(path, "n", {{"bufExact", {256.0, 0.0}}}, false);
+    EXPECT_THROW(store.restore({small}), std::runtime_error);
 }
 
 TEST(JsonStoreTests, ATypeErrorNamesTheNodeAndTheSubBagsItIsIn) {
