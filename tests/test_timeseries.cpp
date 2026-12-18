@@ -318,6 +318,108 @@ TEST(TimeSeriesTests, MinMaxAndDelta) {
     }
 }
 
+TEST(TimeSeriesTests, IntegralDeltaBoundaries) {
+    using T = std::int64_t;
+    constexpr T lo = std::numeric_limits<T>::lowest();
+    constexpr T hi = std::numeric_limits<T>::max();
+    auto raw = Input<T>::make("raw", lo);
+    auto delta = DeltaNode<T>::make("delta", raw);
+    EvalContext ctx;
+
+    EXPECT_EQ(get_value<T>(delta->eval(ctx)), 0);
+    raw->set(hi);
+    EXPECT_THROW(delta->eval(ctx), std::overflow_error);
+    raw->set(lo + 1);
+    EXPECT_EQ(get_value<T>(delta->eval(ctx)), 1);
+    raw->set(hi);
+    EXPECT_THROW(delta->eval(ctx), std::overflow_error);
+
+    auto reverseRaw = Input<T>::make("reverseRaw", hi);
+    auto reverse = DeltaNode<T>::make("reverse", reverseRaw);
+    EXPECT_EQ(get_value<T>(reverse->eval(ctx)), 0);
+    reverseRaw->set(lo);
+    EXPECT_THROW(reverse->eval(ctx), std::overflow_error);
+    reverseRaw->set(-1);
+    EXPECT_EQ(get_value<T>(reverse->eval(ctx)), lo);
+    reverseRaw->set(hi - 1);
+    EXPECT_EQ(get_value<T>(reverse->eval(ctx)), hi);
+}
+
+TEST(TimeSeriesTests, UnsignedDeltaWraps) {
+    auto raw = Input<unsigned>::make("raw", 5u);
+    auto delta = DeltaNode<unsigned>::make("delta", raw);
+    EvalContext ctx;
+    EXPECT_EQ(get_value<unsigned>(delta->eval(ctx)), 0u);
+    raw->set(3u);
+    EXPECT_EQ(get_value<unsigned>(delta->eval(ctx)), std::numeric_limits<unsigned>::max() - 1u);
+}
+
+TEST(TimeSeriesTests, IntegralRateLimiterDistances) {
+    using T = std::int64_t;
+    constexpr T lo = std::numeric_limits<T>::lowest();
+    constexpr T hi = std::numeric_limits<T>::max();
+    auto raw = Input<T>::make("raw", lo);
+    auto limited = RateLimiterNode<T>::make("limited", raw, hi);
+    EvalContext ctx;
+    EXPECT_EQ(get_value<T>(limited->eval(ctx)), lo);
+    raw->set(-2);
+    EXPECT_EQ(get_value<T>(limited->eval(ctx)), lo);
+    raw->set(-1);
+    EXPECT_EQ(get_value<T>(limited->eval(ctx)), -1);
+    raw->set(hi);
+    EXPECT_EQ(get_value<T>(limited->eval(ctx)), hi);
+    raw->set(lo);
+    EXPECT_EQ(get_value<T>(limited->eval(ctx)), lo);
+    raw->set(0);
+    EXPECT_EQ(get_value<T>(limited->eval(ctx)), 0);
+    raw->set(lo);
+    EXPECT_EQ(get_value<T>(limited->eval(ctx)), lo);
+}
+
+TEST(TimeSeriesTests, UnsignedRateLimiterDistances) {
+    using T = std::uint64_t;
+    constexpr T hi = std::numeric_limits<T>::max();
+    auto raw = Input<T>::make("raw", hi);
+    auto limited = RateLimiterNode<T>::make("limited", raw, hi);
+    EvalContext ctx;
+    EXPECT_EQ(get_value<T>(limited->eval(ctx)), hi);
+    raw->set(1);
+    EXPECT_EQ(get_value<T>(limited->eval(ctx)), hi);
+    raw->set(0);
+    EXPECT_EQ(get_value<T>(limited->eval(ctx)), 0);
+    raw->set(hi - 1);
+    EXPECT_EQ(get_value<T>(limited->eval(ctx)), 0);
+    raw->set(hi);
+    EXPECT_EQ(get_value<T>(limited->eval(ctx)), hi);
+}
+
+TEST(TimeSeriesTests, SmallIntegralRateLimiterDistances) {
+    EvalContext ctx;
+    auto signedRaw = Input<std::int8_t>::make("signedRaw", -128);
+    auto signedLimited = RateLimiterNode<std::int8_t>::make("signedLimited", signedRaw, 127);
+    EXPECT_EQ(get_value<std::int8_t>(signedLimited->eval(ctx)), -128);
+    signedRaw->set(126);
+    EXPECT_EQ(get_value<std::int8_t>(signedLimited->eval(ctx)), 126);
+
+    auto unsignedRaw = Input<std::uint8_t>::make("unsignedRaw", 255);
+    auto unsignedLimited = RateLimiterNode<std::uint8_t>::make("unsignedLimited", unsignedRaw, 255);
+    EXPECT_EQ(get_value<std::uint8_t>(unsignedLimited->eval(ctx)), 255);
+    unsignedRaw->set(0);
+    EXPECT_EQ(get_value<std::uint8_t>(unsignedLimited->eval(ctx)), 0);
+
+    auto boolRaw = Input<bool>::make("boolRaw", false);
+    auto boolLimited = RateLimiterNode<bool>::make("boolLimited", boolRaw, true);
+    EXPECT_FALSE(get_value<bool>(boolLimited->eval(ctx)));
+    boolRaw->set(true);
+    EXPECT_TRUE(get_value<bool>(boolLimited->eval(ctx)));
+
+    auto negativeRaw = Input<int>::make("negativeRaw", 0);
+    auto negativeLimited = RateLimiterNode<int>::make("negativeLimited", negativeRaw, -1);
+    EXPECT_EQ(get_value<int>(negativeLimited->eval(ctx)), 0);
+    negativeRaw->set(1);
+    EXPECT_EQ(get_value<int>(negativeLimited->eval(ctx)), 1);
+}
+
 // RateLimiterNode — a Lazy consumer skips while the limiter holds
 //
 // The sink is declared Lazy, which is how a consumer asks for suppression: an
