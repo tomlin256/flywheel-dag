@@ -27,9 +27,11 @@
 #include "dag.hpp"
 
 #include <any>
+#include <concepts>
 #include <cstddef>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -156,6 +158,27 @@ public:
 };
 
 using StatefulNodePtr = std::shared_ptr<IStatefulNode>;
+
+namespace detail {
+
+class StatefulNodeRegistry {
+public:
+    void add(const StatefulNodePtr& node);
+    std::vector<StatefulNodePtr> live();
+
+private:
+    std::mutex mutex_;
+    std::vector<std::weak_ptr<IStatefulNode>> nodes_;
+};
+
+StatefulNodeRegistry& statefulNodeRegistry();
+
+} // namespace detail
+
+/// Wire a stateful node after shared ownership is established, and register it
+/// weakly for Engine::checkOrphans(). Pass the concrete shared_ptr, not NodePtr.
+template<typename T> requires std::derived_from<T, IStatefulNode> && std::derived_from<T, INode>
+void wire(const std::shared_ptr<T>& self, const std::vector<NodePtr>& ins);
 
 /// Publish every restored value before settling any node. No input is pulled.
 void finishRestore(const std::vector<StatefulNodePtr>& nodes);

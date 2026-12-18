@@ -16,6 +16,8 @@
 // not change.
 
 #include <gtest/gtest.h>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
 
 #include "flywheel/dag.hpp"
 #include "flywheel/dag_engine.hpp"
@@ -24,6 +26,7 @@
 
 #include <atomic>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -34,6 +37,22 @@ using namespace dag::async;
 using namespace dag::ts;
 
 namespace {
+
+class LogCapture {
+public:
+    LogCapture() : previous_(spdlog::default_logger()) {
+        spdlog::set_default_logger(std::make_shared<spdlog::logger>(
+            "capture", std::make_shared<spdlog::sinks::ostream_sink_mt>(out_)));
+    }
+    ~LogCapture() { spdlog::set_default_logger(previous_); }
+    LogCapture(const LogCapture&) = delete;
+    LogCapture& operator=(const LogCapture&) = delete;
+    std::string text() const { return out_.str(); }
+
+private:
+    std::ostringstream out_;
+    std::shared_ptr<spdlog::logger> previous_;
+};
 
 // Identify a node by name in the discovery result vector.
 bool contains_name(const std::vector<StatefulNodePtr>& nodes,
@@ -216,6 +235,66 @@ TEST(StatefulDiscovery, CastWorksOnEveryStatefulNodeType) {
         auto sn = std::dynamic_pointer_cast<IStatefulNode>(n);
         EXPECT_NE(sn, nullptr) << "cast failed for " << n->name();
     }
+
+    LogCapture log;
+    Engine engine;
+    engine.checkOrphans();
+    for (const auto& n : nodes) {
+        EXPECT_NE(log.text().find("'" + n->name() + "'"), std::string::npos) << n->name();
+    }
+}
+
+TEST(StatefulOrphans, ReportsOnlyLivePersistableNodesNotReachedByThisEngine) {
+    auto input = Input<double>::make("input", 0.0);
+    auto reached = RollingStats::make("reached", input, 4);
+    auto orphan = EWMANode::make("orphan", input, 0.5);
+    auto optOut = OptOutStatefulNode::make("opt_out", input);
+    std::weak_ptr<IStatefulNode> expired;
+    {
+        auto temporary = DeltaNode<double>::make("expired", input);
+        expired = temporary;
+    }
+    ASSERT_TRUE(expired.expired());
+    dag::wire(orphan, {});
+
+    Engine engine;
+    engine.addOutput<double>(reached, [](const double&) {});
+    LogCapture log;
+    engine.checkOrphans();
+    const auto text = log.text();
+    const auto position = text.find("'orphan'");
+    ASSERT_NE(position, std::string::npos);
+    EXPECT_EQ(text.find("'orphan'", position + 1), std::string::npos);
+    EXPECT_EQ(text.find("'reached'"), std::string::npos);
+    EXPECT_EQ(text.find("'opt_out'"), std::string::npos);
+    EXPECT_EQ(text.find("'expired'"), std::string::npos);
+
+    engine.addOutput<double>(orphan, [](const double&) {});
+    LogCapture next;
+    engine.checkOrphans();
+    EXPECT_EQ(next.text().find("'orphan'"), std::string::npos);
+}
+
+TEST(StatefulOrphans, UsesIdentityAndIncludesNodesFromOtherEngines) {
+    auto input = Input<double>::make("input", 0.0);
+    auto reached = EWMANode::make("same_name", input, 0.5);
+    auto other = EWMANode::make("same_name", input, 0.5);
+    Engine first;
+    Engine second;
+    first.addOutput<double>(reached, [](const double&) {});
+    second.addOutput<double>(other, [](const double&) {});
+    LogCapture log;
+    first.checkOrphans();
+    EXPECT_NE(log.text().find("'same_name'"), std::string::npos);
+}
+
+TEST(StatefulOrphans, RefusesCallsFromACycle) {
+    auto input = Input<double>::make("input", 0.0);
+    Engine engine;
+    engine.addOutput<double>(input, [&](const double&) {
+        EXPECT_THROW(engine.checkOrphans(), std::runtime_error);
+    });
+    engine.step();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
