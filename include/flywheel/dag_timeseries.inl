@@ -158,6 +158,7 @@ std::vector<T> readSnapshotBuffer(const INodeState& s, const INode& node, std::s
                     const auto values = s["buf"].as<std::vector<double>>();
                     checkSnapshotValues<T>(node, type, values);
                     std::vector<T> result;
+                    result.reserve(values.size());
                     for (double value : values) result.push_back(fromSnapshot<T>(value));
                     return result;
                 } catch (const std::runtime_error& e) {
