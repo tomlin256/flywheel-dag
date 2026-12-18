@@ -141,6 +141,8 @@ public:
     virtual void restoreState(const INodeState& state) = 0;
 
     virtual void publishRestored() {}
+    /// Identity of the published output, if available without pulling an input.
+    virtual ValuePtr publishedValue() const { return {}; }
     virtual void settleRestored(RestoreSources& /*sources*/) {}
     /// Forget that a restore reached this node, without discarding its state.
     virtual RestoreMark takeRestoreMark() { return RestoreMark::None; }

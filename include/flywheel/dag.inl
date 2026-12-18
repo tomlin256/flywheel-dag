@@ -170,6 +170,14 @@ void Input<T>::set(T newVal) {
 }
 
 template<typename T>
+void Input<T>::restoreFeedback(ValuePtr value, bool pending) {
+    value_ = std::move(value);
+    markClean();
+    if (pending) markDirty();
+    notifyDownstream();
+}
+
+template<typename T>
 const T& Input<T>::get() const { return get_value<T>(value_); }
 
 template<typename T>
