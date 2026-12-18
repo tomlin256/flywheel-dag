@@ -1354,6 +1354,40 @@ TEST(JsonStoreTests, IntegralNodesRefuseMalformedExactValuesAndAcceptLegacyValue
     EXPECT_EQ(get_value<std::int64_t>(node->eval(ctx)), 1);
 }
 
+TEST(InMemoryStoreTests, IntegralStateRestoresFromABagWithoutPresenceQueries) {
+    class LegacyBag final : public INodeState {
+    public:
+        explicit LegacyBag(INodeState& inner) : inner_(inner) {}
+        Value& operator[](std::string_view key) override { return inner_[key]; }
+        const Value& operator[](std::string_view key) const override { return std::as_const(inner_)[key]; }
+        INodeState& sub(std::string_view key) override { return inner_.sub(key); }
+        const INodeState& sub(std::string_view key) const override { return std::as_const(inner_).sub(key); }
+    private:
+        INodeState& inner_;
+    };
+
+    constexpr std::int64_t sample = 9007199254740993LL;
+    auto input = Input<std::int64_t>::make("x", sample);
+    auto window = WindowNode<std::int64_t>::make("window", input, 1);
+    auto delta = DeltaNode<std::int64_t>::make("delta", input);
+    EvalContext ctx;
+    window->eval(ctx);
+    delta->eval(ctx);
+    dag::detail::MapNodeState windowState("window"), deltaState("delta");
+    LegacyBag windowBag(windowState), deltaBag(deltaState);
+    window->saveState(windowBag);
+    delta->saveState(deltaBag);
+    auto fresh = Input<std::int64_t>::make("fresh", sample);
+    auto w = WindowNode<std::int64_t>::make("window", fresh, 1);
+    auto d = DeltaNode<std::int64_t>::make("delta", fresh);
+    w->restoreState(windowBag);
+    d->restoreState(deltaBag);
+    finishRestore({w, d});
+    EXPECT_EQ(w->window().front(), sample);
+    fresh->set(sample + 1);
+    EXPECT_EQ(get_value<std::int64_t>(d->eval(ctx)), 1);
+}
+
 TEST(JsonStoreTests, ExactIntegerBuffersKeepUnsignedMaximumAndRejectAmbiguousSnapshots) {
     TempDir tmp;
     const auto path = tmp.file("snap.json");
