@@ -16,7 +16,8 @@ evaluates only the part of the graph they dirtied.
 - **Per-node invalidation** — `Eager` (recompute whenever anything upstream fired) or `Lazy`
   (recompute only when an input's value actually changed).
 - **Thread-safe sources** — `AsyncInput<T>` (latest value wins) and `AsyncQueue<T>` (every value,
-  delivered as a per-cycle batch), drained by an `Engine` that sleeps until data arrives.
+  delivered as a per-cycle batch), drained by an `Engine` that sleeps until data arrives. Plain
+  `Input<T>::set()` is not thread-safe: call it on the eval thread, not from a feed thread.
 - **An allocation-free steady state** — value buffers are recycled, and `InPlaceComputeNode`
   covers outputs that own heap.
 - **Incremental time-series nodes** (`dag::ts`) — rolling mean/stddev, EWMA, rolling min/max and
