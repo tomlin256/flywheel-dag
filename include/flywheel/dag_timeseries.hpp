@@ -109,6 +109,7 @@
 #include "dag_ring_buffer.hpp"
 #include "dag_state_store.hpp"
 #include "dag_window_status.hpp"
+#include <algorithm>
 #include <array>
 #include <deque>
 #include <format>
@@ -122,6 +123,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <utility>

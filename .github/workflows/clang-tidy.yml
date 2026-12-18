@@ -5,7 +5,8 @@
 # What it runs. Nothing is built: clang-tidy reads <tree>/compile_commands.json, so each leg configures a tree with the gate on
 # and runs the tests whose names begin clang_tidy_: one per translation unit that a target of the project compiles, through which
 # the engine's headers are checked; clang_tidy_units, which holds that list to the tree's compile database;
-# clang_tidy_headers_alone, which compiles each of the engine's headers as the only include of a unit; and the ones that prove
+# clang_tidy_headers_alone, which compiles each of the engine's headers as the only include of a unit;
+# clang_tidy_include_cleaner, which checks the direct standard includes of headers and their inline definitions; and the ones that prove
 # the gate bites (the version, the checks, three canaries). The macOS leg is the only gate on what the macOS SDK adds, and on
 # what LLVM's own libc++ shows: Homebrew's llvm carries it, and clang_tidy_headers_alone compiles against it there.
 #
@@ -70,7 +71,7 @@ jobs:
     - uses: actions/checkout@v6
 
     # The key is fetched to the runner's temp directory and checked against the fingerprint before apt is told to trust it.
-    - name: Install clang-tidy ${{ env.LLVM_MAJOR }} (Ubuntu)
+    - name: Install LLVM lint tools ${{ env.LLVM_MAJOR }} (Ubuntu)
       if: runner.os == 'Linux'
       run: |
         . /etc/os-release
@@ -80,8 +81,9 @@ jobs:
         sudo install -D -m 0644 "$RUNNER_TEMP/llvm.asc" /etc/apt/keyrings/apt.llvm.org.asc
         echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.asc] https://apt.llvm.org/$VERSION_CODENAME/ llvm-toolchain-$VERSION_CODENAME-$LLVM_MAJOR main" | sudo tee /etc/apt/sources.list.d/llvm.list
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends "clang-tidy-$LLVM_MAJOR"
+        sudo apt-get install -y --no-install-recommends "clang-tidy-$LLVM_MAJOR" "clang-tools-$LLVM_MAJOR"
         echo "CLANG_TIDY=clang-tidy-$LLVM_MAJOR" >> "$GITHUB_ENV"
+        echo "INCLUDE_CLEANER=clang-include-cleaner-$LLVM_MAJOR" >> "$GITHUB_ENV"
 
     # Homebrew's llvm is the latest major and keg-only, so the tool is found by its prefix.
     - name: Install clang-tidy (macOS)
@@ -89,17 +91,19 @@ jobs:
       run: |
         brew install llvm
         echo "CLANG_TIDY=$(brew --prefix llvm)/bin/clang-tidy" >> "$GITHUB_ENV"
+        echo "INCLUDE_CLEANER=$(brew --prefix llvm)/bin/clang-include-cleaner" >> "$GITHUB_ENV"
 
     - name: Tool versions
       run: |
         cmake --version | head -1
         "$CLANG_TIDY" --version | head -1
+        "$INCLUDE_CLEANER" --version | head -1
 
     # -Werror=author -Werror=deprecated: any CMake author or deprecation warning fails the configure, as in ci.yml;
     # test_strict_flags holds the spelling, and test_ci_clang_tidy that this line carries them. The preset
     # names the tree and the build type.
     - name: Configure
-      run: cmake --preset ${{ matrix.preset }} -Werror=author -Werror=deprecated -DFLYWHEEL_DAG_CLANG_TIDY="$CLANG_TIDY"
+      run: cmake --preset ${{ matrix.preset }} -Werror=author -Werror=deprecated -DFLYWHEEL_DAG_CLANG_TIDY="$CLANG_TIDY" -DFLYWHEEL_DAG_INCLUDE_CLEANER="$INCLUDE_CLEANER"
 
     # The test preset passes --output-on-failure, so a failing unit prints clang-tidy's findings, and noTestsAction: error fails
     # a run that selects no test. The first ctest only prints how many tests the run is (the Total Tests line); the runner's core
