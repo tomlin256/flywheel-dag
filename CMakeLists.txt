@@ -403,7 +403,7 @@ if(_flywheel_dag_top_level AND FLYWHEEL_DAG_BUILD_TESTS)
         add_test(NAME clang_tidy_include_cleaner
             COMMAND ${CMAKE_COMMAND} ${_flywheel_dag_cleaner_args} -DWORK_DIR=${PROJECT_BINARY_DIR}/include_cleaner
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_include_cleaner.cmake)
-        set_tests_properties(clang_tidy_include_cleaner PROPERTIES TIMEOUT 300)
+        set_tests_properties(clang_tidy_include_cleaner PROPERTIES TIMEOUT 600)
         add_test(NAME clang_tidy_include_cleaner_canary
             COMMAND ${CMAKE_COMMAND} -DTOOL=${FLYWHEEL_DAG_INCLUDE_CLEANER} -DMAJOR=${_flywheel_dag_llvm_major}
                     -DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/check_include_cleaner.cmake

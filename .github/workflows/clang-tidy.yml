@@ -27,7 +27,7 @@
 # the build and the lint read.
 #
 # The same locally:
-#   cmake --preset relwithdebinfo-macos-arm64 -DFLYWHEEL_DAG_CLANG_TIDY=clang-tidy
+#   cmake --preset relwithdebinfo-macos-arm64 -DFLYWHEEL_DAG_CLANG_TIDY=clang-tidy -DFLYWHEEL_DAG_INCLUDE_CLEANER=clang-include-cleaner
 #   ctest --preset relwithdebinfo-macos-arm64 -R '^clang_tidy_' -j8
 name: clang-tidy
 
