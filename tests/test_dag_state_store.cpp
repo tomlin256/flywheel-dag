@@ -671,6 +671,83 @@ TEST(NodeStateTests, WindowNodeSaveRestore) {
     EXPECT_EQ(win->window(), win2->window());
 }
 
+template<typename Make, typename Observe>
+static void checkOversizedRestore(Make make, Observe observe, const std::string& prefix,
+                                  const std::string& limit) {
+    for (const std::size_t width : {5u, 8u}) {
+        SCOPED_TRACE(width);
+        auto source = alwaysFiringInput();
+        auto wide = make(source, width);
+        EvalContext ctx;
+        for (int k = 1; k <= 20; ++k) {
+            source->set(k == 20 ? 1000.0 : k);
+            wide->eval(ctx);
+        }
+        InMemoryStateStore store;
+        store.save({wide});
+        auto input = alwaysFiringInput();
+        auto node = make(input, 4);
+        auto twin = make(input, 4);
+        for (int k = 1; k <= 3; ++k) {
+            input->set(k);
+            node->eval(ctx);
+            twin->eval(ctx);
+        }
+        try {
+            store.restore({node});
+            FAIL() << "accepted an oversized snapshot";
+        } catch (const std::runtime_error& e) {
+            EXPECT_EQ(e.what(), prefix + ": the snapshot holds " + std::to_string(width)
+                                + " samples, more than the " + limit + " of 4");
+        }
+        EXPECT_EQ(observe(node, ctx), observe(twin, ctx));
+        for (int k = 4; k <= 12; ++k) {
+            input->set(k);
+            node->eval(ctx);
+            twin->eval(ctx);
+            EXPECT_EQ(observe(node, ctx), observe(twin, ctx));
+        }
+    }
+}
+
+TEST(NodeStateTests, RollingStatsRefusesASnapshotOfALargerWindow) {
+    checkOversizedRestore(
+        [](const auto& in, std::size_t w) { return RollingStats::make("rolling.stats", in, w); },
+        [](const auto& n, EvalContext&) {
+            return std::tuple{n->count(), n->mean(), n->variance(), n->prevMean(), n->prevStddev()};
+        }, "RollingStats 'rolling.stats'", "window");
+}
+
+TEST(NodeStateTests, DelayNodeRefusesASnapshotOfALongerDelay) {
+    checkOversizedRestore(
+        [](const auto& in, std::size_t w) { return DelayNode<double>::make("delay", in, w); },
+        [](const auto& n, EvalContext& ctx) {
+            return std::tuple{n->bufferedCount(), n->isWarm(), get_value<double>(n->eval(ctx))};
+        }, "DelayNode 'delay'", "delay");
+}
+
+TEST(NodeStateTests, WindowNodeRefusesASnapshotOfALargerCapacity) {
+    const auto make = [](const auto& in, std::size_t w) { return WindowNode<double>::make("window", in, w); };
+    checkOversizedRestore(make, [](const auto& n, EvalContext&) { return n->window(); },
+                          "WindowNode 'window'", "capacity");
+    auto input = alwaysFiringInput();
+    auto full = make(input, 4);
+    feed(input, full, {1, 2, 3, 4});
+    InMemoryStateStore store;
+    store.save({full});
+    auto restored = make(input, 4);
+    ASSERT_TRUE(store.restore({restored}));
+    EXPECT_EQ(restored->window(), full->window());
+}
+
+TEST(NodeStateTests, OutlierGateRefusesASnapshotOfALargerWindow) {
+    checkOversizedRestore(
+        [](const auto& in, std::size_t w) { return OutlierGateNode::make("gate", in, w, 3.0); },
+        [](const auto& n, EvalContext& ctx) {
+            return std::pair{n->lastWasOutlier(), get_value<double>(n->eval(ctx))};
+        }, "RollingStats 'gate.stats'", "window");
+}
+
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
