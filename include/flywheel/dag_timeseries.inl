@@ -113,10 +113,17 @@ T readSnapshotNumber(const INodeState& s, std::string_view key, const INode& nod
         }
         if (!s.contains(key)) {
             try {
-                return checkedSnapshotValue<T>(node, type, key, s[key].as<double>());
-            } catch (const std::runtime_error& e) {
-                throw std::runtime_error(std::format(
-                    "node '{}': cannot read '{}' or '{}': {}", node.name(), key, exact, e.what()));
+                const auto values = readExact<T>(s, exact, node);
+                if (values.size() != 1)
+                    throw std::runtime_error(std::format("node '{}': invalid integral snapshot key '{}'", node.name(), exact));
+                return values[0];
+            } catch (const std::runtime_error&) {
+                try {
+                    return checkedSnapshotValue<T>(node, type, key, s[key].as<double>());
+                } catch (const std::runtime_error& e) {
+                    throw std::runtime_error(std::format(
+                        "node '{}': cannot read '{}' or '{}': {}", node.name(), key, exact, e.what()));
+                }
             }
         }
     }
@@ -145,14 +152,18 @@ std::vector<T> readSnapshotBuffer(const INodeState& s, const INode& node, std::s
         }
         if (!s.contains("buf")) {
             try {
-                const auto values = s["buf"].as<std::vector<double>>();
-                checkSnapshotValues<T>(node, type, values);
-                std::vector<T> result;
-                for (double value : values) result.push_back(fromSnapshot<T>(value));
-                return result;
-            } catch (const std::runtime_error& e) {
-                throw std::runtime_error(std::format(
-                    "node '{}': cannot read 'buf' or 'bufExact': {}", node.name(), e.what()));
+                return readExact<T>(s, "bufExact", node);
+            } catch (const std::runtime_error&) {
+                try {
+                    const auto values = s["buf"].as<std::vector<double>>();
+                    checkSnapshotValues<T>(node, type, values);
+                    std::vector<T> result;
+                    for (double value : values) result.push_back(fromSnapshot<T>(value));
+                    return result;
+                } catch (const std::runtime_error& e) {
+                    throw std::runtime_error(std::format(
+                        "node '{}': cannot read 'buf' or 'bufExact': {}", node.name(), e.what()));
+                }
             }
         }
     }
