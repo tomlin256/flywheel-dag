@@ -406,8 +406,9 @@ file of the checkout, on every CMake. A new CMake file uses a target command, or
 top-level configure reports the category for what it fetches as a warning, and for this project's own files as an
 error; `test_strict_configure` holds both. A project that pulls the engine in gets no such demotion.
 
-That function and the two checks above come from [build-tools](https://github.com/tomlin256/build-tools): `cmake/shared/`
-is a copy of it at the tag that `cmake/shared/MANIFEST` names. The copy is never edited in place. A fix is made and
+That function and the check run by `test_non_target_directives` come from
+[build-tools](https://github.com/tomlin256/build-tools): `cmake/shared/` is a copy of it at the tag that
+`cmake/shared/MANIFEST` names. The copy is never edited in place. A fix is made and
 released there, and reaches this project when the copy is written again from a checkout of build-tools:
 
 ```bash
