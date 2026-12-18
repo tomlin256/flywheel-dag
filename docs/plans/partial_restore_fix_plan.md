@@ -1,6 +1,9 @@
 # A Store's Restore That Throws Puts Back the Nodes It Restored
 
-**Status: Proposed. D1 is Rob's call:** my default puts a node back as exact as a restore of its own snapshot, and
+**Status: implemented.** D1 approved at snapshot fidelity, not bit-exact live-state fidelity. Linux checks are left to CI.
+The measurements and alternative designs below describe the prototype.
+
+**Original proposal. D1 is Rob's call:** my default puts a node back as exact as a restore of its own snapshot, and
 every design that puts a `RollingStats` back exact in the rollback alone breaks the plan's bar (What it costs, D1). D2
 to D4 below are my defaults, each one a place to edit before approving.
 
@@ -916,6 +919,22 @@ Commit: `docs: record the outcome`.
 | Step | Status | Notes |
 |---|---|---|
 | 0 — Approval | Proposed; D1 is Rob's call | Written on the stacks as they stand, (A) `4dbee32` and (B) `62bf383`, both on `e845b81`, whose last commits are this plan's 15th test, with its wording of when a node put back stops being unfinished, `7ba2820` and `9146fa2`, and then flywheel-dag#101's comment of its own test, over flywheel-dag#101's from its review and this plan's comments of `Engine::restoreState()` and `restoreEach()`, the engine's outputs due when the store throws, `7495e1d` and `00d76eb`, and Step 1's checks of the store's error (D4) below them. On `7495e1d` and `00d76eb` the 136 tests of the three suites, and the 122 of the four other suites that restore a node, pass on both, with AddressSanitizer and UndefinedBehaviorSanitizer reporting nothing in the three; clang-tidy reports nothing in the three units on (A). The whole tree passes on the Mac on `af2701e` and `07cb3d9`, which hold the engine change, 146 of 146 `ctest` tests with clang-tidy and `bench_hot_path --invariants` matching, and GCC 13.3 in `ubuntu-dev` built them with CI's flags, with no CMake or build warning, 94 of 94, the invariants matching; `adf3df4` and `809f3cf` differ from them in comments alone, and pass the whole tree on the Mac, 146 of 146, `--invariants` matching; `7ba2820` and `9146fa2` add flywheel-dag#101's code of `f37e77d` and `9f5ecf5`, its comments and tests, and this plan's wording of `restoreEach()`'s comment and its 15th test, and the tops differ from them in a test's comment alone. On `7ba2820` and `9146fa2` the whole tree passes on the Mac with clang-tidy and CI's flags, 146 of 146 with no warning, `--invariants` matching; AddressSanitizer and UndefinedBehaviorSanitizer report nothing in the seven suites that restore a node, 265 tests on each; and GCC 13.3 in `ubuntu-dev` built each with CI's flags, no CMake or build warning, 94 of 94, the invariants matching. flywheel-dag#101's run on `f37e77d` and `9f5ecf5` passes its five suites, 168 of 168, the three suites' 141 among them. The hand-made changes of the rollback, four on the bags and four on the engine among them, and the probes of What the rollback leaves are measured on (A), the four on the bags on (B) as well; the read-order changes on (A) with the restores alone and without them, and on (B) with them. The red-first table, D1's exact copy and the costs in three sessions are measured on `02c6455` and `5990b46`, and the 849 tests of the other 34 suites with the fix on `5990b46`. After the review of the five plans, What it costs states the plan's bar, and D1 says why a put-back is held to a restore's exactness, what would make it exact, and that the choice is Rob's; nothing was built or timed for that. After a run of flywheel-dag#98's hand-made changes on the stack found that the rollback hid them, the earlier plans' tests of a refused snapshot restore the node alone before the store does (Step 1): without them 14 of the 23 read-order changes fail nothing on `7495e1d`, and with them each fails a test, the same tests on both stacks. flywheel-dag#101's closing design gave the JSON bag of those restores the file's revision, as the store gives it, and added a test of its own that restores alone. Its review found that copies answering no `contains()` failed nothing, since a node that refuses its copy is as it was all the same: `EveryStatefulNodeTakesBackWhatItSaved`'s put-back now requires the `LevelNode`'s refusal as it was thrown, and `expectRefused()` a store's error that names no node that threw when put back, and those copies fail both. The review of this plan found that after a `finishRestore()` that threw part-way the output of a node that had published its value and was clean was not due, its callback missing the value, and that the change making every output due when the store throws failed nothing: the engine now makes them due, and before its own `finishRestore()`, and `ARestoreWhoseSecondHalfThrowsDeliversWhatItPublishedAtTheNextStep` fails without either, each at one of its stores. flywheel-dag#101's review kept a node unfinished until a `publishRestored()` publishes the value its state gives or finds that it gives none, or it takes a sample, which made untrue three comments that had the next `Engine::restoreState()` forget that a node is unfinished: `restoreEach()`'s is worded again here (Step 2), the engine's two by flywheel-dag#101's plan. The 15th test, `ANodePutBackSavesWhatItSavedUntilItsNextSample`, holds what a node put back while unfinished saves through restores that do not finish it, and after its next sample: it fails on `adf3df4` and `809f3cf`, alone of its suite, and passes on `bee4c69` and `6a47a81`, where the three suites pass, 142 of 142, and the four hand-made changes on the engine's marks fail what they fail on `7495e1d`. At the tops the three suites hold 143 tests, with flywheel-dag#101's test from `3479875`, and pass. To do before approval: Rob's D1 |
-| 1 — The fix, tests first | | |
-| 2 — The comments | | |
-| 3 — Close | | |
+| D1 — Final approval | Done | Snapshot fidelity, including the node's ordinary rounding limits. |
+| 1 — The fix | Done | `b8d6ee6`, on the landed two-phase restore. |
+| 2 — The comments | Done | Store and engine declarations document refusal, rollback failure, and partial publication separately. |
+| 3 — Close | macOS complete | Linux assigned to CI. |
+
+## Outcome
+
+Both built-in stores now take all rollback bags before the first read can change shared state. A refusal puts back
+the node that threw and every earlier node that took the snapshot. It publishes nothing. A failure during
+publication does not undo the snapshot; an engine delivers changed values already published at the next cycle.
+
+On macOS arm64 all 146 CTest checks passed, including clang-tidy. Benchmark invariants matched unchanged, and
+the seven restore-related suites passed under ASan/UBSan. The strict configure flags were used; CMake 4.5.1
+reported two non-target-directive warnings in the fetched GoogleTest/GoogleMock configuration.
+
+In an isolated control without rollback and with the old engine scheduling, 11 regression tests failed.
+Six further mutations were caught individually: skipping the refusing node, touching a skipped node, stopping
+at the first rollback failure, omitting the finish, and omitting either of the two output-due updates. The unmodified
+controls passed. These checks do not repeat the prototype's full mutation or timing matrices. No local Linux build was run.
