@@ -76,6 +76,15 @@ TEST(BenchArgs, TakesInvariantsBeforeOrAfterTheCount) {
     }
 }
 
+TEST(BenchArgs, TakesQueueArrivalsButNotWithInvariants) {
+    const bench::Options options = parse({"--queue-arrivals", "5000"});
+    EXPECT_TRUE(options.error.empty()) << options.error;
+    EXPECT_EQ(options.cycles, 5000);
+    EXPECT_TRUE(options.queueArrivals);
+    EXPECT_FALSE(parse({"--queue-arrivals", "--invariants"}).error.empty());
+    EXPECT_FALSE(parse({"--invariants", "--queue-arrivals"}).error.empty());
+}
+
 TEST(BenchArgs, RejectsAnUnknownFlag) {
     EXPECT_FALSE(parse({"--json"}).error.empty());
 }

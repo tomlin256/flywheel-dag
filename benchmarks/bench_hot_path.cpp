@@ -17,6 +17,7 @@
 //     B=build/relwithdebinfo-macos-arm64/bin/bench_hot_path
 //     $B                # 200000 measured cycles per row
 //     $B --invariants   # the exact columns only
+//     $B --queue-arrivals  # include an allocating AsyncQueue arrival row
 //
 // or the tree for your host (relwithdebinfo-linux-arm64, relwithdebinfo-linux-x86_64).
 //
@@ -25,8 +26,9 @@
 //
 //   allocs/cycle  calls per measured cycle to the global allocation functions,
 //                 all twenty, which tests/allocation_counter.hpp replaces; 0 in
-//                 every row, since the engine's steady state recycles its value
-//                 buffers.
+//                 every default row, since the engine's steady state recycles
+//                 its value buffers. Queue arrivals allocate batches, and their
+//                 allocation count can depend on the standard library.
 //   callbacks     output callbacks fired over the measured cycles.
 //   checksum      the sum of every value those callbacks received.
 //
@@ -35,7 +37,7 @@
 // this file with -ffp-contract=off, so no compiler fuses a multiply-add that
 // another would not.
 //
-// Usage: bench_hot_path [cycles] [--invariants]
+// Usage: bench_hot_path [cycles] [--invariants | --queue-arrivals]
 
 #include <chrono>
 #include <cmath>
@@ -181,6 +183,24 @@ bench::Row idleQueues(long cycles) {
     }
 
     return measure("idle-queues", cycles, sink, fired, [&](long) { engine.step(); });
+}
+
+// One queue receives a value on every cycle; unlike the default rows, delivery
+// allocates a batch. This row is opt-in and is not part of --invariants.
+bench::Row queueArrivals(long cycles) {
+    async::Engine engine;
+    auto queue = async::AsyncQueue<double>::make("queue");
+    engine.addSource(queue);
+    double sink = 0.0;
+    long fired = 0;
+    engine.addOutput<std::vector<double>>(queue, [&](const std::vector<double>& batch) {
+        for (const double v : batch) sink += v;
+        ++fired;
+    });
+    return measure("queue-arrivals", cycles, sink, fired, [&](long) {
+        queue->post(1.0);
+        engine.step();
+    });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -455,14 +475,14 @@ bench::Row tangent(long cycles)  { return sensitivityRow("tangent", cycles, Swee
 int main(int argc, char** argv) try {
     const bench::Options options = bench::parseArgs(argc, argv);
     if (!options.error.empty()) {
-        std::fprintf(stderr, "%s: %s\nusage: %s [cycles] [--invariants]\n",
+        std::fprintf(stderr, "%s: %s\nusage: %s [cycles] [--invariants | --queue-arrivals]\n",
                      argv[0], options.error.c_str(), argv[0]);
         return 2;
     }
 
     // Every row runs before anything prints, so a failure never leaves a
     // partial result that reads as a complete one.
-    const std::vector<bench::Row> rows = {
+    std::vector<bench::Row> rows = {
         chain(options.cycles),
         idleQueues(options.cycles),
         ingest(options.cycles),
@@ -473,6 +493,7 @@ int main(int argc, char** argv) try {
         gradient(options.cycles),
         tangent(options.cycles),
     };
+    if (options.queueArrivals) rows.push_back(queueArrivals(options.cycles));
 
     const std::string out = options.invariants ? bench::invariants(options.cycles, rows)
                                                : bench::table(options.cycles, rows);
