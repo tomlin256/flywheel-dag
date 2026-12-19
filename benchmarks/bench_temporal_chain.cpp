@@ -10,9 +10,10 @@
 #include "flywheel/dag_aad.hpp"
 
 #include <chrono>
+#include <exception>
 #include <iostream>
 
-int main() {
+int main() try {
     using namespace dag;
     for (const int length : {128, 256}) {
         auto x = Input<double>::make("x", 0.0);
@@ -35,4 +36,7 @@ int main() {
                   << std::chrono::duration<double, std::nano>(elapsed).count() / samples
                   << " ns/sample, checksum " << checksum << '\n';
     }
+} catch (const std::exception& e) {
+    std::cerr << "bench_temporal_chain: " << e.what() << '\n';
+    return 1;
 }

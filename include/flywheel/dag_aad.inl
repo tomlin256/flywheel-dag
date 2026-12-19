@@ -875,7 +875,7 @@ struct TemporalTangentNode::TrackingState {
     };
     struct Entry {
         Tangent tangent;
-        std::uint64_t sweep;
+        std::uint64_t sweep = 0;
     };
     struct Sample {
         double value = 0.0;
