@@ -662,7 +662,7 @@ void expectRefusedAlone(const StatefulNodePtr& node, nlohmann::json state, bool 
 } // namespace
 
 template<typename Make>
-static void checkMissingKeys(Make make, std::set<std::string> optionalKeys = {}) {
+static void checkMissingKeys(Make make, const std::set<std::string>& optionalKeys = {}) {
     TempDir tmp;
     const auto path = tmp.file("snap.json");
     auto input = Input<double>::make("x", 0.0);
