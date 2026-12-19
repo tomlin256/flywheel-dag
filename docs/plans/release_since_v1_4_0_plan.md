@@ -78,7 +78,7 @@ The plan is committed as Proposed, locally, and not pushed. Nothing else lands u
 
 **Done when:** `git status` is clean on that commit, and flywheel-dag#132 and flywheel-dag#131 carry the plan's path.
 
-Commit: `docs(#132): add plan for releasing the fixes since v1.4.0`, then `docs(#132): record the approval in the plan`.
+Commits: `docs: add plan for releasing the fixes since v1.4.0`, then `docs: record the approval in the plan`.
 
 ### Step 1 — The gate green (flywheel-dag#131)
 
@@ -99,7 +99,7 @@ needs a design stops the plan for a decision.
 **Done when:** a tree configured with `-Werror=author -Werror=deprecated -DFLYWHEEL_DAG_CLANG_TIDY=clang-tidy` builds
 with no warning and every `clang_tidy_` test and every other test passes, on the Mac.
 
-Commit: `fix(#131): narrow RunState and take checkMissingKeys' set by reference`.
+Commit: `fix: narrow RunState and take checkMissingKeys' set by reference`.
 
 ### Step 2 — The scope, read in full
 
@@ -163,7 +163,7 @@ step lists, and the last `Sanitizers` run on `main`. A failure the release carri
 This plan's Status and Outcome, flywheel-dag#131 and flywheel-dag#132 closed by hand after their closing comments. The
 commit is pushed once the release commit's `CI` run has finished.
 
-Commit: `docs(#132): record the outcome`.
+Commit: `docs: record the outcome`.
 
 ## Self-review
 
