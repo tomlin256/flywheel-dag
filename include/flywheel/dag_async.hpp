@@ -218,9 +218,20 @@ public:
 private:
     explicit AsyncQueue(std::string n, std::size_t maxSz);
 
+    /// flush()'s arrival path: the swap, the batch, its publication and the
+    /// invalidation of downstream. Out of line ([[gnu::noinline]]), so that the
+    /// registers it needs are saved by it, and not by a flush() that finds nothing.
+    [[gnu::noinline]] std::size_t deliverArrivals();
+
     std::string name_;
     ValuePtr value_;                                // holds std::vector<T>
     ValuePtr emptyValue_;                           // the one [] value; flush() rebinds value_ to it
+    // True exactly when queue_ is not empty. post() and deliverArrivals() write it
+    // with mutex_ held, and flush() reads it without, so a flush that finds it clear
+    // takes no lock.
+    std::atomic<bool> arrivals_{false};
+    static_assert(std::atomic<bool>::is_always_lock_free,
+        "AsyncQueue: flush() reads arrivals_ to avoid taking a lock, so the read must not be one");
     mutable std::mutex mutex_;
     std::deque<T> queue_;
     std::deque<T> drain_;                           // flush() only — eval thread, never post();

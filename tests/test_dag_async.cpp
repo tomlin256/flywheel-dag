@@ -46,6 +46,7 @@
 #include <cmath>
 #include <functional>
 #include <future>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <sstream>
@@ -542,6 +543,122 @@ TEST(AsyncQueue, AlternatingEmptyAndNonemptyFlushes) {
         q->post(i + 10);
         EXPECT_EQ(q->flush(), 2u);
         EXPECT_EQ(get_value<std::vector<int>>(q->eval(ctx)), (std::vector<int>{i, i + 10}));
+    }
+}
+
+// ── The idle flush reads a flag, and the flag follows the queue ──────────────
+//
+// flush() takes the lock only when `arrivals_` says queue_ holds values. post()
+// sets the flag and a delivery clears it, both under the lock, and a flush reads
+// it without. These pin what that must keep true: a value that is waiting is
+// never left under a clear flag, whichever way a post and a delivery interleave.
+
+namespace {
+
+/// An int whose copy constructor runs a hook set by the test, once, and that has no
+/// move constructor, so the queue's moves of it are copies. The delivery builds its
+/// batch from the queued values, and the hook runs there: after the arrival path has
+/// released the lock and before it has published the batch, which is where a post from
+/// another thread can land. The hook may throw.
+struct HookedInt {
+    int value = 0;
+    static inline std::function<void()> onCopy;   // taken, and cleared, by the next copy
+
+    HookedInt() = default;
+    HookedInt(int v) : value(v) {}
+    HookedInt(const HookedInt& other) : value(other.value) {
+        if (onCopy) {
+            const std::function<void()> hook = std::move(onCopy);
+            onCopy = nullptr;
+            hook();
+        }
+    }
+    HookedInt& operator=(const HookedInt&) = default;
+    bool operator==(const HookedInt& other) const { return value == other.value; }
+};
+
+std::vector<HookedInt> hooked(std::initializer_list<int> values) {
+    return std::vector<HookedInt>(values.begin(), values.end());
+}
+
+}  // namespace
+
+TEST(AsyncQueue, APostDuringDeliveryIsDeliveredByTheNextFlush) {
+    auto q = AsyncQueue<HookedInt>::make("q");
+    EvalContext ctx;
+
+    q->post(1);
+    HookedInt::onCopy = [&] { q->post(2); };   // lands while flush() builds its batch
+
+    EXPECT_EQ(q->flush(), 1u);
+    const ValuePtr first = q->eval(ctx);
+    EXPECT_EQ(get_value<std::vector<HookedInt>>(first), hooked({1}));
+    EXPECT_EQ(q->pendingCount(), 1u);
+
+    EXPECT_EQ(q->flush(), 1u)
+        << "the value posted during the delivery is waiting, and the flag must say so";
+    const ValuePtr second = q->eval(ctx);
+    EXPECT_EQ(get_value<std::vector<HookedInt>>(second), hooked({2}));
+
+    EXPECT_EQ(q->flush(), 0u);
+    EXPECT_TRUE(get_value<std::vector<HookedInt>>(q->eval(ctx)).empty());
+}
+
+TEST(AsyncQueue, ValuesWhoseDeliveryThrewComeOutWithTheNextArrivals) {
+    auto q = AsyncQueue<HookedInt>::make("q");
+    EvalContext ctx;
+
+    q->post(1);
+    q->post(2);
+    int thrown = 0;
+    HookedInt::onCopy = [&thrown] { ++thrown; throw std::runtime_error("copy"); };
+    EXPECT_THROW(q->flush(), std::runtime_error);
+    EXPECT_EQ(thrown, 1);
+
+    q->post(3);
+    EXPECT_EQ(q->flush(), 1u);
+    const ValuePtr first = q->eval(ctx);
+    EXPECT_EQ(get_value<std::vector<HookedInt>>(first), hooked({3}));
+    EXPECT_EQ(q->pendingCount(), 2u) << "the two values the throw left behind are queued again";
+
+    EXPECT_EQ(q->flush(), 2u) << "and the flag says so: they are delivered by the next flush";
+    const ValuePtr second = q->eval(ctx);
+    EXPECT_EQ(get_value<std::vector<HookedInt>>(second), hooked({1, 2}));
+
+    EXPECT_EQ(q->flush(), 0u);
+}
+
+TEST(AsyncQueue, ConcurrentPostsAreEachDeliveredOnceAndInOrder) {
+    constexpr int kPosts = 20000;
+    auto q = AsyncQueue<int>::make("q", /*maxQueueSize=*/kPosts);   // never full: nothing drops
+    std::atomic<bool> go{false};
+    std::atomic<bool> done{false};
+
+    std::thread poster([&] {
+        while (!go.load()) {}
+        for (int i = 0; i < kPosts; ++i) q->post(i);
+        done = true;
+    });
+
+    EvalContext ctx;
+    std::vector<int> delivered;
+    const auto collect = [&] {
+        q->flush();
+        const ValuePtr batch = q->eval(ctx);
+        const std::vector<int>& values = get_value<std::vector<int>>(batch);
+        delivered.insert(delivered.end(), values.begin(), values.end());
+    };
+
+    go = true;
+    while (!done.load()) collect();   // flushes that race every post
+    poster.join();
+    collect();                        // every post has finished: this flush takes what is left
+
+    ASSERT_EQ(delivered.size(), static_cast<std::size_t>(kPosts));
+    for (int i = 0; i < kPosts; ++i) {
+        if (delivered[static_cast<std::size_t>(i)] != i) {
+            FAIL() << "delivery " << i << " is " << delivered[static_cast<std::size_t>(i)];
+        }
     }
 }
 
