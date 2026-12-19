@@ -1,6 +1,6 @@
 # An Idle `AsyncQueue::flush()` Takes No Lock and Builds No Frame
 
-**Status: Approved (2026-12-19); Steps 1 and 2 done, Step 3 to do.**
+**Status: Done (2026-12-19), not released.** Approved as written, with D1 at the flag design and D2 at no release in this plan. The Outcome at the end records what the steps found.
 
 Closes [flywheel-dag#79](https://github.com/tomlin256/flywheel-dag/issues/79).
 
@@ -322,4 +322,62 @@ Commit: `docs: record the outcome`.
 | 0 — Approval | Done | Committed as Proposed; approved by Rob on 2026-12-19 as written, D1 and D2 at their defaults |
 | 1 — The flag, the split and the compare, tests first | Done | Mac: full build and `ctest` 150 of 150 with the CI flags and the clang-tidy tests, `bench_hot_path --invariants` matches, `flush()` is the prototype's instruction for instruction, `test_dag_async` clean under ThreadSanitizer (the stress test 20 times). GCC 13.3: build and `ctest` 150 of 150. GCC 15.2 compiles both async test files with no diagnostic, on aarch64 and at x86-64-v3. The hand-made changes gave the table's rows against the committed code. The hook is a copy constructor and the stress test flushes until the poster is done, as the text above now says |
 | 2 — The comments | Done | The block comment over `AsyncQueue` and the drain deque's member comment; the rest were written with Step 1. Mac: full build and `ctest` 150 of 150 with the CI flags |
-| 3 — Close | Not started | |
+| 3 — Close | Done | The Outcome, the push, the closing comment on flywheel-dag#79 |
+
+## Outcome
+
+Done on `main`, not released. flywheel-dag#79 is closed by hand after the push, with a comment that links this file.
+
+| Commit | Step | What |
+|---|---|---|
+| `7ef625b`, `f81280f` | 0 | the plan, and its approval |
+| `0df55ca` | 1 | the flag, `deliverArrivals()`, the compare, and the three tests |
+| `5b7c32e` | 2 | the block comment over `AsyncQueue`, and the drain deque's comment |
+| this commit | 3 | this Outcome |
+
+**The numbers stand for the committed code.** In `bench_hot_path` the committed `AsyncQueue<double>::flush()` is the
+prototype's, instruction for instruction (36 lines of normalised disassembly, no difference): `ldrb`, `tbz`, two `ldr`,
+`cmp` and `b.eq` before the return on the idle path, no stack adjustment and no call, and a branch to `deliverArrivals()`
+on an arrival. `deliverArrivals()` is the prototype's too, but for three `adrp`/`add` pairs that load a vtable's address,
+which sit where the two binaries' layouts put them. So the committed code was not timed again, and the figures under
+"What it costs" are its figures: `idle-queues` 237.5 to 105.4 ns a cycle (−55.7%, slower at none of the 16 alignments,
+each row once and in rotation), `queue-arrivals` +0.00% once and −0.11% in rotation, the idle path 37 instructions to 8.
+
+**Step 1, tests first.** The three new tests pass against v1.5.0's headers, and the three of them 200 times in a row.
+With the change the 17 `AsyncQueue` tests and the 21 in `test_value_slot` pass, and no other test changes its result.
+
+**The hand-made changes,** on a scratch copy of `include/` with the committed tests compiled against it, gave the rows of
+the table in Step 1 test for test, and none for the control. The flag cleared after the batch is published and the
+delivery storing `false`, in the lock or after it, pass v1.5.0's suite (checked again against the committed code) and
+fall to the new tests. The flag stored from `!queue_.empty()` once the lock is released survives 600 plain runs of the
+stress test again, which now flushes until the poster is done, and fails 5 runs of 5 under ThreadSanitizer with a data
+race in `deque::push_back`, where the control is clean 5 of 5.
+
+**The gates, Apple clang 21 and CMake 4.4.5 here.**
+
+- Configure with `-Werror=author -Werror=deprecated` printed no diagnostic and each build no warning. `ctest` passed
+  150 of 150 after Step 1 and after Step 2, the clang-tidy tests among them.
+- `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt`, which did not change.
+- `test_dag_async` under `tsan-macos-arm64`: 156 tests and no report, and the concurrent test 20 times, no report.
+- GCC 13.3 in `ubuntu-dev`: build with no warning and `ctest` 150 of 150, after Step 1 and again on the final tree.
+- GCC 15.2 in a throwaway `ubuntu:26.04`: `test_dag_async.cpp` and `test_value_slot.cpp` compile with `-Wall -Wextra
+  -Wpedantic -Werror` and no diagnostic, on aarch64 and at `-march=x86-64-v3`. Nothing else of the suite was built there.
+
+**Where the work differs from the approved plan.**
+
+- `HookedInt`'s hook is a copy constructor, and the type has no move constructor, so the queue's moves of it are copies.
+  A move constructor that throws on purpose drew a clang-tidy finding either way: `performance-noexcept-move-constructor`
+  without a specifier and `bugprone-unsafe-to-allow-exceptions` with `noexcept(false)`. The tests assert the same things.
+- The stress test flushes until the poster is done and not 2,000 times, which is the shape `stressConcurrentReads` has
+  in the same file, and puts every post against a flush.
+- The comments of the code Step 1 touched were written with Step 1, so that no commit leaves one false. Step 2 is the
+  block comment over `AsyncQueue` and the drain deque's member comment.
+- One commit the plan did not list: `f81280f`, which records the approval in Status and Progress.
+
+**Left for later.**
+
+- The release (D2). v1.5.0's notes list flywheel-dag#79 under Not covered, and the next notes move it.
+- flywheel-dag#133 (`make(name, 0)`, where `post()` pops an empty deque) and flywheel-dag#134 (`AsyncInput::flush()`'s
+  idle path, which needs an idle-input row in `bench_hot_path` first).
+- The x86-64 and GCC timings. Their code was read, and not timed.
+- CI is not waited for: it runs on the push, and a run is looked at once it has finished.
