@@ -119,32 +119,44 @@ void AsyncQueue<T>::post(T val) {
         std::lock_guard lock(mutex_);
         if (queue_.size() >= maxSize_) { queue_.pop_front(); ++dropped_; }
         queue_.push_back(std::move(val));
+        arrivals_.store(true, std::memory_order_relaxed);
     }
     if (wakeHook_) wakeHook_();
 }
 
 template<typename T>
 std::size_t AsyncQueue<T>::flush() {
+    // arrivals_ says whether a post has queued a value since the last delivery, and
+    // a flush that finds it clear takes no lock. A post whose store this flush does
+    // not see is delivered by the next one, as a post that took the lock after this
+    // flush's would be.
+    if (!arrivals_.load(std::memory_order_relaxed)) {
+        // Refresh to the empty batch: a downstream node dirtied by a DIFFERENT
+        // input still calls eval() on this queue, and must read [] rather than
+        // the previous cycle's batch, which it has already consumed. The empty
+        // batch is a constant built once in the constructor, and once value_ holds
+        // it a repeat leaves the reference count alone, so this allocates nothing
+        // and writes nothing. Do not move this return above the refresh.
+        if (value_ != emptyValue_) value_ = emptyValue_;
+        return 0;
+    }
+    return deliverArrivals();
+}
+
+template<typename T>
+std::size_t AsyncQueue<T>::deliverArrivals() {
     // The drain deque is a member, not a local: libstdc++ allocates a deque's
     // map and first block in the DEFAULT CONSTRUCTOR, so a local one costs two
-    // allocations per queue per cycle — on the idle path too, where there is
-    // nothing to drain. Swapping a retained deque instead recycles those blocks
-    // the same way staged_ recycles AsyncInput's. drain_ is empty on entry: the
-    // arrival path below clears it before returning.
+    // allocations per queue per delivery. Swapping a retained deque instead
+    // recycles those blocks the same way staged_ recycles AsyncInput's. drain_ is
+    // empty on entry unless the last delivery threw before it cleared it: the swap
+    // then hands those values to queue_, and the next delivery takes them.
     std::size_t n = 0;
     {
         std::lock_guard lock(mutex_);
         n = queue_.size();
-        if (n != 0) std::swap(drain_, queue_);
-    }
-    if (n == 0) {
-        // Refresh to the empty batch: a downstream node dirtied by a DIFFERENT
-        // input still calls eval() on this queue, and must read [] rather than
-        // the previous cycle's batch, which it has already consumed. The empty
-        // batch is a constant built once in the constructor, so this allocates
-        // nothing. Do not move this return above the refresh.
-        value_ = emptyValue_;
-        return 0;
+        std::swap(drain_, queue_);
+        arrivals_.store(!queue_.empty(), std::memory_order_relaxed);
     }
     std::vector<T> batch(std::make_move_iterator(drain_.begin()),
                          std::make_move_iterator(drain_.end()));

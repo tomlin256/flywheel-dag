@@ -1,6 +1,6 @@
 # An Idle `AsyncQueue::flush()` Takes No Lock and Builds No Frame
 
-**Status: Approved (2026-12-19); Step 1 in progress.**
+**Status: Approved (2026-12-19); Step 1 done, Steps 2 and 3 to do.**
 
 Closes [flywheel-dag#79](https://github.com/tomlin256/flywheel-dag/issues/79).
 
@@ -189,14 +189,17 @@ Commit: `docs: add plan for taking the lock and the frame off an idle AsyncQueue
 ### Step 1 — The flag, the split and the compare, tests first
 
 Three tests join the `AsyncQueue` section of `tests/test_dag_async.cpp`, after `AlternatingEmptyAndNonemptyFlushes`, with
-`HookedInt` beside them: an `int` whose move constructor runs a hook once. The hook is how a test makes a post land at the
-one point in `flush()` where another thread's can, after the lock is gone and before the batch is published.
+`HookedInt` beside them: an `int` whose copy constructor runs a hook once, and that has no move constructor, so the queue's
+moves of it are copies. (A move constructor that throws on purpose draws a clang-tidy finding whichever way it is spelled,
+`bugprone-unsafe-to-allow-exceptions` for `noexcept(false)` and `performance-noexcept-move-constructor` for nothing, and a
+copy constructor draws none.) The hook is how a test makes a post land at the one point in `flush()` where another thread's
+can, after the lock is gone and before the batch is published.
 
 | Test | Asserts |
 |---|---|
 | `AsyncQueue.APostDuringDeliveryIsDeliveredByTheNextFlush` | a value is queued, and the hook posts a second from inside the delivery's batch build: that flush returns 1 and delivers `[1]`, `pendingCount()` is 1, and the next flush returns 1 and delivers `[2]`, so the flag the first delivery cleared was set again by the post. A third flush returns 0, with `[]` |
 | `AsyncQueue.ValuesWhoseDeliveryThrewComeOutWithTheNextArrivals` | two values are queued and the hook throws from the batch build, so the flush throws. A third is posted and delivered alone, the two the throw left behind are queued again (`pendingCount()` is 2), and the next flush returns 2 with `[1, 2]`, which it does only if the delivery left the flag set for them |
-| `AsyncQueue.ConcurrentPostsAreEachDeliveredOnceAndInOrder` | a poster thread posts 0 to 19,999 to a queue that cannot fill while the test thread flushes 2,000 times, then joins it and flushes once more: the batches add up to 0 to 19,999, in order, none missing and none twice. The last flush is for posts that finished before it, which the flag must not miss |
+| `AsyncQueue.ConcurrentPostsAreEachDeliveredOnceAndInOrder` | a poster thread posts 0 to 19,999 to a queue that cannot fill while the test thread flushes until the poster is done, then joins it and flushes once more: the batches add up to 0 to 19,999, in order, none missing and none twice. The last flush is for posts that finished before it, which the flag must not miss |
 
 All three pass on v1.5.0's code: they pin what the flag must not change. The third is a stress test with a fixed assertion
 and no timing in it, as `AsyncInput.ThreadSafety_ConcurrentPostAndFlush` is, and it runs under ThreadSanitizer in this
@@ -214,7 +217,8 @@ read, so it is held by what it must not change (the first group above) and by th
 
 Hand-made changes, each on a scratch copy of `include/` with `test_dag_async.cpp` (with the three tests) and
 `test_value_slot.cpp` compiled against it, each suite run whole, and a suite that dies or hangs run test by test under a
-20 s watchdog. The control changes nothing. The failing column is what the prototype's suites read:
+20 s watchdog. The control changes nothing. The failing column is what the suites read against the prototype, and again
+against the committed code, which gave the same rows:
 
 | Change | Fails |
 |---|---|
@@ -256,8 +260,9 @@ Commit: `perf: skip the lock when no value is queued, and keep the arrival path 
 - The block comment over `AsyncQueue` says what the two paths are and what each costs: that `flush()` reads a flag, the
   flag's invariant and who writes it, that an idle flush takes no lock and builds no frame, what a post that races a flush
   does, and that the delivery is out of line. The `idle-queues` and `queue-arrivals` rows are named as what prices them.
-- `arrivals_`, `drain_`, `deliverArrivals()` and the comments in `flush()` say what is true after Step 1. The one over
-  `drain_` no longer says the idle path is where a local deque would cost an allocation.
+- `arrivals_`, `deliverArrivals()`, the comment over the drain deque and the comments in `flush()` were written with Step 1,
+  so that no commit leaves one false: the one over the drain deque no longer says the idle path is where a local deque
+  would cost an allocation, and says what a throw leaves in `drain_`. This step reads them again beside the block comment.
 - `README.md`, `CLAUDE.md` and `docs/engine_rules.md` do not change: none describes the queue's locking, and "feed threads
   call `post()` (mutex-guarded)" still holds.
 - No test changes: comments only.
@@ -315,6 +320,6 @@ Commit: `docs: record the outcome`.
 | Step | Status | Notes |
 |---|---|---|
 | 0 — Approval | Done | Committed as Proposed; approved by Rob on 2026-12-19 as written, D1 and D2 at their defaults |
-| 1 — The flag, the split and the compare, tests first | In progress | |
+| 1 — The flag, the split and the compare, tests first | Done | Mac: full build and `ctest` 150 of 150 with the CI flags and the clang-tidy tests, `bench_hot_path --invariants` matches, `flush()` is the prototype's instruction for instruction, `test_dag_async` clean under ThreadSanitizer (the stress test 20 times). GCC 13.3: build and `ctest` 150 of 150. GCC 15.2 compiles both async test files with no diagnostic, on aarch64 and at x86-64-v3. The hand-made changes gave the table's rows against the committed code. The hook is a copy constructor and the stress test flushes until the poster is done, as the text above now says |
 | 2 — The comments | Not started | |
 | 3 — Close | Not started | |
