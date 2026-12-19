@@ -79,7 +79,11 @@ ValuePtr MemoizedComputeNode<Out, Ins...>::eval(EvalContext& ctx) {
     // Every input has been pulled and we are still only Maybe: nothing upstream
     // moved, so the hash would land on the same key and the cache on the same
     // value. Skipping saves the hash and the lookup as well as the functor.
-    if (skipRecompute(ctx)) { endEval(); return cached_; }
+    if (skipRecompute(ctx)) {
+        endEval();
+        evaluationFinished(ctx);
+        return cached_;
+    }
 
     // Build cache key: hash(node_name, input_values).
     std::size_t key = detail::hash_tuple(
@@ -105,6 +109,7 @@ ValuePtr MemoizedComputeNode<Out, Ins...>::eval(EvalContext& ctx) {
         notifyDownstream();
     }
     endEval();
+    evaluationFinished(ctx);
     return cached_;
 }
 

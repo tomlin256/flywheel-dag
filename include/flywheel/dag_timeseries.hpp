@@ -876,6 +876,7 @@ public:
 
     ValuePtr eval(EvalContext& ctx) override;
     bool lastWasOutlier() const;
+    RollingStats& stats() { return zNode_->stats(); }
 
     /// 1 for a sample that passes, which is the value, and 1/count for one
     /// that is gated, which the rolling mean holds as one sample of count.

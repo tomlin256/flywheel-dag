@@ -142,7 +142,12 @@ template<typename T>
 const T& ReplayInput<T>::current() const { return get_value<T>(value_); }
 
 template<typename T>
-ValuePtr ReplayInput<T>::eval(EvalContext&) { markClean(); return value_; }
+ValuePtr ReplayInput<T>::eval(EvalContext& ctx) {
+    const bool sampled = dirty();
+    markClean();
+    if (sampled) evaluationFinished(ctx);
+    return value_;
+}
 
 template<typename T>
 std::vector<NodePtr> ReplayInput<T>::inputs() const { return {}; }

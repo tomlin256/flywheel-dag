@@ -89,7 +89,12 @@ template<typename T>
 const T& AsyncInput<T>::current() const { return get_value<T>(value_); }
 
 template<typename T>
-ValuePtr AsyncInput<T>::eval(EvalContext&) { markClean(); return value_; }
+ValuePtr AsyncInput<T>::eval(EvalContext& ctx) {
+    const bool sampled = dirty();
+    markClean();
+    if (sampled) evaluationFinished(ctx);
+    return value_;
+}
 
 template<typename T>
 std::string AsyncInput<T>::name() const { return name_; }
@@ -181,8 +186,10 @@ template<typename T>
 void AsyncQueue<T>::setWakeHook(std::function<void()> hook) { wakeHook_ = std::move(hook); }
 
 template<typename T>
-ValuePtr AsyncQueue<T>::eval(EvalContext&) {
+ValuePtr AsyncQueue<T>::eval(EvalContext& ctx) {
+    const bool sampled = dirty();
     markClean();
+    if (sampled) evaluationFinished(ctx);
     return value_;   // TypedValue<std::vector<T>>
 }
 
