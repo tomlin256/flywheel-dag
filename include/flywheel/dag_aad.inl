@@ -14,6 +14,9 @@
 
 #include "dag_timeseries.hpp"
 
+#include <algorithm>
+#include <deque>
+
 namespace dag::aad {
 
 // ─────────────────────────────────────────────────────────────────────────────
