@@ -188,6 +188,33 @@ using InputPtr = std::shared_ptr<AsyncInput<T>>;
 // type as std::vector<T> and receive the whole batch each cycle. A queue holds at
 // most maxQueueSize values: a post to a full queue drops the oldest, which
 // droppedCount() counts.
+//
+// An idle flush reads a flag and takes no lock
+// ────────────────────────────────────────────
+// The engine flushes every queue every cycle, and most cycles find nothing queued,
+// so flush() is two paths, and the first is the short one:
+//
+//   post() and the arrival path write arrivals_ with the lock held, so it is true
+//   exactly when queue_ holds values. flush() reads it with no lock. A flush that
+//   finds it clear points value_ at the one shared [] batch and returns 0. Where
+//   value_ is bound to it already, which is every idle flush but the first after a
+//   delivery, that is a byte load and a compare, with no lock, no frame and no call.
+//
+//   A flush that finds it set tail-calls deliverArrivals(), out of line. It swaps
+//   queue_ out under the lock, builds the batch, publishes it, and dirties and
+//   invalidates downstream. The registers that takes are saved by it, not by an
+//   idle flush.
+//
+// A relaxed load is enough, because the flag publishes no data: a flush that finds
+// it set takes the lock before it reads queue_, and one that finds it clear reads
+// nothing a poster wrote. A post that happens before a flush, in program order or
+// ordered by a join, a future or the wake hook's signal, is seen by it. A post that
+// races a flush lands before the flush reads the flag or after: a value the flush
+// misses stays queued with the flag set, and post() calls the wake hook once it has
+// stored it, so a running engine takes the next cycle without another post.
+//
+// bench_hot_path prices the paths: idle-queues is the first, and the opt-in
+// queue-arrivals row the second.
 // ─────────────────────────────────────────────────────────────────────────────
 template<typename T>
 class AsyncQueue
@@ -234,7 +261,7 @@ private:
         "AsyncQueue: flush() reads arrivals_ to avoid taking a lock, so the read must not be one");
     mutable std::mutex mutex_;
     std::deque<T> queue_;
-    std::deque<T> drain_;                           // flush() only — eval thread, never post();
+    std::deque<T> drain_;                           // deliverArrivals() only — eval thread, never post();
                                                     // swapped with queue_, so its blocks are recycled
     std::size_t maxSize_;
     std::size_t dropped_ = 0;
