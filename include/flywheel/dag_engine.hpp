@@ -221,7 +221,7 @@ protected:
     Mutex             mu_;
     CondVar           cv_;
     bool              hasWork_ = false;   // guarded by mu_
-    enum class RunState { idle, running, stopping, stopPending };
+    enum class RunState : std::uint8_t { idle, running, stopping, stopPending };
     std::atomic<RunState> runState_{RunState::idle};
 };
 
