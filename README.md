@@ -184,11 +184,12 @@ aad::tangents({f}, {{x, 1.0}});     // forward, one sweep: {eʸ}, the derivative
 - `aad::TemporalTangentNode` is the distinct API for forward sensitivities through successive
   samples. It tracks EWMANode, RollingStats, RollingSumNode, EWMATickRateNode, DeltaNode<double>,
   DelayNode<double>, ZScoreNode, OutlierGateNode and RateLimiterNode<double>, plus ordinary
-  differentiable ops in the same chain. `ComputeNode` functors remain opaque barriers;
+  differentiable ops in the same chain. An opaque `ComputeNode` contribution raises
+  `std::domain_error` when it reaches a root, including through retained samples;
   `ConditionNode` follows only its selected branch. Structured and discrete outputs are barriers.
   Create and evaluate it before the graph consumes its first sample, and make it the first pull of
-  each sample: a source sample is tracked once, and graph inputs must remain stable through the
-  update and tangent callback. Restoring node state resets temporal sensitivities; they are not
+  each sample: a source sample is tracked once, and graph inputs must remain stable throughout
+  the sweep of all roots. Restoring node state resets temporal sensitivities; they are not
   persisted. Existing `Tape` and `TangentNode` retain their local-current-sample semantics.
 - An output callback fires only when the output's value changes, and a gradient can change while
   the value does not: x·y is 6 at (2, 3) and at (3, 2). For an engine to deliver sensitivities,
@@ -519,6 +520,9 @@ UBSan stops the program at its first finding (`-fno-sanitize-recover=undefined`)
 supported on this platform"), so a run on a Mac leaves `detect_leaks` out.
 
 ## Benchmark
+
+The separate `bench_temporal_chain` target reports time per sample for temporal tangents
+through 128 and 256 negations. Build and run it like `bench_hot_path` below, without arguments.
 
 [`benchmarks/bench_hot_path.cpp`](benchmarks/bench_hot_path.cpp) measures what one engine cycle
 costs on six generic workloads, two of them as more than one row:
