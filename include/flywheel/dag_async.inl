@@ -126,10 +126,9 @@ void AsyncQueue<T>::post(T val) {
 
 template<typename T>
 std::size_t AsyncQueue<T>::flush() {
-    // arrivals_ says whether a post has queued a value since the last delivery, and
-    // a flush that finds it clear takes no lock. A post whose store this flush does
-    // not see is delivered by the next one, as a post that took the lock after this
-    // flush's would be.
+    // arrivals_ says whether queue_ holds values, and a flush that finds it clear
+    // takes no lock. A post whose store this flush does not see is delivered by the
+    // next one, as a post that took the lock after this flush's would be.
     if (!arrivals_.load(std::memory_order_relaxed)) {
         // Refresh to the empty batch: a downstream node dirtied by a DIFFERENT
         // input still calls eval() on this queue, and must read [] rather than

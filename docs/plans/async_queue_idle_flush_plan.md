@@ -1,6 +1,6 @@
 # An Idle `AsyncQueue::flush()` Takes No Lock and Builds No Frame
 
-**Status: Approved (2026-12-19); Step 1 done, Steps 2 and 3 to do.**
+**Status: Approved (2026-12-19); Steps 1 and 2 done, Step 3 to do.**
 
 Closes [flywheel-dag#79](https://github.com/tomlin256/flywheel-dag/issues/79).
 
@@ -321,5 +321,5 @@ Commit: `docs: record the outcome`.
 |---|---|---|
 | 0 — Approval | Done | Committed as Proposed; approved by Rob on 2026-12-19 as written, D1 and D2 at their defaults |
 | 1 — The flag, the split and the compare, tests first | Done | Mac: full build and `ctest` 150 of 150 with the CI flags and the clang-tidy tests, `bench_hot_path --invariants` matches, `flush()` is the prototype's instruction for instruction, `test_dag_async` clean under ThreadSanitizer (the stress test 20 times). GCC 13.3: build and `ctest` 150 of 150. GCC 15.2 compiles both async test files with no diagnostic, on aarch64 and at x86-64-v3. The hand-made changes gave the table's rows against the committed code. The hook is a copy constructor and the stress test flushes until the poster is done, as the text above now says |
-| 2 — The comments | Not started | |
+| 2 — The comments | Done | The block comment over `AsyncQueue` and the drain deque's member comment; the rest were written with Step 1. Mac: full build and `ctest` 150 of 150 with the CI flags |
 | 3 — Close | Not started | |
