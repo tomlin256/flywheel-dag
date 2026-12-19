@@ -861,97 +861,53 @@ inline std::vector<NodePtr> TangentNode::inputs() const { return roots_; }
 // ─────────────────────────────────────────────────────────────────────────────
 
 struct TemporalTangentNode::TrackingState {
+    // All seeds specify one direction. Keep the barrier with the derivative
+    // so that retaining or evicting a sample also retains or evicts its status.
+    struct Tangent {
+        double value = 0.0;
+        bool unknown = false;
+
+        void add(double weight, Tangent input) {
+            if (weight == 0.0) return;
+            value += weight * input.value;
+            unknown = unknown || input.unknown;
+        }
+    };
+    struct Entry {
+        Tangent tangent;
+        std::uint64_t sweep;
+    };
     struct Sample {
         double value = 0.0;
-        std::vector<double> tangent;
+        Tangent tangent;
     };
     struct Stats {
         std::deque<Sample> samples;
-        std::vector<double> mean;
-        std::vector<double> stddev;
-        std::vector<double> previousMean;
-        std::vector<double> previousStddev;
+        Tangent mean;
+        Tangent stddev;
+        Tangent previousMean;
+        Tangent previousStddev;
         bool initialized = false;
     };
 
-    explicit TrackingState(std::size_t directions) : directions(directions) {}
-
-    std::size_t directions;
-    std::unordered_map<const INode*, std::vector<double>> values;
-    std::unordered_map<const INode*, std::vector<double>> priorInputs;
-    std::unordered_map<const INode*, std::deque<std::vector<double>>> queues;
+    std::uint64_t sweep = 0;
+    std::unordered_map<const INode*, Entry> values;
+    std::unordered_map<const INode*, Tangent> priorInputs;
+    std::unordered_map<const INode*, std::deque<Tangent>> queues;
     std::unordered_map<const INode*, Stats> stats;
-    std::unordered_set<const INode*> unknown;
-    std::unordered_map<const INode*, std::vector<double>> seeds;
-    std::unordered_map<const INode*, std::vector<std::pair<const INode*, std::uint64_t>>> seen;
-    std::unordered_map<const INode*, std::uint64_t> sourceGenerations;
+    std::unordered_map<const INode*, double> seeds;
 
-    std::vector<double> zero() const { return std::vector<double>(directions, 0.0); }
-
-    std::vector<double> tangent(const NodePtr& node) const {
+    Tangent tangent(const NodePtr& node) const {
         const auto it = values.find(node.get());
-        if (it != values.end()) return it->second;
+        if (it != values.end()) return it->second.tangent;
         const auto seed = seeds.find(node.get());
-        if (seed != seeds.end()) return seed->second;
-        return zero();
+        return {seed == seeds.end() ? 0.0 : seed->second};
     }
 
-    bool isUnknown(const NodePtr& node) const {
-        return unknown.contains(node.get());
-    }
-
-    bool nonzero(const NodePtr& node) const {
-        if (isUnknown(node)) return true;
-        const auto& value = tangent(node);
-        return std::ranges::any_of(value, [](double v) { return v != 0.0; });
-    }
-
-    void addSourceGenerations(
-        const NodePtr& node,
-        std::unordered_map<const INode*, std::uint64_t>& leaves,
-        std::unordered_set<const INode*>& visited) const
-    {
-        if (!visited.insert(node.get()).second) return;
-        const auto inputs = node->inputs();
-        if (inputs.empty()) {
-            const auto it = sourceGenerations.find(node.get());
-            leaves[node.get()] = it == sourceGenerations.end() ? 0 : it->second;
-            return;
-        }
-        for (const auto& input : inputs) addSourceGenerations(input, leaves, visited);
-    }
-
-    bool duplicateSample(INode& node) {
-        if (node.inputs().empty()) ++sourceGenerations[&node];
-        std::unordered_map<const INode*, std::uint64_t> leaves;
-        std::unordered_set<const INode*> visited;
-        NodePtr nonOwning(&node, [](INode*) {});
-        addSourceGenerations(nonOwning, leaves, visited);
-        std::vector<std::pair<const INode*, std::uint64_t>> current(
-            leaves.begin(), leaves.end());
-        std::ranges::sort(current, {}, &std::pair<const INode*, std::uint64_t>::first);
-        if (current.empty()) {
-            const auto it = sourceGenerations.find(&node);
-            current.emplace_back(&node, it == sourceGenerations.end() ? 0 : it->second);
-        }
-        const auto it = seen.find(&node);
-        if (it != seen.end() && it->second == current) return true;
-        seen[&node] = std::move(current);
-        return false;
-    }
-
-    void addSeed(INode& node, std::vector<double>& value) const {
+    void put(INode& node, Tangent value) {
         const auto it = seeds.find(&node);
-        if (it == seeds.end()) return;
-        for (std::size_t i = 0; i < directions; ++i) value[i] += it->second[i];
-    }
-
-    void put(INode& node, std::vector<double> value, bool isUnknown = false) {
-        if (value.empty()) value = zero();
-        addSeed(node, value);
-        values[&node] = std::move(value);
-        if (isUnknown) unknown.insert(&node);
-        else unknown.erase(&node);
+        if (it != seeds.end()) value.value += it->second;
+        values[&node] = {value, sweep};
     }
 
     template<typename Node>
@@ -968,28 +924,27 @@ struct TemporalTangentNode::TrackingState {
         auto* base = dynamic_cast<NodeBase*>(&node);
         if (!base) return;
         const auto inputs = node.inputs();
-        std::vector<double> out = zero();
+        Tangent out;
         Partials partials;
         // ComputeNode/InPlaceComputeNode expose no partials and therefore stop
         // an active direction. ConditionNode's partials names only the branch
         // it selected; differentiable dag::ops supply their closed-form entries.
         const bool differentiable = base->partials(ctx, partials);
-        bool hasUnknown = false;
         if (differentiable) {
             for (const auto& entry : partials.entries()) {
                 if (entry.input >= inputs.size() || entry.d == 0.0) continue;
-                const NodePtr& input = inputs[entry.input];
-                hasUnknown = hasUnknown || isUnknown(input);
-                const auto it = values.find(input.get());
-                if (it == values.end()) continue;
-                for (std::size_t d = 0; d < directions; ++d)
-                    out[d] += entry.d * it->second[d];
+                out.add(entry.d, tangent(inputs[entry.input]));
             }
         } else {
-            for (const auto& input : inputs)
-                hasUnknown = hasUnknown || nonzero(input);
+            for (const auto& input : inputs) {
+                const auto dx = tangent(input);
+                if (dx.unknown || dx.value != 0.0) {
+                    out.unknown = true;
+                    break;
+                }
+            }
         }
-        put(node, std::move(out), hasUnknown);
+        put(node, out);
     }
 
     void rollingStats(ts::RollingStats& node, EvalContext& ctx) {
@@ -997,42 +952,42 @@ struct TemporalTangentNode::TrackingState {
         const ValuePtr sample = node.inputs().front()->eval(ctx);
         const double x = get_value<double>(sample);
         const auto dx = tangent(node.inputs().front());
-        state.previousMean = state.mean.empty() ? zero() : state.mean;
-        state.previousStddev = state.stddev.empty() ? zero() : state.stddev;
+        state.previousMean = state.mean;
+        state.previousStddev = state.stddev;
         if (!state.initialized) {
             const std::size_t oldCount = node.count() > 0 ? node.count() - 1 : 0;
             const std::size_t retained = std::min(oldCount, node.capacity() - 1);
             for (std::size_t i = 0; i < retained; ++i)
-                state.samples.push_back({0.0, zero()});
+                state.samples.push_back({0.0, {}});
             state.initialized = true;
         }
         state.samples.push_back({x, dx});
         if (state.samples.size() > node.capacity()) state.samples.pop_front();
-        state.mean = zero();
+        state.mean = {};
         for (const auto& item : state.samples)
-            for (std::size_t d = 0; d < directions; ++d)
-                state.mean[d] += item.tangent[d];
+            state.mean.add(1.0, item.tangent);
         const double count = static_cast<double>(state.samples.size());
-        if (count > 0.0)
-            for (double& value : state.mean) value /= count;
+        if (count > 0.0) state.mean.value /= count;
 
-        state.stddev = zero();
+        state.stddev = {};
         const double sd = node.stddev();
         if (state.samples.size() > 1 && sd > 0.0) {
             for (const auto& item : state.samples)
-                for (std::size_t d = 0; d < directions; ++d)
-                    state.stddev[d] += (item.value - node.mean()) * item.tangent[d];
+                state.stddev.add(item.value - node.mean(), item.tangent);
             const double denom = static_cast<double>(state.samples.size() - 1) * sd;
-            for (double& value : state.stddev) value /= denom;
+            state.stddev.value /= denom;
         }
         put(node, state.mean);
     }
 
     void nodeEvaluated(INode& node, EvalContext& ctx) {
-        if (duplicateSample(node)) return;
-        if (auto* typed = dynamic_cast<Input<double>*>(&node)) {
-            (void)typed;
-            put(node, zero());
+        // Inputs are stable across the root pulls. Only completed evaluations
+        // get stamped; clean pulls and inactive branches need no traversal.
+        const auto prior = values.find(&node);
+        if (prior != values.end() && prior->second.sweep == sweep) return;
+        const Tangent held = prior == values.end() ? Tangent{} : prior->second.tangent;
+        if (dynamic_cast<Input<double>*>(&node)) {
+            put(node, {});
             return;
         }
         if (auto* typed = dynamic_cast<ts::EWMANode*>(&node)) {
@@ -1040,17 +995,14 @@ struct TemporalTangentNode::TrackingState {
             const double p = local.empty() ? 0.0 : local.front();
             const auto input = typed->inputs().front();
             const auto dx = tangent(input);
-            const auto prior = values.find(&node);
-            std::vector<double> out = zero();
-            for (std::size_t d = 0; d < directions; ++d)
-                out[d] = p * (d < dx.size() ? dx[d] : 0.0)
-                    + (1.0 - p) * (prior == values.end() ? 0.0 : prior->second[d]);
-            put(node, std::move(out));
+            Tangent out;
+            out.add(p, dx);
+            out.add(1.0 - p, held);
+            put(node, out);
             return;
         }
-        if (auto* typed = dynamic_cast<ts::EWMATickRateNode*>(&node)) {
-            (void)typed;
-            put(node, zero());
+        if (dynamic_cast<ts::EWMATickRateNode*>(&node)) {
+            put(node, {});
             return;
         }
         if (auto* typed = dynamic_cast<ts::RollingStats*>(&node)) {
@@ -1062,29 +1014,27 @@ struct TemporalTangentNode::TrackingState {
             auto& queue = queues[&node];
             if (queue.empty()) {
                 for (std::size_t i = 1; i < typed->filled(); ++i)
-                    queue.push_back(zero());
+                    queue.emplace_back();
             }
             queue.push_back(tangent(input));
             if (queue.size() > typed->capacity()) queue.pop_front();
-            std::vector<double> out = zero();
-            for (const auto& item : queue)
-                for (std::size_t d = 0; d < directions; ++d)
-                    out[d] += d < item.size() ? item[d] : 0.0;
-            put(node, std::move(out));
+            Tangent out;
+            for (const auto& item : queue) out.add(1.0, item);
+            put(node, out);
             return;
         }
         if (auto* typed = dynamic_cast<ts::DeltaNode<double>*>(&node)) {
             const auto input = typed->inputs().front();
             const auto dx = tangent(input);
-            const auto prior = priorInputs.find(&node);
+            auto& previous = priorInputs[&node];
             const auto local = localPartials(*typed, ctx);
-            std::vector<double> out = zero();
-            if (!local.empty() && local.front() != 0.0)
-                for (std::size_t d = 0; d < directions; ++d)
-                    out[d] = (d < dx.size() ? dx[d] : 0.0)
-                        - (prior == priorInputs.end() ? 0.0 : prior->second[d]);
-            priorInputs[&node] = dx;
-            put(node, std::move(out));
+            Tangent out;
+            if (!local.empty() && local.front() != 0.0) {
+                out = dx;
+                out.add(-1.0, previous);
+            }
+            previous = dx;
+            put(node, out);
             return;
         }
         if (auto* typed = dynamic_cast<ts::DelayNode<double>*>(&node)) {
@@ -1092,15 +1042,15 @@ struct TemporalTangentNode::TrackingState {
             auto& queue = queues[&node];
             if (queue.empty() && typed->isWarm())
                 for (std::size_t i = 0; i < typed->capacity() - 1; ++i)
-                    queue.push_back(zero());
+                    queue.emplace_back();
             queue.push_back(tangent(input));
-            std::vector<double> out = zero();
+            Tangent out;
             const std::size_t delay = typed->capacity() - 1;
             if (queue.size() > delay) {
-                out = std::move(queue.front());
+                out = queue.front();
                 queue.pop_front();
             }
-            put(node, std::move(out));
+            put(node, out);
             return;
         }
         if (auto* typed = dynamic_cast<ts::RateLimiterNode<double>*>(&node)) {
@@ -1108,10 +1058,8 @@ struct TemporalTangentNode::TrackingState {
             const auto local = localPartials(*typed, ctx);
             if (!local.empty() && local.front() != 0.0)
                 put(node, tangent(input));
-            else {
-                const auto prior = values.find(&node);
-                put(node, prior == values.end() ? zero() : prior->second);
-            }
+            else
+                put(node, held);
             return;
         }
         if (auto* typed = dynamic_cast<ts::ZScoreNode*>(&node)) {
@@ -1122,16 +1070,16 @@ struct TemporalTangentNode::TrackingState {
             const double mean = typed->stats().prevMean();
             const ValuePtr sample = input->eval(ctx);
             const double x = get_value<double>(sample);
-            std::vector<double> out = zero();
+            Tangent out;
             if (!(sd < 1e-12)) {
-                const auto& dm = statsState.previousMean;
-                const auto& ds = statsState.previousStddev;
-                for (std::size_t d = 0; d < directions; ++d)
-                    out[d] = ((d < dx.size() ? dx[d] : 0.0)
-                        - (d < dm.size() ? dm[d] : 0.0)) / sd
-                        - (x - mean) * (d < ds.size() ? ds[d] : 0.0) / (sd * sd);
+                out = dx;
+                out.add(-1.0, statsState.previousMean);
+                out.value /= sd;
+                const auto ds = statsState.previousStddev;
+                out.value -= (x - mean) * ds.value / (sd * sd);
+                if (x != mean && ds.unknown) out.unknown = true;
             }
-            put(node, std::move(out));
+            put(node, out);
             return;
         }
         if (auto* typed = dynamic_cast<ts::OutlierGateNode*>(&node)) {
@@ -1140,21 +1088,21 @@ struct TemporalTangentNode::TrackingState {
                 put(node, tangent(input));
             } else {
                 const auto& stat = stats[&typed->stats()];
-                put(node, stat.mean.empty() ? zero() : stat.mean);
+                put(node, stat.mean);
             }
             return;
         }
         generic(node, ctx);
     }
 
-    void reset() {
-        values.clear();
-        priorInputs.clear();
-        queues.clear();
-        stats.clear();
-        unknown.clear();
-        seen.clear();
-        sourceGenerations.clear();
+    void resetHistory() {
+        // A later root can be the first to report a restore. Earlier roots
+        // may already have evaluated inputs shared with it in this sweep.
+        std::erase_if(values, [this](const auto& item) { return item.second.sweep != sweep; });
+        const auto stale = [this](const auto& item) { return !values.contains(item.first); };
+        std::erase_if(priorInputs, stale);
+        std::erase_if(queues, stale);
+        std::erase_if(stats, stale);
     }
 };
 
@@ -1184,13 +1132,9 @@ inline TemporalTangentNode::TemporalTangentNode(
     , name_(std::move(name))
     , roots_(std::move(roots))
     , seeds_(std::move(seeds))
-    , tracking_(std::make_unique<TrackingState>(1))
+    , tracking_(std::make_unique<TrackingState>())
 {
-    for (const auto& seed : seeds_) {
-        auto& value = tracking_->seeds[seed.node.get()];
-        if (value.empty()) value.assign(1, 0.0);
-        value[0] += seed.tangent;
-    }
+    for (const auto& seed : seeds_) tracking_->seeds[seed.node.get()] += seed.tangent;
 }
 
 inline TemporalTangentNode::~TemporalTangentNode() = default;
@@ -1201,6 +1145,7 @@ inline ValuePtr TemporalTangentNode::eval(EvalContext& ctx) {
             "aad::TemporalTangentNode '" + name_ + "': forceRecompute would consume a sample twice");
     if (!dirty() && !ctx.forceRecompute) return cached_;
     beginEval();
+    ++tracking_->sweep;
     restoreSeen_ = false;
     IEvaluationObserver* const previous = ctx.observer;
     ctx.observer = this;
@@ -1214,12 +1159,12 @@ inline ValuePtr TemporalTangentNode::eval(EvalContext& ctx) {
                     "aad::TemporalTangentNode '" + name_ + "': root " + root->name()
                     + " does not hold a double");
             (void)get_value<double>(value);
-            if (tracking_->unknown.contains(root.get()))
+            const auto tangent = tracking_->tangent(root);
+            if (tangent.unknown)
                 throw std::domain_error(
                     "aad::TemporalTangentNode '" + name_ + "': derivative crosses a barrier at "
                     + root->name());
-            const auto tangent = tracking_->tangent(root);
-            result.push_back(tangent.front());
+            result.push_back(tangent.value);
         }
     } catch (...) {
         ctx.observer = previous;
@@ -1242,7 +1187,7 @@ inline void TemporalTangentNode::nodeEvaluated(INode& node, EvalContext& ctx) {
 
 inline void TemporalTangentNode::stateRestored() {
     if (!restoreSeen_) {
-        tracking_->reset();
+        tracking_->resetHistory();
         restoreSeen_ = true;
     }
 }

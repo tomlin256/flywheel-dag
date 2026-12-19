@@ -15,6 +15,9 @@ add_executable(bench_hot_path EXCLUDE_FROM_ALL
 target_include_directories(bench_hot_path PRIVATE ${PROJECT_SOURCE_DIR}/tests)
 target_link_libraries(bench_hot_path PRIVATE flywheel::dag)
 
+add_executable(bench_temporal_chain EXCLUDE_FROM_ALL bench_temporal_chain.cpp)
+target_link_libraries(bench_temporal_chain PRIVATE flywheel::dag)
+
 # No fused multiply-adds. arm64 compilers fuse a * b + c by default, and x86-64
 # without -mfma cannot, so the two would differ in the last bit of a result.
 # The checksum is compared on both CI platforms, so it must not depend on that.

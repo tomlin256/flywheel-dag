@@ -117,7 +117,7 @@
 // through the evolving state of supported double-valued time-series nodes.
 // Tracking must begin before the graph's first sample, and this node must pull
 // its roots before another evaluation consumes those samples. Inputs must remain
-// stable from each stateful update through its tangent callback. Structured and
+// stable throughout the sweep of all roots. Structured and
 // discrete values remain barriers. Sensitivity state is not persisted and is
 // reset when restored state is evaluated.
 //
@@ -770,8 +770,9 @@ using TangentNodePtr = std::shared_ptr<TangentNode>;
 // TemporalTangentNode — directional sensitivities carried through successive
 // stateful time-series updates. Tracking must begin before the first sample;
 // this node must pull the roots before any other evaluation consumes a sample.
-// Upstream values must remain stable through each update and tangent callback.
-// Restoring state resets accumulated sensitivities.
+// Inputs must remain stable throughout the sweep of all roots. An opaque
+// contribution, even from history, raises domain_error when it reaches a root.
+// Restore discards past sensitivities, not inputs already tracked this sweep.
 // ─────────────────────────────────────────────────────────────────────────────
 class TemporalTangentNode
     : public NodeBase

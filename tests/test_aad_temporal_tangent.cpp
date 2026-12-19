@@ -144,6 +144,61 @@ TEST(AadTemporalTangent, OpaqueComputeNodeIsABarrier) {
     EXPECT_THROW(temporal->eval(ctx), std::domain_error);
 }
 
+TEST(AadTemporalTangent, EWMAKeepsAnOpaqueContributionAfterSwitchingBranches) {
+    auto x = Input<double>::make("x", 2.0);
+    auto opaque = ComputeNode<double, double>::make(
+        "opaque", std::make_tuple(NodePtr{x}), [](double v) { return 2.0 * v; });
+    auto active = Input<bool>::make("active", true);
+    auto selected = ConditionNode::make("selected", active, opaque, x);
+    auto ewma = ts::EWMANode::make("ewma", selected, 0.5);
+    auto temporal = aad::TemporalTangentNode::make("temporal", {ewma}, {{x, 1.0}});
+    EvalContext ctx;
+
+    EXPECT_THROW(temporal->eval(ctx), std::domain_error);
+    active->set(false);
+    x->set(3.0);
+    EXPECT_THROW(temporal->eval(ctx), std::domain_error);
+}
+
+TEST(AadTemporalTangent, DelayReportsBarrierOnlyWhenOpaqueSampleEmerges) {
+    auto x = Input<double>::make("x", 2.0);
+    auto opaque = ComputeNode<double, double>::make(
+        "opaque", std::make_tuple(NodePtr{x}), [](double v) { return 2.0 * v; });
+    auto active = Input<bool>::make("active", true);
+    auto selected = ConditionNode::make("selected", active, opaque, x);
+    auto delay = ts::DelayNode<double>::make("delay", selected, 1);
+    auto temporal = aad::TemporalTangentNode::make("temporal", {delay}, {{x, 1.0}});
+    EvalContext ctx;
+
+    EXPECT_DOUBLE_EQ(tangent(temporal, ctx), 0.0);
+    active->set(false);
+    x->set(3.0);
+    EXPECT_THROW(temporal->eval(ctx), std::domain_error);
+    x->set(4.0);
+    EXPECT_DOUBLE_EQ(tangent(temporal, ctx), 1.0);
+}
+
+TEST(AadTemporalTangent, RestorePreservesCurrentSampleInEitherRootOrder) {
+    for (bool squareFirst : {true, false}) {
+        auto x = Input<double>::make("x", 2.0);
+        auto square = ops::ProductNode<double>::make("square", {x, x});
+        auto ewma = ts::EWMANode::make("ewma", square, 0.5);
+        std::vector<NodePtr> roots{square, ewma};
+        if (!squareFirst) std::swap(roots[0], roots[1]);
+        auto temporal = aad::TemporalTangentNode::make("temporal", roots, {{x, 1.0}});
+        EvalContext ctx;
+        temporal->eval(ctx);
+        InMemoryStateStore store;
+        store.save({ewma});
+        ASSERT_TRUE(store.restore({ewma}));
+        x->set(3.0);
+        const ValuePtr result = temporal->eval(ctx);
+        const auto& values = get_value<std::vector<double>>(result);
+        EXPECT_DOUBLE_EQ(values[squareFirst ? 0 : 1], 6.0);
+        EXPECT_DOUBLE_EQ(values[squareFirst ? 1 : 0], 3.0);
+    }
+}
+
 TEST(AadTemporalTangent, RepeatedRootPullsDoNotAdvanceAStatefulNodeTwice) {
     auto x = Input<double>::make("x", 1.0);
     auto ewma = ts::EWMANode::make("ewma", x, 0.5);
