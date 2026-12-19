@@ -1,6 +1,6 @@
 # Release the Fixes and Additions Since v1.4.0
 
-**Status: Proposed (2026-12-19).** Waiting on D1, the number.
+**Status: Approved (2026-12-19)** as written, so D1 to D3 stood at their defaults: the number is 1.5.0.
 
 Closes [flywheel-dag#132](https://github.com/tomlin256/flywheel-dag/issues/132) and
 [flywheel-dag#131](https://github.com/tomlin256/flywheel-dag/issues/131).
