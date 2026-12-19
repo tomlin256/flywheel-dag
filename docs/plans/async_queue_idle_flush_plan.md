@@ -1,6 +1,6 @@
 # An Idle `AsyncQueue::flush()` Takes No Lock and Builds No Frame
 
-**Status: Proposed (2026-12-19).**
+**Status: Approved (2026-12-19); Step 1 in progress.**
 
 Closes [flywheel-dag#79](https://github.com/tomlin256/flywheel-dag/issues/79).
 
@@ -314,7 +314,7 @@ Commit: `docs: record the outcome`.
 
 | Step | Status | Notes |
 |---|---|---|
-| 0 — Approval | Not started | |
-| 1 — The flag, the split and the compare, tests first | Not started | |
+| 0 — Approval | Done | Committed as Proposed; approved by Rob on 2026-12-19 as written, D1 and D2 at their defaults |
+| 1 — The flag, the split and the compare, tests first | In progress | |
 | 2 — The comments | Not started | |
 | 3 — Close | Not started | |
