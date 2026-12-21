@@ -1,6 +1,6 @@
 # Release the Additions Since v1.5.0 as v1.6.0
 
-**Status: Proposed (2026-12-21).**
+**Status: Approved (2026-12-21)** as written, so D1 to D3 stand.
 
 Closes [flywheel-dag#135](https://github.com/tomlin256/flywheel-dag/issues/135).
 
