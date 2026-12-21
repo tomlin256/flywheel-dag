@@ -1,6 +1,6 @@
 # Release the Additions Since v1.5.0 as v1.6.0
 
-**Status: Approved (2026-12-21)** as written, so D1 to D3 stand.
+**Status: Done (2026-12-21).** Approved as written, so D1 to D3 stood. Released as v1.6.0; the Outcome has what was seen.
 
 Closes [flywheel-dag#135](https://github.com/tomlin256/flywheel-dag/issues/135).
 
@@ -102,3 +102,21 @@ Then the Status and an Outcome here in a docs commit, pushed, and flywheel-dag#1
   not a slower cycle; timing it is outside this release.
 - **A pushed tag is not moved.** The leak audit runs on the tree before the tag push, and quoted subjects in this plan
   carry no `#N`.
+
+## Outcome
+
+Released as [v1.6.0](https://github.com/tomlin256/flywheel-dag/releases/tag/v1.6.0), Latest, tagged on the release
+commit (`build: release v1.6.0`), which followed the plan and its approval in one push.
+
+| Step | What was seen |
+|---|---|
+| 1 | 1.6.0 in the three places; no other mention of 1.5.0 outside `docs/plans/` |
+| 2 | macOS arm64, Apple clang 21, CMake 4.5.2, the strict flags and clang-tidy 23: clean, 153 of 153. Linux arm64 in `ubuntu-dev`, GCC 13.3, the same: clean, 153 of 153. GCC 15.2 on Linux arm64 (`ubuntu:26.04`), without clang-tidy: clean, 97 of 97. `bench_hot_path --invariants` equal to the file on macOS and Linux. The consumer check passed as the v1.5.0 baseline did |
+| 3 | the notes and the push passed the leak audit; the release page is published |
+| 4 | no `CI` or `clang-tidy` run started on the release commit, as none had on the merge before it; nothing was read |
+
+CMake 4.5.2 reports googletest's two `include_directories` as `non-target-directive` warnings at configure, and they
+do not fail `-Werror=author`.
+
+Left for later: CI's legs (x86-64, GCC 15.2 with clang-tidy, the sanitizers) when runs start again, and the time of the
+observer check that temporal tangents add to each evaluation.
