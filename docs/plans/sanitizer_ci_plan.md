@@ -31,7 +31,7 @@ That is one bug already found. A sanitizer job finds the next of its kind withou
   and say nothing of the flags.
 - **The suite is clean wherever it has been run.** The comments on flywheel-dag#45 record `ctest` passing in full under
   AddressSanitizer + UBSan in the container (GCC 13.3, aarch64) after flywheel-dag#47 and flywheel-dag#48. The flywheel-dag#49 plan records the
-  whole suite under ThreadSanitizer there with no report. Today's runs on `f11501f`, with the flags the option will set
+  whole suite under ThreadSanitizer there with no report. Today's runs on `52eadc3`, with the flags the option will set
   (`-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined`, or `-fsanitize=thread
   -fno-omit-frame-pointer`), `RelWithDebInfo`, CI's strict flags (`-Werror=author -Werror=deprecated
   -DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON`), the dependencies instrumented too, and the runtime options CI will use:

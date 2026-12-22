@@ -29,7 +29,7 @@ allocated by operator new(unsigned long, std::nothrow_t const&) in std::get_temp
 
 ### What I measured
 
-At `893ffec`, in the `ubuntu-dev` container (GCC 13.3, aarch64), tree `build/asan-linux-arm64`
+At `78c1052`, in the `ubuntu-dev` container (GCC 13.3, aarch64), tree `build/asan-linux-arm64`
 (`RelWithDebInfo`, `-fsanitize=address,undefined -fno-omit-frame-pointer`):
 
 - **`ctest` with AddressSanitizer's default options passes 38 of 40.** The two failures are `test_aad_node`
@@ -323,18 +323,18 @@ Commit: `docs: mark the plan done`.
 |---|---|---|
 | 0 — Approval | Done | Approved as written on 2026-11-03. flywheel-dag#52 opened for D4. |
 | 1 — Start from green | Done | 40 of 40 on the Mac and in the container, no warning; the AddressSanitizer tree passed 38 of 40. |
-| 2 — The counter, with its tests | Done | `b565f30`. The nine hand-made changes fail as stated; 41 of 41 on both; CI is green on both legs. |
-| 3 — The two suites count through it | Done | `7478e67`. The AddressSanitizer tree passes 41 of 41 with default options; the `ValueSlot` change fails the same 7 and 1 tests; CI is green on both legs. |
+| 2 — The counter, with its tests | Done | `aa6236f`. The nine hand-made changes fail as stated; 41 of 41 on both; CI is green on both legs. |
+| 3 — The two suites count through it | Done | `545ad77`. The AddressSanitizer tree passes 41 of 41 with default options; the `ValueSlot` change fails the same 7 and 1 tests; CI is green on both legs. |
 | 4 — Close | Done | The plan is marked done, flywheel-dag#47 is closed, and flywheel-dag#45 is told. |
 
 ## Outcome
 
 | Commit | Step | What |
 |---|---|---|
-| `1c09450` | 0 | the plan, proposed |
-| `1af86d7` | 0 | the approval |
-| `b565f30` | 2 | the counter and its tests |
-| `7478e67` | 3 | the two suites count through it, and `CLAUDE.md` |
+| `7e0c585` | 0 | the plan, proposed |
+| `e50a26a` | 0 | the approval |
+| `aa6236f` | 2 | the counter and its tests |
+| `545ad77` | 3 | the two suites count through it, and `CLAUDE.md` |
 
 **Step 1.** Green on both platforms: the Mac (Apple Clang 21) and the container (GCC 13.3) printed no warning
 with `-Werror=dev -Werror=deprecated -DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON` and passed 40 of 40. The
@@ -371,8 +371,8 @@ UndefinedBehaviorSanitizer `runtime error`. The prototype's other rows were re-r
 pass: Apple Clang 21 with AddressSanitizer and UndefinedBehaviorSanitizer (7, 21 and 7 tests), and GCC 13.3
 with ThreadSanitizer (the same, no report).
 
-**CI.** [Run 41597789643](https://github.com/tomlin256/flywheel-dag/actions/runs/41597789643) on `b565f30` and
-[run 41598545834](https://github.com/tomlin256/flywheel-dag/actions/runs/41598545834) on `7478e67` are green on
+**CI.** [Run 41597789643](https://github.com/tomlin256/flywheel-dag/actions/runs/41597789643) on `aa6236f` and
+[run 41598545834](https://github.com/tomlin256/flywheel-dag/actions/runs/41598545834) on `545ad77` are green on
 both legs, GCC 15.2.0 on ubuntu-latest and Apple Clang 21.0.0 on macOS: Configure, Build (warnings as errors),
 Test (41 of 41) and the Benchmark step, which diffs `--invariants`, passed. The logs of the second run have no
 `warning:` and no `error:` line.

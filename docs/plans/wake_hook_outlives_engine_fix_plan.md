@@ -28,7 +28,7 @@ Nothing in the headers says the Engine must outlive its posters. `IFlushable::se
 installed "before any thread posts", which is about the start of a source's life. `Engine` has no
 destructor to give an ending rule a place to live.
 
-A reproduction that uses nothing but the engine headers (`main` at 7a43fd3):
+A reproduction that uses nothing but the engine headers (`main` at 88bee72):
 
 ```cpp
 auto queue = dag::async::AsyncQueue<int>::make("q");
@@ -239,21 +239,21 @@ Commits: `build: release v0.2.7` and `docs: mark the plan done`.
 |---|---|---|
 | 0 — Approval | Done | Approved as written on 2026-11-01. |
 | 1 — Start from green | Done | ctest 36 of 36, no warnings, invariants match. |
-| 2 — Tests, red first | Done | `d4e872f`. Red on Apple Clang and, in CI, on GCC 15 with glibc. |
-| 3 — The fix | Done | `1b398cd`, after `cdd9b37` (flywheel-dag#44). CI green on both legs. |
-| 4 — Release | Done | `8d4376e`, tag `v0.2.7`, release published. |
+| 2 — Tests, red first | Done | `731e833`. Red on Apple Clang and, in CI, on GCC 15 with glibc. |
+| 3 — The fix | Done | `395cd49`, after `4bad5a0` (flywheel-dag#44). CI green on both legs. |
+| 4 — Release | Done | `93bce88`, tag `v0.2.7`, release published. |
 
 ## Outcome
 
-Released as [v0.2.7](https://github.com/tomlin256/flywheel-dag/releases/tag/v0.2.7), tag `v0.2.7` on `8d4376e`.
+Released as [v0.2.7](https://github.com/tomlin256/flywheel-dag/releases/tag/v0.2.7), tag `v0.2.7` on `93bce88`.
 
 | Commit | Step | What |
 |---|---|---|
-| `a5411fe` | 0 | the approval, recorded |
-| `d4e872f` | 2 | the five `EngineWakeHook.*` tests, four of them red on purpose |
-| `cdd9b37` | none | flywheel-dag#44: an existing test that GCC 15 rejects (below) |
-| `1b398cd` | 3 | the fix |
-| `8d4376e` | 4 | release v0.2.7 |
+| `a15100f` | 0 | the approval, recorded |
+| `731e833` | 2 | the five `EngineWakeHook.*` tests, four of them red on purpose |
+| `4bad5a0` | none | flywheel-dag#44: an existing test that GCC 15 rejects (below) |
+| `395cd49` | 3 | the fix |
+| `93bce88` | 4 | release v0.2.7 |
 
 **Step 1.** The baseline was green: no configure or build warnings with warnings as errors, ctest 36 of 36,
 and `bench_hot_path --invariants` matching `benchmarks/expected_invariants.txt`.
@@ -267,20 +267,20 @@ and `bench_hot_path --invariants` matching `benchmarks/expected_invariants.txt`.
   destroyed and no fill, all five passed on the bug: a dead Engine whose bytes are intact, which is what
   libstdc++'s trivial mutex destructor leaves. With the Engine never destroyed and the fill, the four failed
   again.
-- **The Linux half**, which the self-review above calls unverified, ran in CI on `cdd9b37`: [run
+- **The Linux half**, which the self-review above calls unverified, ran in CI on `4bad5a0`: [run
   41341840810](https://github.com/tomlin256/flywheel-dag/actions/runs/41341840810), GCC 15.2.0 with libstdc++
   and glibc, 35 of 36 tests. The four failed with `std::system_error: Invalid argument` and the fifth passed.
-  The first Linux run of Step 2, on `d4e872f`, could not get that far (next paragraph).
+  The first Linux run of Step 2, on `731e833`, could not get that far (next paragraph).
 - **The guard's sensitivity.** With `cv_.notify_one()` removed from v0.2.6's hook,
   `APostStillWakesARunningEngine` hung on 200 of 200 runs under a 5 s alarm, on Apple Clang. One post is
   enough, so the test did not need rounds.
 
 **An unplanned failure: GCC 15 (flywheel-dag#44).** The Ubuntu leg had not built since the runner image moved
-to GCC 15. The two docs-only commits before Step 2, `ecfcc02` and `a5411fe`, were already red, and the last
-green run was on `7a43fd3` (2026-10-14). GCC 15.2 rejected `reg.setWakeHook([] {})` in
+to GCC 15. The two docs-only commits before Step 2, `2b8ceea` and `a15100f`, were already red, and the last
+green run was on `88bee72` (2026-10-14). GCC 15.2 rejected `reg.setWakeHook([] {})` in
 `FeedRegistry.AMemberAddedTwiceIsHeldOnce` with `-Werror=maybe-uninitialized`: nothing writes the storage of a
 `std::function` that holds an empty lambda, and the copy `setWakeHook()` makes is reported as a read of it.
-`cdd9b37` passes a function instead, so no diagnostic is silenced. The repo's rule is to fix a warning where
+`4bad5a0` passes a function instead, so no diagnostic is silenced. The repo's rule is to fix a warning where
 it can be fixed and to silence only a confirmed compiler false positive, naming the bug; the GCC bug tracker
 refused my fetch, so I had no number to name. The build had stopped at the first failed target, so nine test
 targets and the benchmark had never been compiled by GCC 15. The nine compiled clean in run 41341840810, and
@@ -303,12 +303,12 @@ the benchmark built and matched its invariants in run 41342327936.
 | the hook sets the flag and never notifies | pass | hangs |
 | `run()` waits on members the hook does not signal | pass | hangs |
 
-- [CI run 41342327936](https://github.com/tomlin256/flywheel-dag/actions/runs/41342327936) on `1b398cd` is
+- [CI run 41342327936](https://github.com/tomlin256/flywheel-dag/actions/runs/41342327936) on `395cd49` is
   green on both legs through Build, Test and Benchmark: GCC 15.2.0 on ubuntu and Apple Clang 21 on macOS, 36
   of 36 tests.
 
 **Step 4, release.** ctest 36 of 36 with no warnings, and the installed version file reports `0.2.7`. [CI run
-41342866397](https://github.com/tomlin256/flywheel-dag/actions/runs/41342866397) on `8d4376e` is green on both
+41342866397](https://github.com/tomlin256/flywheel-dag/actions/runs/41342866397) on `93bce88` is green on both
 legs. `git diff v0.2.6..v0.2.7 --stat -- include` names `dag_engine.hpp` and `dag_engine.inl` alone.
 
 **Where the work differs from the plan.**

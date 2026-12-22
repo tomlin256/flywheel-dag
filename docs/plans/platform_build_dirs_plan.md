@@ -584,26 +584,26 @@ Commit: `docs: mark the plan done`.
 |---|---|---|
 | 0 — Approval | Done | Approved as written on 2026-11-02. |
 | 1 — Start from green | Done | 36 of 36 on the Mac and in the container, for `relwithdebinfo`; `release` and `debug` too in the container. |
-| 2 — Platform tag and guard | Done | `777e43e`. ctest 38 of 38. CI green on both legs. |
-| 3 — Presets and their test | Done | `ecdd86d`. ctest 39 of 39 for each kind. CI green on both legs. |
+| 2 — Platform tag and guard | Done | `59f7a61`. ctest 38 of 38. CI green on both legs. |
+| 3 — Presets and their test | Done | `10e5e91`. ctest 39 of 39 for each kind. CI green on both legs. |
 | 4 — Linux, through the presets | Done | No commit. 39 of 39 for each kind in the container. Three findings: flywheel-dag#47, flywheel-dag#48, flywheel-dag#49. |
-| 5 — CI | Done | `c4289b2`. 39 of 39 through the presets on both legs. |
-| 6 — Documentation | Done | `29f8597`. The leftover check returns the three README lines D7 keeps. |
-| 7 — Release v0.3.0 | Done | `6ca804a`, tag `v0.3.0`, release published. |
+| 5 — CI | Done | `b47fe72`. 39 of 39 through the presets on both legs. |
+| 6 — Documentation | Done | `0ade151`. The leftover check returns the three README lines D7 keeps. |
+| 7 — Release v0.3.0 | Done | `e176ab1`, tag `v0.3.0`, release published. |
 | 8 — Close the plan | Done | The commit that adds the Outcome below. |
 
 ## Outcome
 
-Released as [v0.3.0](https://github.com/tomlin256/flywheel-dag/releases/tag/v0.3.0), tag `v0.3.0` on `6ca804a`.
+Released as [v0.3.0](https://github.com/tomlin256/flywheel-dag/releases/tag/v0.3.0), tag `v0.3.0` on `e176ab1`.
 
 | Commit | Step | What | CI |
 |---|---|---|---|
-| `a710b09` | 0 | the approval, recorded | docs only |
-| `777e43e` | 2 | the platform module, the guard and their two tests | [41426953335](https://github.com/tomlin256/flywheel-dag/actions/runs/41426953335) |
-| `ecdd86d` | 3 | `CMakePresets.json` and `test_presets` | [41427735214](https://github.com/tomlin256/flywheel-dag/actions/runs/41427735214) |
-| `c4289b2` | 5 | CI through the presets | [41430400829](https://github.com/tomlin256/flywheel-dag/actions/runs/41430400829) |
-| `29f8597` | 6 | the documentation, `.clangd` and the benchmark comments | [41457555795](https://github.com/tomlin256/flywheel-dag/actions/runs/41457555795) |
-| `6ca804a` | 7 | release v0.3.0 | [41458568953](https://github.com/tomlin256/flywheel-dag/actions/runs/41458568953) |
+| `faed596` | 0 | the approval, recorded | docs only |
+| `59f7a61` | 2 | the platform module, the guard and their two tests | [41426953335](https://github.com/tomlin256/flywheel-dag/actions/runs/41426953335) |
+| `10e5e91` | 3 | `CMakePresets.json` and `test_presets` | [41427735214](https://github.com/tomlin256/flywheel-dag/actions/runs/41427735214) |
+| `b47fe72` | 5 | CI through the presets | [41430400829](https://github.com/tomlin256/flywheel-dag/actions/runs/41430400829) |
+| `0ade151` | 6 | the documentation, `.clangd` and the benchmark comments | [41457555795](https://github.com/tomlin256/flywheel-dag/actions/runs/41457555795) |
+| `e176ab1` | 7 | release v0.3.0 | [41458568953](https://github.com/tomlin256/flywheel-dag/actions/runs/41458568953) |
 
 Every run is green on both legs: GCC 15.2.0 on `ubuntu-26.04` and Apple Clang 21 on macOS. ctest went from 36
 tests to 38 to 39. Steps 1 and 4 have no commit.

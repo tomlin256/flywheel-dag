@@ -8,7 +8,7 @@ Closes [flywheel-dag#132](https://github.com/tomlin256/flywheel-dag/issues/132) 
 
 ## Scope
 
-Measured at `0e88b6b`, the tip of `main`, against `v1.4.0` (`8d6db44`, 2026-11-15): 139 commits, 123 of them besides
+Measured at `164bc75`, the tip of `main`, against `v1.4.0` (`85ac7d0`, 2026-11-15): 139 commits, 123 of them besides
 merges, in 156 files (+23,385 −4,791), 18 of which are headers and `.inl` files under `include/` (+2,098 −343). 41
 issues are closed since the tag, and the Engine contracts, Hardening and Hot-path cost milestones were closed on
 2026-12-18. Two issues stay open, and the v1.4.0 notes already list both as not covered:
@@ -26,7 +26,7 @@ list flywheel-dag#80 as open and it is not):
 | Engine, graph and ops | flywheel-dag#28 (`Engine::checkOrphans()`), flywheel-dag#31, flywheel-dag#50, flywheel-dag#109, flywheel-dag#116, flywheel-dag#78, flywheel-dag#79 |
 | Build, CI, tests, docs | flywheel-dag#77, flywheel-dag#84, flywheel-dag#87, flywheel-dag#89, flywheel-dag#92, flywheel-dag#93, flywheel-dag#95, flywheel-dag#96, flywheel-dag#97, flywheel-dag#105, flywheel-dag#108, flywheel-dag#112, flywheel-dag#113, flywheel-dag#91, flywheel-dag#94, flywheel-dag#110 |
 
-State of `main` at `0e88b6b`: `CI` passes (run 50380817669), the nightly `Sanitizers` run passes (50470464886), and
+State of `main` at `164bc75`: `CI` passes (run 50380817669), the nightly `Sanitizers` run passes (50470464886), and
 `clang-tidy` fails on both legs (50380817706) with two findings, which is flywheel-dag#131 and Step 1.
 
 ### What a consumer sees
@@ -187,13 +187,13 @@ Commit: `docs: record the outcome`.
 ## Outcome
 
 **Released as v1.5.0 on 2026-12-19:** <https://github.com/tomlin256/flywheel-dag/releases/tag/v1.5.0>, Latest, from the
-tag `v1.5.0` on `178cf75`. The number is 1.5.0 as proposed (D1). Because a class that code can hold by value had grown,
+tag `v1.5.0` on `5005663`. The number is 1.5.0 as proposed (D1). Because a class that code can hold by value had grown,
 it was put to Rob once more before the release commit, and he chose 1.5.0.
 
-- **Step 1, the gate green (flywheel-dag#131), `c51952e`.** On the Mac 23 of the 54 `clang_tidy_` tests failed with the
+- **Step 1, the gate green (flywheel-dag#131), `c578ef4`.** On the Mac 23 of the 54 `clang_tidy_` tests failed with the
   two findings of CI's run, and after `RunState : std::uint8_t` and the set taken by `const` reference all 54 pass with
   the 96 other tests. `sizeof(Engine)` (568) and of the wake state (120) are the same before and after. The `clang-tidy`
-  workflow passes on both legs for `178cf75`.
+  workflow passes on both legs for `5005663`.
 - **Step 2, the scope.** 139 commits since v1.4.0, 123 besides merges, in 156 files, 18 of them under `include/` (+2,098
   −343); 41 issues closed. The access of each changed signature, the sizes and the behaviour changes are in the release
   commit's message and in the notes. Two changes are source-incompatible, `aad::Partials::entries()` and
@@ -201,7 +201,7 @@ it was put to Rob once more before the release commit, and he chose 1.5.0.
   grew: `Engine` 472 to 568 bytes, every `dag::ts` stateful node by 8, `RollingSumNode`, `RollingStats` and their
   states, `ReplayQueue` and the AAD classes; every other node a cycle runs is the size it was.
 - **Steps 3 and 4, the version and the gate.** The version is in the three places. On the release commit's tree
-  (`7af38b4`, gated as `fa764c9`, which the message amend did not change) and again on `178cf75`'s, each platform builds
+  (`031f84f`, gated as `fa764c9`, which the message amend did not change) and again on `5005663`'s, each platform builds
   with no compiler warning, passes every test and prints `--invariants` identical to the committed file: the Mac (Apple
   clang 21.0.0, CMake 4.5.2, clang-tidy 23.1.7) 96 tests and 54 `clang_tidy_` tests; `ubuntu-dev` (GCC 13.3.0, CMake
   4.4.5, clang-tidy 23.1.6) 96 and 54. The Mac's CMake prints googletest's own two `non-target-directive` warnings at
@@ -218,13 +218,13 @@ it was put to Rob once more before the release commit, and he chose 1.5.0.
   approval, the fix, the release commit and a docs commit. The push audit reads the tree of a tagged commit, and the plan
   at the release commit still quoted three commit subjects with their scope, which `docs/releasing.md` says not to do
   (the audit refuses a bare `#` followed by a number, which reads as an issue of another repository). So the tag went on
-  the docs commit that removes them, `178cf75`, whose tree differs from the gated one in that file alone; the gate ran
-  again on it, with the same results. The release commit `7af38b4` is its parent.
-- **Step 7, CI.** `clang-tidy` passes on both legs for `178cf75` (run 50493697432). `CI` (run 50493697513) passes on all
+  the docs commit that removes them, `5005663`, whose tree differs from the gated one in that file alone; the gate ran
+  again on it, with the same results. The release commit `031f84f` is its parent.
+- **Step 7, CI.** `clang-tidy` passes on both legs for `5005663` (run 50493697432). `CI` (run 50493697513) passes on all
   three legs, `relwithdebinfo-linux-x86_64` at its default target (the log shows `-march= x86-64-v3`), the same with
   `-march=x86-64`, and `relwithdebinfo-macos-arm64`: Configure, Build, Test and Benchmark (`--invariants`) each a
   success, with no deprecation annotation and the macOS queue notice alone. The last nightly `Sanitizers` run,
-  50470464886, passed on `0e88b6b`; the next nightly run is the first on the release.
+  50470464886, passed on `164bc75`; the next nightly run is the first on the release.
 - **Found outside the plan.** flywheel-dag#79 was closed by a pull request that added the opt-in arrival row and its
   test and nothing else: `AsyncQueue::flush()`'s idle path is the code v1.4.0 had. The notes list it under Not covered;
   whether to reopen it is the maintainer's call.

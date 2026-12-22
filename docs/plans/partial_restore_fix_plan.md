@@ -22,29 +22,29 @@ The prototype is written on flywheel-dag#101's prototype, which carries flywheel
 flywheel-dag#99's fixes. flywheel-dag#101's D9 leaves Rob the choice of where a node keeps the marks of a restore: in a
 track of its own, 8 bytes in each stateful node, its default (A); or in a byte of `NodeBase`'s padding, with what the
 sources held in a table for the process, under a lock (B). Each is a stack of commits on flywheel-dag#99's layer,
-`e845b81`, in which flywheel-dag#101's and this plan's alternate: on (A), flywheel-dag#101's `02c6455`, this plan's fix
-`5990b46`, flywheel-dag#101's `da9d88e` for GCC, Step 1's restores alone `791d7f7`, flywheel-dag#101's closing design
-for the keys it writes beside a node's state `4917860`, Step 1's checks of the store's error (D4) `1da9473`, and
-flywheel-dag#101's `c7754ca`, `9390519` and `b1b9792` from its review, the engine's outputs due when the store throws
-(The fix) and its test `7495e1d`, flywheel-dag#101's `af2701e` and `2e0cb8e`, also from its review, the comment of
-`Engine::restoreState()` on what its own `finishRestore()` throws `adf3df4`, flywheel-dag#101's `f37e77d`, also from its
-review, the comment of `restoreEach()` on what a node put back saves `251a139`, and flywheel-dag#101's `bee4c69`, the
-engine's two comments on the marks of a restore worded again, and `3479875`, also from its review, this plan's 15th test
-and its wording in `restoreEach()`'s comment of when a node put back stops being unfinished `7ba2820`, and
-flywheel-dag#101's `4dbee32`, a clause in the comment of its test of what a publish lets go; on (B), `0f36230`,
-`7b23ecc`, `6623515`, `ddac66e`, `e323c9a`, `a5f0902`, `67526bd`, `5038f02`, `9ad7ff8`, `00d76eb`, `07cb3d9`, `eaaabe7`,
-`809f3cf`, `9f5ecf5`, `1e639ae`, `6a47a81`, `3e5757b`, `9146fa2` and `62bf383`, in the same roles. (B) differs from (A)
+`84e23f1`, in which flywheel-dag#101's and this plan's alternate: on (A), flywheel-dag#101's `9588a22`, this plan's fix
+`01a24e6`, flywheel-dag#101's `9758d16` for GCC, Step 1's restores alone `0214f9f`, flywheel-dag#101's closing design
+for the keys it writes beside a node's state `d647371`, Step 1's checks of the store's error (D4) `4b4e84d`, and
+flywheel-dag#101's `c452629`, `83e55e2` and `7e12981` from its review, the engine's outputs due when the store throws
+(The fix) and its test `3f003f1`, flywheel-dag#101's `7fe288c` and `9bc7ed4`, also from its review, the comment of
+`Engine::restoreState()` on what its own `finishRestore()` throws `cbbd07a`, flywheel-dag#101's `2a41ea9`, also from its
+review, the comment of `restoreEach()` on what a node put back saves `02d83b0`, and flywheel-dag#101's `a788522`, the
+engine's two comments on the marks of a restore worded again, and `57d1190`, also from its review, this plan's 15th test
+and its wording in `restoreEach()`'s comment of when a node put back stops being unfinished `3154ba3`, and
+flywheel-dag#101's `2306dba`, a clause in the comment of its test of what a publish lets go; on (B), `826914b`,
+`203cd70`, `6a86571`, `b3d16e0`, `bdf8b9c`, `fbebaef`, `f1b1e9c`, `9a02ecf`, `b4a9d16`, `2beb49d`, `40db999`, `3c40f7d`,
+`a319be2`, `5bf18cc`, `682546e`, `ba4fa56`, `8ac26da`, `ce2dc8f` and `9284d57`, in the same roles. (B) differs from (A)
 in `dag.hpp`, `dag_timeseries.hpp` and `dag_timeseries.inl` alone. The fix is the same four files over both,
 `dag_engine.hpp`, `dag_engine.inl`, `dag_state_store.hpp` and `dag_state_store.inl`, with the same tests: the rollback
 calls `saveState()`, `restoreState()` and `finishRestore()` alone, which are the same under both. The top of each stack,
-`4dbee32` and `62bf383`, is the code as it stands once both plans have landed, under each of D9's designs, and this plan
-describes it. A figure below is measured on `7495e1d` and `00d76eb`, unless it names its commit; over them
-flywheel-dag#101's `af2701e` has a node publish a restored value before its track changes, with a test, `2e0cb8e` words
-that test's comments, `adf3df4` changes comments alone, `f37e77d` keeps a node unfinished, saving what its snapshot
+`2306dba` and `9284d57`, is the code as it stands once both plans have landed, under each of D9's designs, and this plan
+describes it. A figure below is measured on `3f003f1` and `2beb49d`, unless it names its commit; over them
+flywheel-dag#101's `7fe288c` has a node publish a restored value before its track changes, with a test, `9bc7ed4` words
+that test's comments, `cbbd07a` changes comments alone, `2a41ea9` keeps a node unfinished, saving what its snapshot
 kept, until a `publishRestored()` publishes the value its state gives or finds that it gives none, or it takes a sample,
 `takeRestoreMark()` clearing only the mark that it was restored, and changes no track before what may throw, with four
-tests, `251a139` and `bee4c69` change comments alone, `3479875` adds a test of flywheel-dag#101's and comments,
-`7ba2820` adds this plan's 15th test and words a comment, and `4dbee32` changes a test's comment alone.
+tests, `02d83b0` and `a788522` change comments alone, `57d1190` adds a test of flywheel-dag#101's and comments,
+`3154ba3` adds this plan's 15th test and words a comment, and `2306dba` changes a test's comment alone.
 
 ## Problem
 
@@ -53,7 +53,7 @@ exception through, and `Engine::restoreState()` passes it on. The nodes before t
 the one that threw holds whatever it changed before it threw, and the rest hold what they held. `IStateStore::restore()`
 says only that it "Throws std::runtime_error on unrecoverable parse/version errors".
 
-Measured at `7d5e656` with Apple clang 21: `EWMANode` `a`, a windowed node `w` and `EWMANode` `b` over one input take
+Measured at `ba87b87` with Apple clang 21: `EWMANode` `a`, a windowed node `w` and `EWMANode` `b` over one input take
 the samples 1 to 20 with `w` at a window of 8, are saved, and are restored into a graph built fresh with `w` at 4,
 through each store, called directly and through `Engine::restoreState()`, which finds them in the order `a`, `w`, `b`.
 The four ways give the same:
@@ -71,7 +71,7 @@ The issue's case is the first row. With flywheel-dag#88's, flywheel-dag#98's and
 `RollingStats`, `DelayNode`, `WindowNode` and the two nodes built on a `RollingStats` refuse the snapshot by name before
 they change anything, as `RollingSumNode` does, and `RollingMinMaxNode` takes it at its own window. Each refusal leaves
 `a` holding the snapshot, and `w` and `b` as they were. Measured on flywheel-dag#101's first commit on (A),
-`02c6455`, in a graph that has taken 1, 2 and 3: `a` still gives its own 2.25 at an evaluation that brings no sample,
+`9588a22`, in a graph that has taken 1, 2 and 3: `a` still gives its own 2.25 at an evaluation that brings no sample,
 since the first half of a restore changes the state alone, and gives 11.500000953674316 at the next sample, 4, where a
 twin never restored gives 3.125. A program that catches the exception and goes on runs a graph that is neither the
 snapshot's nor its own, and nothing tells it which nodes took the snapshot. flywheel-dag#99 refuses more snapshots, so a
@@ -246,8 +246,8 @@ sets it. `IStatefulNode::saveState()` asks that `restoreState()` take what it sa
 snapshot does not hold; `restore()`'s `false` without a snapshot and `true` after one; every node's `restoreState()`;
 `finishRestore()`; `Engine`'s code but `restoreState()`; every push path, and so everything `bench_hot_path` runs.
 
-The fix and Step 1's tests are on both stacks, the engine's outputs due when the store throws and its test in `7495e1d`
-and `00d76eb`; built with Apple clang 21 and the repo's warning flags. Measured on `7495e1d` and `00d76eb`, unless a
+The fix and Step 1's tests are on both stacks, the engine's outputs due when the store throws and its test in `3f003f1`
+and `2beb49d`; built with Apple clang 21 and the repo's warning flags. Measured on `3f003f1` and `2beb49d`, unless a
 line says otherwise: the read-order changes on copies equal to them byte for byte, and the rest on copies whose code is
 theirs, made before the engine change's comments took their wording there:
 
@@ -257,30 +257,30 @@ theirs, made before the engine change's comments took their wording there:
   `EngineStateTests.ARestoredNodePutBackBeforeAStepTakesNoSample` and
   `EngineStateTests.ARestoreThatFailsLeavesNoNodeForALaterOneToFinish` among them; and so do the four other suites that
   restore a node, `test_timeseries`, `test_stateful_node_base`, `test_engine_stateful_discovery` and
-  `test_dag_reduce_timeseries`, 122 tests. On `bee4c69` and `6a47a81`, with the 15th test, all 142 of the three suites
+  `test_dag_reduce_timeseries`, 122 tests. On `a788522` and `ba4fa56`, with the 15th test, all 142 of the three suites
   pass, 43, 38 and 61, on both. At the tops the three suites hold 143 tests, 43, 39 and 61, with flywheel-dag#101's test
-  from `3479875`, and on `7ba2820` and `9146fa2` they pass, as the four other suites' 122 do, with the sanitizers too
+  from `57d1190`, and on `3154ba3` and `ce2dc8f` they pass, as the four other suites' 122 do, with the sanitizers too
   (below).
-- The whole tree passes on the Mac on `7ba2820` and `9146fa2`, which the tops differ from in a test's comment alone, 146
-  of 146 `ctest` tests with clang-tidy and CI's flags, no warning, `bench_hot_path --invariants` matching; on `adf3df4`
-  and `809f3cf`, below flywheel-dag#101's `f37e77d` and `9f5ecf5`, and on `af2701e` and `07cb3d9`, which hold the engine
-  change, 146 of 146 `ctest` tests with clang-tidy, and `bench_hot_path --invariants` matched; on `9390519` and
-  `5038f02`, without the engine change, 146 of 146 with clang-tidy; and on `4917860` and `e323c9a` with no warning,
-  `bench_hot_path --invariants` matching. The other 34 suites, 849 tests, passed with the fix at `5990b46`.
+- The whole tree passes on the Mac on `3154ba3` and `ce2dc8f`, which the tops differ from in a test's comment alone, 146
+  of 146 `ctest` tests with clang-tidy and CI's flags, no warning, `bench_hot_path --invariants` matching; on `cbbd07a`
+  and `a319be2`, below flywheel-dag#101's `2a41ea9` and `5bf18cc`, and on `7fe288c` and `40db999`, which hold the engine
+  change, 146 of 146 `ctest` tests with clang-tidy, and `bench_hot_path --invariants` matched; on `83e55e2` and
+  `9a02ecf`, without the engine change, 146 of 146 with clang-tidy; and on `d647371` and `bdf8b9c` with no warning,
+  `bench_hot_path --invariants` matching. The other 34 suites, 849 tests, passed with the fix at `01a24e6`.
 - AddressSanitizer and UndefinedBehaviorSanitizer (Apple clang, `detect_stack_use_after_return=1`) report nothing in the
-  three suites, on both, and on `7ba2820` and `9146fa2` nothing in the seven suites that restore a node, 265 tests on
+  three suites, on both, and on `3154ba3` and `ce2dc8f` nothing in the seven suites that restore a node, 265 tests on
   each, the three suites' 143 among them.
-- clang-tidy 23.1.7 with the repo's `.clang-tidy` finds nothing in the three suites' units on `7495e1d`, the headers
+- clang-tidy 23.1.7 with the repo's `.clang-tidy` finds nothing in the three suites' units on `3f003f1`, the headers
   included; a control with two findings fails, alone and appended to `test_engine_state.cpp`, which the engine change
-  adds a test to. On `4917860` the same held with the checks of D4 and without them, the control appended to
-  `test_dag_state_store.cpp`. The files the fix changes are the same on `00d76eb`. On `bee4c69`, with the 15th test, it
+  adds a test to. On `d647371` the same held with the checks of D4 and without them, the control appended to
+  `test_dag_state_store.cpp`. The files the fix changes are the same on `2beb49d`. On `a788522`, with the 15th test, it
   finds nothing in `test_engine_state.cpp`'s unit, and the control reports.
-- GCC 13.3 in `ubuntu-dev` on aarch64 built `da9d88e` and `6623515`, the fix and its 13 tests on each, `4917860` and
-  `e323c9a`, and `af2701e` and `07cb3d9`, which hold the engine change, each with no warning and 94 of 94 `ctest` tests,
-  `bench_hot_path --invariants` matching on the last four; `af2701e` and `07cb3d9` with CI's flags, and no CMake warning
-  either. `adf3df4` and `809f3cf` differ from them in comments alone: flywheel-dag#101's in its test, and this plan's of
-  `Engine::restoreState()` and of the engine test file's list; `7ba2820` and `9146fa2` add flywheel-dag#101's `f37e77d`
-  and `9f5ecf5`, which change its code and none of the fix's, and comments and tests, this plan's 15th test among them,
+- GCC 13.3 in `ubuntu-dev` on aarch64 built `9758d16` and `6a86571`, the fix and its 13 tests on each, `d647371` and
+  `bdf8b9c`, and `7fe288c` and `40db999`, which hold the engine change, each with no warning and 94 of 94 `ctest` tests,
+  `bench_hot_path --invariants` matching on the last four; `7fe288c` and `40db999` with CI's flags, and no CMake warning
+  either. `cbbd07a` and `a319be2` differ from them in comments alone: flywheel-dag#101's in its test, and this plan's of
+  `Engine::restoreState()` and of the engine test file's list; `3154ba3` and `ce2dc8f` add flywheel-dag#101's `2a41ea9`
+  and `5bf18cc`, which change its code and none of the fix's, and comments and tests, this plan's 15th test among them,
   and GCC built them with CI's flags, with no CMake or build warning and 94 of 94, `bench_hot_path --invariants`
   matching.
 
@@ -288,16 +288,16 @@ theirs, made before the engine change's comments took their wording there:
 
 - **On a graph that has not run,** as a program restores one at its start, every node is as built. An engine whose
   `RollingSumNode` refuses the snapshot then gives the 90 callbacks of 30 samples that a twin never restored gives, to
-  the bit, with the fix (`ARefusedRestoreLeavesAGraphThatHasNotRunAsItWas`); without it, on `02c6455`, 30 of the 90
+  the bit, with the fix (`ARefusedRestoreLeavesAGraphThatHasNotRunAsItWas`); without it, on `9588a22`, 30 of the 90
   differ, the first `a` = 10.000000953674316 for the twin's 1.
 - **On a graph that has run,** each node put back is as it was, as flywheel-dag#101's `restoreState()` leaves it: no
   node is marked for re-evaluation, and a step that brings no sample delivers nothing, every output being due and every
   value the one its callback has had, and the steps after deliver what a twin never restored delivers. After 10 samples
   (`ARefusedRestoreLeavesAGraphThatHasRunAsItWas`): the step with no sample fires no callback, and the 60 callbacks of
-  the 20 samples after it are the twin's to the bit. Without the fix, on `02c6455`, that step fires nothing either, `a`
+  the 20 samples after it are the twin's to the bit. Without the fix, on `9588a22`, that step fires nothing either, `a`
   holding the snapshot's state but its own value, unmarked; then `a` differs from the twin's at each of the 20 samples
   after it, the first 15.000000953674316 for 10.0009765625. Where `restoreState()` marks the node, as on
-  flywheel-dag#99's `e845b81`, the put-back marks each node it gives back its state, the one that refused included, and
+  flywheel-dag#99's `84e23f1`, the put-back marks each node it gives back its state, the one that refused included, and
   each takes its input's held value as a sample again: there, with the fix, the step fired `a` = 9.5009765625 and `w` =
   37, where the twin's fires nothing, and over the 20 samples after it `a` differed from the twin's at every one and `w`
   at 2. That is why this plan lands after flywheel-dag#101.
@@ -317,7 +317,7 @@ theirs, made before the engine change's comments took their wording there:
   into a window of 1,000, by a restore that a `RollingSumNode` after it refuses, its `mean()` and `stddev()` differ from
   a twin's in 1,844 of 2,000 readings over the next 1,000 samples, by at most 24 ulp, and a `ZScoreNode`'s value, the
   sample less the mean over the deviation, by up to 14,281 ulp where the sample is near the mean. Put back before the
-  window first fills, or at exactly a full window, nothing differs. Measured on `7495e1d`.
+  window first fills, or at exactly a full window, nothing differs. Measured on `3f003f1`.
   flywheel-dag#101's test of every row holds these three classes, saved after their window has filled, within
   window × 2^−50 of the largest of 1 and the two magnitudes, in the value and in every saved number, and every other
   row to the bit. That is the standard D1 holds a put-back to, as exact as a restore of the node's own snapshot, as
@@ -325,7 +325,7 @@ theirs, made before the engine change's comments took their wording there:
   Rob's call, are in D1.
 - **A node over `std::int64_t`** holding a value above 2^53 is put back rounded, as its own save and restore rounds it
   (flywheel-dag#103): a `DelayNode<std::int64_t>` of 1 that holds 2^53 + 3 is put back holding 2^53 + 4, and a
-  `DeltaNode<std::int64_t>` beside it gives 1 at the next sample, 2^53 + 5, where a twin gives 2, on `7495e1d`. A fix
+  `DeltaNode<std::int64_t>` beside it gives 1 at the next sample, 2^53 + 5, where a twin gives 2, on `3f003f1`. A fix
   for flywheel-dag#103 reaches the rollback, which saves and restores.
 - **Where a restore may run (flywheel-dag#107).** The rollback reads every node's state, through `saveState()`, on
   every restore, and writes it back after a throw, so a restore is safe where a save and a restore are: between cycles,
@@ -346,7 +346,7 @@ copy is that save. The engine's outputs due when the store throws add a handler 
 `Engine::restoreState()`, which runs only for a throw, and nothing to a cycle. Every design that puts a `RollingStats`
 back exact to the bit in the rollback alone breaks the second (D1).
 
-At the restore, without the rollback on `02c6455` and with it on `5990b46`, whose restore includes `finishRestore()`;
+At the restore, without the rollback on `9588a22` and with it on `01a24e6`, whose restore includes `finishRestore()`;
 on the Mac with Apple clang 21 at `-O2`, with nothing else running: 10,000 `RollingStats` with windows of 1,000,
 restored into a graph built fresh; the medians of 9 restores in each of 3 sessions that alternate the two builds; memory
 from a build that counts allocations, as the peak beyond the fresh graph:
@@ -359,7 +359,7 @@ from a build that counts allocations, as the peak beyond the fresh graph:
 The rollback's own work is the copy of every node, made on every restore: 2.0 to 2.1 ms and 8.4 MB for those nodes built
 fresh, and 5.7 to 6.0 ms and 86.5 MB for the same nodes after 1,007 samples, their windows full and turned over, on a
 graph that has run, whose nodes hold 240.3 MB. Each bag carries its place and each value its key (flywheel-dag#99).
-The commits since `5990b46` write no key more into these graphs' snapshots: none of their nodes writes `sampled`, and a
+The commits since `01a24e6` write no key more into these graphs' snapshots: none of their nodes writes `sampled`, and a
 warm `DelayNode` among them writes the `delayed` it wrote, not `standIn`. For 2,000 each of `RollingStats`,
 `RollingSumNode`, `DelayNode<double>`, `WindowNode<double>` and `RollingMinMaxNode`, the copy takes 1.2 to 1.3 ms and
 5.1 MB fresh and 10.0 to 11.3 ms and 68.3 MB full; the restore goes from 27.9 to 28.0 ms to 30.3 to 30.4 ms in memory,
@@ -385,14 +385,14 @@ layout of each build moves a restore from a file by more than the copy takes.
     splits its restore into that check and a change that cannot throw: every key, type and length checked in two places,
     kept in step by hand, flywheel-dag#101's keys beside a node's state among them. The extra read of every node's
     samples costs 2.4 to 2.6 ms in memory and 35.9 to 36.7 ms from a file for the 10,000 `RollingStats` above, on
-    `5990b46`, and no memory beyond a node's own. On its own it leaves the issue open wherever a check misses what its
+    `01a24e6`, and no memory beyond a node's own. On its own it leaves the issue open wherever a check misses what its
     restore refuses: a node of one's own without one, a check that falls out of step with its restore, an allocation
     that fails in the change.
   - *Both:* the check in front of the copy, at both costs and with the 14 checks.
   - *An exact copy:* a new `IStatefulNode` member that copies the node's own state object, which `StatefulNodeBase`
     gives every class and which falls back to `saveState()` and `restoreState()` for a node of one's own. It closes
     what the bags leave: a `RollingStats`, `ZScoreNode` or `OutlierGateNode` put back after its window has turned over
-    goes on as a twin to the bit, and a value above 2^53 is not rounded. Measured on a scratch copy of `5990b46` whose
+    goes on as a twin to the bit, and a value above 2^53 is not rounded. Measured on a scratch copy of `01a24e6` whose
     `StatefulNodeBase` hands out its state object, for the 10,000 `RollingStats` above: 7.3 ms and 236.2 MB
     built fresh, and 7.9 ms and 236.2 MB after 1,007 samples, since a `RollingStats` holds its front at its window's
     size from construction, where the bags take 2.7 ms and 8.4 MB, and 6.8 ms and 86.5 MB, in the same run: 28 and
@@ -557,7 +557,7 @@ snapshot.
 No list is registered: `test_stateful_restore_list`, flywheel-dag#99's, holds the rows the round-trip test reads.
 
 The tests run first against the headers as they are, without the fix. On flywheel-dag#101's first commit on (A),
-`02c6455`, nine of the 13 fail:
+`9588a22`, nine of the 13 fail:
 
 | Test | Fails there with |
 |---|---|
@@ -577,9 +577,9 @@ since flywheel-dag#101's stores let a throw from `finishRestore()` through, the 
 fix keeps; and `ANodePutBackIsFinishedByNoRestore`, since the headers put nothing back, and a node a refused restore
 left holding the snapshot is not finished either. The 14th,
 `ARestoreWhoseSecondHalfThrowsDeliversWhatItPublishedAtTheNextStep`, came with the engine's outputs due when the store
-throws, and fails without that change on `b1b9792` and on `9ad7ff8`, at both its stores: the step after the restore
+throws, and fails without that change on `7e12981` and on `b4a9d16`, at both its stores: the step after the restore
 delivers nothing of `a`. The 15th, `ANodePutBackSavesWhatItSavedUntilItsNextSample`, holds what flywheel-dag#101's
-`f37e77d` gives a node put back, and fails on `adf3df4` and on `809f3cf`, below it, where taking a node's restore mark
+`2a41ea9` gives a node put back, and fails on `cbbd07a` and on `a319be2`, below it, where taking a node's restore mark
 ended its being unfinished: it alone of its suite's 34 fails, at both its stores, `d` saving the 7 it holds and `t` that
 it has not sampled, through `InMemoryStateStore` after the put-back and after the restore from no snapshot, and through
 the store that restores alone after the first restore too, whose marks the engine takes before its own `finishRestore()`
@@ -591,8 +591,8 @@ Then the fix: `restoreEach()` and its comment, the move of `MapValue` and `MapNo
 leave the call of `finishRestore()` to `restoreEach()`, and the engine's outputs due when the store throws, marked
 before its own `finishRestore()`.
 
-With the fix all 136 tests of the three suites pass, the two of a graph that has run included; on `bee4c69` and
-`6a47a81`, with the 15th, all 142. On flywheel-dag#99's headers, `e845b81`, the fix left those two failing: each node
+With the fix all 136 tests of the three suites pass, the two of a graph that has run included; on `a788522` and
+`ba4fa56`, with the 15th, all 142. On flywheel-dag#99's headers, `84e23f1`, the fix left those two failing: each node
 put back was marked, the one that refused included. In every middle of `ARefusedRestoreLeavesEveryNodeAsItWas`, `a` and
 `w` were marked, and at the evaluation that brings no sample `a` gave 2.625 for 2.25, and `w` 9 for 6 as a
 `RollingSumNode`; the engine's step that brings no sample delivered 2 callbacks, and the run ended with 92 for the
@@ -610,7 +610,7 @@ which holds every key (`INodeState::holdsEveryKey()`) when the file has a revisi
 builds it. In memory it is a `dag::detail::MapNodeState` of that name, into which the node the store saved saves, and
 which holds every key, as the store's does. A bag that did not hold every key where the store's does would let the node
 take what the store refuses: at revision 1, a snapshot without a key the node writes beside its state, which the node
-would read as one saved before flywheel-dag#101, with a stand-in. Built without the revision, on `4917860`, the JSON
+would read as one saved before flywheel-dag#101, with a stand-in. Built without the revision, on `d647371`, the JSON
 helper fails `EveryStatefulNodeRefusesASnapshotThatLacksAKey` at 22 of its cases: each snapshot at revision 1 without
 `delta`, `delayed`, `edge` or `sampled`, given to its node after 0 and after 3 samples, which takes it alone where the
 store refuses it. The in-memory ones name the bag the fix moves to `dag::detail`, so they come after it, in the same
@@ -646,9 +646,9 @@ changes all 136 tests of the three suites pass.
 Hand-made changes, each on a scratch copy of the fixed headers with the three suites compiled against it and run whole
 under a 120 s watchdog, each copy of the JSON suite with a `TMPDIR` of its own (flywheel-dag#105), with a control that
 changes nothing, the suites with the checks of the store's error (D4), and what fails without them after the table.
-Measured on `7495e1d`, and the four on the bags on `00d76eb` as well, which fail the same tests there. The four on the
-engine's marks were run again on `bee4c69` and `6a47a81`, with the 15th test, since `f37e77d` changed what
-they act on: each fails there the tests it fails on `7495e1d`, at the same stores, and none fails the 15th, which holds
+Measured on `3f003f1`, and the four on the bags on `2beb49d` as well, which fail the same tests there. The four on the
+engine's marks were run again on `a788522` and `ba4fa56`, with the 15th test, since `2a41ea9` changed what
+they act on: each fails there the tests it fails on `3f003f1`, at the same stores, and none fails the 15th, which holds
 what a node saves, not what the engine finishes or makes due:
 
 | Change | Fails |
@@ -677,10 +677,10 @@ what a node saves, not what the engine finishes or makes due:
 | `finishRestore()` called after a put-back, with the nodes put back | `ANodePutBackIsFinishedByNoRestore` |
 | `finishRestore()` given every node, those the snapshot does not hold included | `ANodePutBackIsFinishedByNoRestore`, and flywheel-dag#101's `ANodeRestoredThroughAnEngineIsFinishedOnce` and `ARestoreLeavesANodeTheSnapshotDoesNotHoldAsItWas` |
 | `finishRestore()` called inside the `try`, so that a throw from it puts the nodes back | `ARestoreWhoseSecondHalfThrowsLeavesTheSnapshot` |
-| the engine does not take the marks before its store runs | `ANodePutBackIsFinishedByNoRestore`, and flywheel-dag#101's `ARestoreThatFailsLeavesNoNodeForALaterOneToFinish`; the same on `bee4c69` and `6a47a81` |
-| the engine finishes, when the store throws, as when it returns `true` | the same two; the same on `bee4c69` and `6a47a81` |
-| the engine makes no output due when the store throws | `ARestoreWhoseSecondHalfThrowsDeliversWhatItPublishedAtTheNextStep`, through `InMemoryStateStore`; the same on `bee4c69` and `6a47a81` |
-| the engine makes every output due after its own `finishRestore()` | `ARestoreWhoseSecondHalfThrowsDeliversWhatItPublishedAtTheNextStep`, through the store that restores alone; the same on `bee4c69` and `6a47a81` |
+| the engine does not take the marks before its store runs | `ANodePutBackIsFinishedByNoRestore`, and flywheel-dag#101's `ARestoreThatFailsLeavesNoNodeForALaterOneToFinish`; the same on `a788522` and `ba4fa56` |
+| the engine finishes, when the store throws, as when it returns `true` | the same two; the same on `a788522` and `ba4fa56` |
+| the engine makes no output due when the store throws | `ARestoreWhoseSecondHalfThrowsDeliversWhatItPublishedAtTheNextStep`, through `InMemoryStateStore`; the same on `a788522` and `ba4fa56` |
+| the engine makes every output due after its own `finishRestore()` | `ARestoreWhoseSecondHalfThrowsDeliversWhatItPublishedAtTheNextStep`, through the store that restores alone; the same on `a788522` and `ba4fa56` |
 | `RollingStats` refuses its own full window (`>=` for `>`) | `EveryStatefulNodeTakesBackWhatItSaved`, and 17 more that restore a `RollingStats` with a full window, `ARefusedRestorePutsBackANodeReachedTwice` and four of flywheel-dag#101's among them |
 | `WindowNode`: the same | `EveryStatefulNodeTakesBackWhatItSaved`, `WindowNodeRefusesASnapshotOfALargerCapacity`, `AnIntegerNodeTakesBackWhatItSaves`, `EveryStatefulNodeRefusesASnapshotThatLacksAKey`, `EveryStatefulNodeRefusesAValueOfAnotherType`, and six of flywheel-dag#101's |
 | `RollingSumNode`: the same | `EveryStatefulNodeTakesBackWhatItSaved`, `ARefusedRestoreLeavesAGraphThatHasRunAsItWas`, `RollingSumRestoredContinuesTheOriginal`, `RollingSumRestoresASnapshotWhoseSumCarriesAResidue`, `EveryStatefulNodeRefusesASnapshotThatLacksAKey`, `EveryStatefulNodeRefusesAValueOfAnotherType`, and six of flywheel-dag#101's |
@@ -694,20 +694,20 @@ or its next sample, ends. Without `ANodePutBackIsFinishedByNoRestore`, the chang
 put-back fails nothing, and the first two engine changes fail flywheel-dag#101's test alone. Without the checks of the
 store's error, in `EveryStatefulNodeTakesBackWhatItSaved`'s put-back and in `expectRefused()`, the copies that answer no
 `contains()` fail nothing, and `MapNodeState` answering no fails the restore of `EveryStatefulNodeTakesBackWhatItSaved`
-and `ContainsSaysWhetherTheBagHoldsAValue` alone, on `4917860` and on `e323c9a`, which had no checks: the node that
+and `ContainsSaysWhetherTheBagHoldsAValue` alone, on `d647371` and on `bdf8b9c`, which had no checks: the node that
 refuses its copy is as it was all the same. Without the put-back of `EveryStatefulNodeTakesBackWhatItSaved`, the copies
 that keep both defaults fail flywheel-dag#99's two tests of every node alone. The last two engine changes, which the
 rollback does not rest on, fail the engine's test of a second half that throws alone, each at one of its stores: a
 put-back publishes nothing, so no other test sees what the engine makes due after a throw.
 
-Hand-made changes that move a key's read, or a check, after the restore has changed the node, on `7495e1d`: the
+Hand-made changes that move a key's read, or a check, after the restore has changed the node, on `3f003f1`: the
 read-order rows of flywheel-dag#88's D3 table, flywheel-dag#98's and flywheel-dag#99's, ported to the restores as they
 now stand; one for each test above that no such row reaches; three on flywheel-dag#101's keys beside a node's state; and
 three on its refusal of a snapshot that holds `standIn` beside the value it stands in for. Each is a scratch copy of
 `dag_timeseries.inl`, with the seven suites that restore a node built from the tests as they are, and the two this step
 changes built again without the restores alone: each `expectRefusedAlone()` gives the node nothing, and the two
 in-memory tests that give it the bag themselves do not. Each suite runs whole under a 120 s watchdog with a `TMPDIR` of
-its own, the two this step changes with the checks of the store's error (D4); on `4917860` the first 20 gave the same
+its own, the two this step changes with the checks of the store's error (D4); on `d647371` the first 20 gave the same
 results with those checks and without them. Without the restores alone 14 of the 23 fail nothing, since the store puts
 back the node that changed before it threw; `RollingStats`' length check fails the same four either way, by the full
 buffer's `std::logic_error`; and eight fail flywheel-dag#101's two tests of a snapshot that holds `standIn` beside its
@@ -754,7 +754,7 @@ clear, not the refill, where a refill of more samples than the window would thro
 after the change and leave `standIn`'s before it: a node reads the value only where `standIn` does not stand in for it,
 so no change puts `standIn`'s read after the change and leaves the value's before it. Its last three fail its two tests
 of that refusal alone, each the one of its node's class, since no other test gives a node `standIn` beside its value.
-The same changes on (B)'s `dag_timeseries.inl`, on `00d76eb`, each fail the same tests with the restores alone.
+The same changes on (B)'s `dag_timeseries.inl`, on `2beb49d`, each fail the same tests with the restores alone.
 
 **Done when:** against the headers as they are the tests the table names fail and the rest pass; with the fix all
 pass and no other test changes its result; each hand-made change fails exactly the tests in its row, and the control
@@ -818,23 +818,23 @@ Commit: `docs: record the outcome`.
 
 ## Self-review — risks and assumptions
 
-- **The plan follows flywheel-dag#101,** and is written on the stacks as they stand, `4dbee32` on (A) and `62bf383` on
-  (B), whose last commits are this plan's 15th test, with its wording of `restoreEach()`'s comment, `7ba2820` and
-  `9146fa2`, and then flywheel-dag#101's comment of its own test, `4dbee32` and `62bf383`, over flywheel-dag#101's from
+- **The plan follows flywheel-dag#101,** and is written on the stacks as they stand, `2306dba` on (A) and `9284d57` on
+  (B), whose last commits are this plan's 15th test, with its wording of `restoreEach()`'s comment, `3154ba3` and
+  `ce2dc8f`, and then flywheel-dag#101's comment of its own test, `2306dba` and `9284d57`, over flywheel-dag#101's from
   its review and this plan's comments of `Engine::restoreState()` and `restoreEach()`, and the engine's outputs due when
-  the store throws, `7495e1d` and `00d76eb`. On flywheel-dag#99's `e845b81` the rollback left a graph that has run
+  the store throws, `3f003f1` and `2beb49d`. On flywheel-dag#99's `84e23f1` the rollback left a graph that has run
   marked, each node put back taking its input's held value again, and the two tests that hold it failed there; on both
   stacks both pass, and after a refused restore the outputs the engine makes due deliver nothing, since a put-back
   publishes nothing. The fix calls `saveState()`, `restoreState()` and `finishRestore()` alone, which (A) and (B) share,
   and the three suites pass on both: flywheel-dag#101's D9 does not move it. A change to flywheel-dag#101's prototype
   from its review is measured here again, as its closing design was: it gave the bag the rollback keeps
-  `holdsEveryKey()`, and the JSON bag of Step 1's restores alone the file's revision. Its review's `f37e77d` and
-  `9f5ecf5` keep a node unfinished until a `publishRestored()` publishes the value its state gives or finds that it
+  `holdsEveryKey()`, and the JSON bag of Step 1's restores alone the file's revision. Its review's `2a41ea9` and
+  `5bf18cc` keep a node unfinished until a `publishRestored()` publishes the value its state gives or finds that it
   gives none, or it takes a sample, which made untrue three comments that had the next `Engine::restoreState()` forget
   that a node is unfinished: this plan words `restoreEach()`'s again (Step 2), and flywheel-dag#101's plan the engine's
-  two. flywheel-dag#101's run on `f37e77d` and `9f5ecf5` passes its five suites, 168 of 168, the 141 tests of the three
-  suites among them. On `bee4c69` and `6a47a81`, with this plan's 15th test, the three suites pass, 142 of 142, and the
-  four hand-made changes on the engine's marks fail what they fail on `7495e1d` (Step 1). On `7ba2820` and `9146fa2` the
+  two. flywheel-dag#101's run on `2a41ea9` and `5bf18cc` passes its five suites, 168 of 168, the 141 tests of the three
+  suites among them. On `a788522` and `ba4fa56`, with this plan's 15th test, the three suites pass, 142 of 142, and the
+  four hand-made changes on the engine's marks fail what they fail on `3f003f1` (Step 1). On `3154ba3` and `ce2dc8f` the
   whole tree passes on the Mac and under GCC with CI's flags, and the seven suites that restore a node under the
   sanitizers (The fix).
 - **The copy's bag answers as `InMemoryStateStore`'s does** (The fix): yes from `contains()` for every key the save
@@ -864,8 +864,8 @@ Commit: `docs: record the outcome`.
   state gives or finds that it gives none, or it takes a sample, a node put back saves what it was given back, as one a
   second half that threw left unfinished saves what its snapshot kept (flywheel-dag#101's
   `ANodeARestoreLeavesUnfinishedSavesWhatItsSnapshotKept`). `ANodePutBackSavesWhatItSavedUntilItsNextSample` holds it
-  for such a node put back, and through a restore from no snapshot after: it passes on `bee4c69` and `6a47a81`, and on
-  `adf3df4` and `809f3cf`, before `f37e77d`, `d` saves the 7 it holds and `t` that it has not sampled (Step 1).
+  for such a node put back, and through a restore from no snapshot after: it passes on `a788522` and `ba4fa56`, and on
+  `cbbd07a` and `a319be2`, before `2a41ea9`, `d` saves the 7 it holds and `t` that it has not sampled (Step 1).
 - **The engine makes every output due when the store throws** (The fix), and before its own `finishRestore()`: a node's
   publish leaves its own dirty mark as it was, so a node that published its value and is clean when a `finishRestore()`
   throws part-way holds that value, and without the change its output would miss the value until the value moved again,
@@ -887,7 +887,7 @@ Commit: `docs: record the outcome`.
   flywheel-dag#85's seventh key (flywheel-dag#114) would close its rounding for every restore, outside this plan.
 - **The copy is made on every restore,** not only on one that throws: a snapshot of the nodes, as the plan's bar
   allows, 8.4 MB per 10,000 `RollingStats` of 1,000 restored into a fresh graph, and 86.5 MB beside the nodes' 240.3 MB
-  on a graph that has run, freed when `restore()` returns, on `5990b46` (What it costs).
+  on a graph that has run, freed when `restore()` returns, on `01a24e6` (What it costs).
 - **The copy can throw** (an allocation that fails): it comes before any node changes, so the nodes stay as they were.
   So can the list of the nodes restored that `restoreEach()` hands `finishRestore()`, built after the last restore: the
   nodes then hold the snapshot, and the throw goes through as one from `finishRestore()` does.
@@ -908,8 +908,8 @@ Commit: `docs: record the outcome`.
 - **The test's node throws an `int`** to reach the store's `catch (...)`, under a
   `NOLINTNEXTLINE(bugprone-std-exception-baseclass)` whose comment says why.
 - **GCC:** the new tests copy no `std::function` that holds a lambda with no capture, and brace every `if` over a gtest
-  macro. GCC 13.3 in `ubuntu-dev` on aarch64 built `da9d88e` and `6623515`, the fix and its 13 tests on each, `4917860`
-  and `e323c9a`, and `af2701e` and `07cb3d9`, which hold the engine change, with no warning; the tree is built there
+  macro. GCC 13.3 in `ubuntu-dev` on aarch64 built `9758d16` and `6a86571`, the fix and its 13 tests on each, `d647371`
+  and `bdf8b9c`, and `7fe288c` and `40db999`, which hold the engine change, with no warning; the tree is built there
   again at Step 3.
 - **Assumptions:** flywheel-dag#88, flywheel-dag#98, flywheel-dag#99 and flywheel-dag#101 have landed as planned;
   `build/relwithdebinfo-macos-arm64` is configured and current, with clang-tidy on; `ubuntu-dev` is up.
@@ -918,9 +918,9 @@ Commit: `docs: record the outcome`.
 
 | Step | Status | Notes |
 |---|---|---|
-| 0 — Approval | Proposed; D1 is Rob's call | Written on the stacks as they stand, (A) `4dbee32` and (B) `62bf383`, both on `e845b81`, whose last commits are this plan's 15th test, with its wording of when a node put back stops being unfinished, `7ba2820` and `9146fa2`, and then flywheel-dag#101's comment of its own test, over flywheel-dag#101's from its review and this plan's comments of `Engine::restoreState()` and `restoreEach()`, the engine's outputs due when the store throws, `7495e1d` and `00d76eb`, and Step 1's checks of the store's error (D4) below them. On `7495e1d` and `00d76eb` the 136 tests of the three suites, and the 122 of the four other suites that restore a node, pass on both, with AddressSanitizer and UndefinedBehaviorSanitizer reporting nothing in the three; clang-tidy reports nothing in the three units on (A). The whole tree passes on the Mac on `af2701e` and `07cb3d9`, which hold the engine change, 146 of 146 `ctest` tests with clang-tidy and `bench_hot_path --invariants` matching, and GCC 13.3 in `ubuntu-dev` built them with CI's flags, with no CMake or build warning, 94 of 94, the invariants matching; `adf3df4` and `809f3cf` differ from them in comments alone, and pass the whole tree on the Mac, 146 of 146, `--invariants` matching; `7ba2820` and `9146fa2` add flywheel-dag#101's code of `f37e77d` and `9f5ecf5`, its comments and tests, and this plan's wording of `restoreEach()`'s comment and its 15th test, and the tops differ from them in a test's comment alone. On `7ba2820` and `9146fa2` the whole tree passes on the Mac with clang-tidy and CI's flags, 146 of 146 with no warning, `--invariants` matching; AddressSanitizer and UndefinedBehaviorSanitizer report nothing in the seven suites that restore a node, 265 tests on each; and GCC 13.3 in `ubuntu-dev` built each with CI's flags, no CMake or build warning, 94 of 94, the invariants matching. flywheel-dag#101's run on `f37e77d` and `9f5ecf5` passes its five suites, 168 of 168, the three suites' 141 among them. The hand-made changes of the rollback, four on the bags and four on the engine among them, and the probes of What the rollback leaves are measured on (A), the four on the bags on (B) as well; the read-order changes on (A) with the restores alone and without them, and on (B) with them. The red-first table, D1's exact copy and the costs in three sessions are measured on `02c6455` and `5990b46`, and the 849 tests of the other 34 suites with the fix on `5990b46`. After the review of the five plans, What it costs states the plan's bar, and D1 says why a put-back is held to a restore's exactness, what would make it exact, and that the choice is Rob's; nothing was built or timed for that. After a run of flywheel-dag#98's hand-made changes on the stack found that the rollback hid them, the earlier plans' tests of a refused snapshot restore the node alone before the store does (Step 1): without them 14 of the 23 read-order changes fail nothing on `7495e1d`, and with them each fails a test, the same tests on both stacks. flywheel-dag#101's closing design gave the JSON bag of those restores the file's revision, as the store gives it, and added a test of its own that restores alone. Its review found that copies answering no `contains()` failed nothing, since a node that refuses its copy is as it was all the same: `EveryStatefulNodeTakesBackWhatItSaved`'s put-back now requires the `LevelNode`'s refusal as it was thrown, and `expectRefused()` a store's error that names no node that threw when put back, and those copies fail both. The review of this plan found that after a `finishRestore()` that threw part-way the output of a node that had published its value and was clean was not due, its callback missing the value, and that the change making every output due when the store throws failed nothing: the engine now makes them due, and before its own `finishRestore()`, and `ARestoreWhoseSecondHalfThrowsDeliversWhatItPublishedAtTheNextStep` fails without either, each at one of its stores. flywheel-dag#101's review kept a node unfinished until a `publishRestored()` publishes the value its state gives or finds that it gives none, or it takes a sample, which made untrue three comments that had the next `Engine::restoreState()` forget that a node is unfinished: `restoreEach()`'s is worded again here (Step 2), the engine's two by flywheel-dag#101's plan. The 15th test, `ANodePutBackSavesWhatItSavedUntilItsNextSample`, holds what a node put back while unfinished saves through restores that do not finish it, and after its next sample: it fails on `adf3df4` and `809f3cf`, alone of its suite, and passes on `bee4c69` and `6a47a81`, where the three suites pass, 142 of 142, and the four hand-made changes on the engine's marks fail what they fail on `7495e1d`. At the tops the three suites hold 143 tests, with flywheel-dag#101's test from `3479875`, and pass. To do before approval: Rob's D1 |
+| 0 — Approval | Proposed; D1 is Rob's call | Written on the stacks as they stand, (A) `2306dba` and (B) `9284d57`, both on `84e23f1`, whose last commits are this plan's 15th test, with its wording of when a node put back stops being unfinished, `3154ba3` and `ce2dc8f`, and then flywheel-dag#101's comment of its own test, over flywheel-dag#101's from its review and this plan's comments of `Engine::restoreState()` and `restoreEach()`, the engine's outputs due when the store throws, `3f003f1` and `2beb49d`, and Step 1's checks of the store's error (D4) below them. On `3f003f1` and `2beb49d` the 136 tests of the three suites, and the 122 of the four other suites that restore a node, pass on both, with AddressSanitizer and UndefinedBehaviorSanitizer reporting nothing in the three; clang-tidy reports nothing in the three units on (A). The whole tree passes on the Mac on `7fe288c` and `40db999`, which hold the engine change, 146 of 146 `ctest` tests with clang-tidy and `bench_hot_path --invariants` matching, and GCC 13.3 in `ubuntu-dev` built them with CI's flags, with no CMake or build warning, 94 of 94, the invariants matching; `cbbd07a` and `a319be2` differ from them in comments alone, and pass the whole tree on the Mac, 146 of 146, `--invariants` matching; `3154ba3` and `ce2dc8f` add flywheel-dag#101's code of `2a41ea9` and `5bf18cc`, its comments and tests, and this plan's wording of `restoreEach()`'s comment and its 15th test, and the tops differ from them in a test's comment alone. On `3154ba3` and `ce2dc8f` the whole tree passes on the Mac with clang-tidy and CI's flags, 146 of 146 with no warning, `--invariants` matching; AddressSanitizer and UndefinedBehaviorSanitizer report nothing in the seven suites that restore a node, 265 tests on each; and GCC 13.3 in `ubuntu-dev` built each with CI's flags, no CMake or build warning, 94 of 94, the invariants matching. flywheel-dag#101's run on `2a41ea9` and `5bf18cc` passes its five suites, 168 of 168, the three suites' 141 among them. The hand-made changes of the rollback, four on the bags and four on the engine among them, and the probes of What the rollback leaves are measured on (A), the four on the bags on (B) as well; the read-order changes on (A) with the restores alone and without them, and on (B) with them. The red-first table, D1's exact copy and the costs in three sessions are measured on `9588a22` and `01a24e6`, and the 849 tests of the other 34 suites with the fix on `01a24e6`. After the review of the five plans, What it costs states the plan's bar, and D1 says why a put-back is held to a restore's exactness, what would make it exact, and that the choice is Rob's; nothing was built or timed for that. After a run of flywheel-dag#98's hand-made changes on the stack found that the rollback hid them, the earlier plans' tests of a refused snapshot restore the node alone before the store does (Step 1): without them 14 of the 23 read-order changes fail nothing on `3f003f1`, and with them each fails a test, the same tests on both stacks. flywheel-dag#101's closing design gave the JSON bag of those restores the file's revision, as the store gives it, and added a test of its own that restores alone. Its review found that copies answering no `contains()` failed nothing, since a node that refuses its copy is as it was all the same: `EveryStatefulNodeTakesBackWhatItSaved`'s put-back now requires the `LevelNode`'s refusal as it was thrown, and `expectRefused()` a store's error that names no node that threw when put back, and those copies fail both. The review of this plan found that after a `finishRestore()` that threw part-way the output of a node that had published its value and was clean was not due, its callback missing the value, and that the change making every output due when the store throws failed nothing: the engine now makes them due, and before its own `finishRestore()`, and `ARestoreWhoseSecondHalfThrowsDeliversWhatItPublishedAtTheNextStep` fails without either, each at one of its stores. flywheel-dag#101's review kept a node unfinished until a `publishRestored()` publishes the value its state gives or finds that it gives none, or it takes a sample, which made untrue three comments that had the next `Engine::restoreState()` forget that a node is unfinished: `restoreEach()`'s is worded again here (Step 2), the engine's two by flywheel-dag#101's plan. The 15th test, `ANodePutBackSavesWhatItSavedUntilItsNextSample`, holds what a node put back while unfinished saves through restores that do not finish it, and after its next sample: it fails on `cbbd07a` and `a319be2`, alone of its suite, and passes on `a788522` and `ba4fa56`, where the three suites pass, 142 of 142, and the four hand-made changes on the engine's marks fail what they fail on `3f003f1`. At the tops the three suites hold 143 tests, with flywheel-dag#101's test from `57d1190`, and pass. To do before approval: Rob's D1 |
 | D1 — Final approval | Done | Snapshot fidelity, including the node's ordinary rounding limits. |
-| 1 — The fix | Done | `b8d6ee6`, on the landed two-phase restore. |
+| 1 — The fix | Done | `732ff07`, on the landed two-phase restore. |
 | 2 — The comments | Done | Store and engine declarations document refusal, rollback failure, and partial publication separately. |
 | 3 — Close | macOS complete | Linux assigned to CI. |
 

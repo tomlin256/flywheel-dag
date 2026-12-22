@@ -125,7 +125,7 @@ The only existing `eval()` path that changes is `GradientNode`'s: it stays dirty
 
 ### Prototype
 
-A scratch prototype on `be4339c`, built with Apple Clang 21 and `-Wall -Wextra -Wpedantic -Werror`,
+A scratch prototype on `1c2faec`, built with Apple Clang 21 and `-Wall -Wextra -Wpedantic -Werror`,
 patched copies of `dag_aad.hpp` and `dag_aad.inl` with `Tape::add()`, the node and the rule. It
 compiled without a warning, and 8 tests passed:
 

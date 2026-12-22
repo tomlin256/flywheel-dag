@@ -245,7 +245,7 @@ No `eval()` path changes, so `allocs/cycle`, `callbacks` and `checksum` stay as 
 
 ### Prototype
 
-A scratch prototype on `086efa0`, built with Apple Clang 21 and `FLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON`,
+A scratch prototype on `bc409a3`, built with Apple Clang 21 and `FLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON`,
 added the contract, the ops' partials, `ConditionNode`'s and `TweakableComputeNode`'s partials, the
 tape with both sweeps, a minimal `Dual<N>` and a minimal `DifferentiableNode<N>`. It compiled without
 a warning, and 11 tests passed:

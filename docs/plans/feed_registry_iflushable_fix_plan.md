@@ -13,7 +13,7 @@ registry holds at that moment into the engine's `sources_`. A member added to th
 afterwards gets the hook, because `FeedRegistry::add()` hands it on, so its `post()` wakes the
 engine. The engine never flushes it. Its value waits in `pendingCount()` and its output never fires.
 
-The issue's sequence on `c3965ee`, the engine as it stands, prints
+The issue's sequence on `f6b413c`, the engine as it stands, prints
 `seenA=1 seenB=0 b.pendingCount=1`.
 
 The fault is the shape of the API. `FeedRegistry` is not an `IFlushable`, so the engine needs an
@@ -118,8 +118,8 @@ condition variable, and ctest reports a timeout after the 120 s default `CMakeLi
 Built on scratch copies of `include/`, `tests/` and `benchmarks/`, with the flags of
 `build/compile_commands.json` and `-Werror`, under Apple Clang. The repo tree is untouched.
 
-- **Baseline.** On `c3965ee` the build prints no warnings and ctest is 36 of 36.
-- **The bug.** The issue's sequence, run on `c3965ee`: `seenA=1 seenB=0 b.pendingCount=1`.
+- **Baseline.** On `f6b413c` the build prints no warnings and ctest is 36 of 36.
+- **The bug.** The issue's sequence, run on `f6b413c`: `seenA=1 seenB=0 b.pendingCount=1`.
 - **Tests.** With the change `test_dag_async` is 88 of 88, the 81 it has and the 7 above, and
   `test_dag_replay` is 14 of 14.
 - **Mutations.** One flip per scratch copy of `include/`, against the 88 tests. A control copy
@@ -138,11 +138,11 @@ Built on scratch copies of `include/`, `tests/` and `benchmarks/`, with the flag
   - `flush()` runs the members in reverse: `FlushesMembersInTheOrderTheyWereAdded`, and no other.
     `ALateMemberFlushesInTheRegistrysPlace` holds one member and cannot see an order.
 - **Hot path.** `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt` on
-  `c3965ee` and on the prototype. 40 rounds of the benchmark, each running both builds in a random
-  order. Medians in ns/cycle, `c3965ee` against the prototype: chain 263.9 and 264.0, idle-queues
+  `f6b413c` and on the prototype. 40 rounds of the benchmark, each running both builds in a random
+  order. Medians in ns/cycle, `f6b413c` against the prototype: chain 263.9 and 264.0, idle-queues
   234.4 and 234.9, ingest 118.7 and 119.0.
 - **The registry path**, which none of those rows uses: 32 idle `AsyncQueue`s behind one registry,
-  60 shuffled rounds. On `c3965ee`, where the engine held the members itself, 233.4 ns/cycle. On
+  60 shuffled rounds. On `f6b413c`, where the engine held the members itself, 233.4 ns/cycle. On
   the prototype 234.8, 1.4 ns (0.6%) more: a virtual call and a loop. One registry nested in another
   reads 235.1. Every configuration allocates 0 per cycle. A row for it is not added to
   `bench_hot_path`: the cost is one virtual call, and the committed rows stay as they are.
@@ -164,7 +164,7 @@ Written: the seven tests above. Modified: the six replay tests. Changed: `dag_as
 - the build prints no warnings with `-DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON`, and ctest is green
   (36 of 36);
 - `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt`, and no row is slower
-  than `c3965ee` beyond run-to-run noise, timed on the same machine in alternating runs.
+  than `f6b413c` beyond run-to-run noise, timed on the same machine in alternating runs.
 
 Commit: `fix: make FeedRegistry an IFlushable`.
 
@@ -200,9 +200,9 @@ The checks on scratch copies of `include/`, with the repo's own tree untouched:
   The control copy passes all 88 `test_dag_async` tests, and each mutation fails the tests the
   Prototype section names. The three that hang were killed after 30 s.
 - **The hot path.** `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt`.
-  Over 40 rounds in random order, medians in ns/cycle, `c3965ee` against the committed tree: chain
+  Over 40 rounds in random order, medians in ns/cycle, `f6b413c` against the committed tree: chain
   262.1 and 262.8, idle-queues 233.6 and 233.6, ingest 118.5 and 118.2. The engine's headers are
-  the same in `c3965ee` and v0.1.15, so those are v0.1.15's numbers too.
+  the same in `f6b413c` and v0.1.15, so those are v0.1.15's numbers too.
 
 Nothing was pushed while the ubuntu job re-ran, because the workflow cancels the run in flight
 when a newer push lands on `main`.
@@ -211,7 +211,7 @@ when a newer push lands on `main`.
 
 - **A source registered twice** is flushed twice per cycle, and an `AsyncQueue` then drops its
   batch: [flywheel-dag#36](https://github.com/tomlin256/flywheel-dag/issues/36), found while
-  planning this. It happens on `c3965ee` with no registry involved, and nesting adds one more way
+  planning this. It happens on `f6b413c` with no registry involved, and nesting adds one more way
   to reach it.
 - **`add()` while the engine runs, from another thread.** The registry's comment now says it is not
   safe: `cycle()` iterates the member list with no lock. Before, a late member was never reached, so

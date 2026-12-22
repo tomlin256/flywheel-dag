@@ -104,7 +104,7 @@ No `eval()` path changes. `INode`, `NodeBase`, the tape and every existing node 
 
 ### Prototype
 
-A scratch prototype on `6c0ade2`, built with Apple Clang 21 and `-Wall -Wextra -Wpedantic -Werror`,
+A scratch prototype on `9f18226`, built with Apple Clang 21 and `-Wall -Wextra -Wpedantic -Werror`,
 defined the node in a test file, with an extra `InvalidationMode` parameter to try `Lazy`. It
 compiled without a warning, and 11 tests passed:
 

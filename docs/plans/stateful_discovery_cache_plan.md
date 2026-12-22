@@ -18,7 +18,7 @@ A host that saves on a timer pays for the whole walk each time, stateless nodes 
 
 ### What I measured
 
-A scratch program (not committed), `-O2 -DNDEBUG`, Apple Clang 21, arm64, `main` at 4228e77. N modules, each
+A scratch program (not committed), `-O2 -DNDEBUG`, Apple Clang 21, arm64, `main` at 34ad675. N modules, each
 `Input → RollingStats → EWMANode → DeltaNode → ComputeNode`, one output per module: five nodes and three stateful
 ones per module. Each figure is the mean of a timed loop after a warm-up, and three runs agree within about 10%.
 
@@ -280,22 +280,22 @@ Commits: `build: release v0.3.2` and `docs: mark the plan done`.
 |---|---|---|
 | 0 — Approval | Done | Approved as written on 2026-11-03. |
 | 1 — Start from green | Done | ctest 41 of 41, no warnings with warnings as errors, invariants match; the reference disassembly saved. |
-| 2 — Tests that pin | Done | `b90252c`. T1 to T3, green on v0.3.1's engine. |
-| 3 — The cache | Done | `bb63d88`. T4 to T8 red on the old engine and green on the new; eight hand-made changes fail as stated; CI green on both legs. |
+| 2 — Tests that pin | Done | `375227b`. T1 to T3, green on v0.3.1's engine. |
+| 3 — The cache | Done | `00ee157`. T4 to T8 red on the old engine and green on the new; eight hand-made changes fail as stated; CI green on both legs. |
 | 4 — Measure | Done | No commit. A cached call takes a fiftieth of the old walk; `cycle()` is identical; the sanitizers are clean. |
-| 5 — Release | Done | `4b4e62e`, tag `v0.3.2`, release published. |
+| 5 — Release | Done | `eed25e8`, tag `v0.3.2`, release published. |
 
 ## Outcome
 
-Released as [v0.3.2](https://github.com/tomlin256/flywheel-dag/releases/tag/v0.3.2), tag `v0.3.2` on `4b4e62e`.
+Released as [v0.3.2](https://github.com/tomlin256/flywheel-dag/releases/tag/v0.3.2), tag `v0.3.2` on `eed25e8`.
 
 | Commit | Step | What |
 |---|---|---|
-| `06f23fc` | 0 | the plan, proposed |
-| `a525c90` | 0 | the approval, recorded |
-| `b90252c` | 2 | the `StatefulDiscoveryCache` tests T1 to T3, which pass on v0.3.1's engine |
-| `bb63d88` | 3 | the cache, T4 to T8, and the comments that state the rule |
-| `4b4e62e` | 5 | release v0.3.2 |
+| `21b71f3` | 0 | the plan, proposed |
+| `e359a4c` | 0 | the approval, recorded |
+| `375227b` | 2 | the `StatefulDiscoveryCache` tests T1 to T3, which pass on v0.3.1's engine |
+| `00ee157` | 3 | the cache, T4 to T8, and the comments that state the rule |
+| `eed25e8` | 5 | release v0.3.2 |
 
 The tests, by the numbers used below: T1 `AnOutputRegisteredLaterIsFoundInBreadthFirstOrder`, T2
 `InstallAndAddFeedbackAreFoundToo`, T3 `PersistStateIsAskedOnEveryCall`, T4 `CallsBetweenRegistrationsDoNotWalk`, T5
@@ -354,8 +354,8 @@ M6 fails T8 on 40 of 40 runs on the Mac, with the probe's walk count at 8 where 
   passes 41 of 41; the AddressSanitizer and UndefinedBehaviorSanitizer tree passes 41 of 41 with default options and no
   report; the ThreadSanitizer tree runs the discovery suite 18 of 18 with no report. M6 built there with ThreadSanitizer
   fails T8 on 30 of 30 runs, and ThreadSanitizer reports a data race in 13 of them.
-- **CI.** [Run 41628014858](https://github.com/tomlin256/flywheel-dag/actions/runs/41628014858) on `bb63d88` and
-  [run 41629104701](https://github.com/tomlin256/flywheel-dag/actions/runs/41629104701) on `4b4e62e` are green on both
+- **CI.** [Run 41628014858](https://github.com/tomlin256/flywheel-dag/actions/runs/41628014858) on `00ee157` and
+  [run 41629104701](https://github.com/tomlin256/flywheel-dag/actions/runs/41629104701) on `eed25e8` are green on both
   legs, GCC 15.2.0 on ubuntu-latest and Apple Clang 21.0.0 on macOS: 41 of 41 each, no compiler warning, and the
   benchmark step passing.
 

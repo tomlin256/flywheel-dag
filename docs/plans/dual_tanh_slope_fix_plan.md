@@ -129,12 +129,12 @@ all three points.
 
 ## Prototype
 
-Built on scratch copies of the repository (`git archive` of `9873f4a`, and the same with the change and
+Built on scratch copies of the repository (`git archive` of `7ee726f`, and the same with the change and
 the tests), with the flags of `build/compile_commands.json` and `-Werror`, under Apple Clang 21 on
 arm64. The repository tree is untouched. The code is the sketch above, and the tests are the table.
 
 - **Tests.** A full build of the change with `-DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON` prints no warnings,
-  and ctest passes 36 of 36. `test_aad_dual` passes 13 of 13. On `9873f4a`'s headers with the new test
+  and ctest passes 36 of 36. `test_aad_dual` passes 13 of 13. On `7ee726f`'s headers with the new test
   file, tests 1 and 2 fail and the other 11 pass.
 - **Mutations.** One change per scratch copy of `include/`, against the new test file, with a control
   copy that passes all 13. Every test ran on its own under a watchdog, so a crash or a hang loses only
@@ -167,7 +167,7 @@ Written: tests 1 and 2. Changed: `dag_aad.inl` (`tanh` and the comment over it).
 
 **Done when:**
 
-- tests 1 and 2 fail on `9873f4a`'s headers and pass with the change, and the other 11 tests of
+- tests 1 and 2 fail on `7ee726f`'s headers and pass with the change, and the other 11 tests of
   `test_aad_dual` pass either way;
 - each mutation above fails the tests it lists and no others, one test at a time under a watchdog, on
   scratch copies of `include/`, since the repository's own tree is never mutated, with a control copy
@@ -236,13 +236,13 @@ Commits: `build: release v0.2.6` and `docs: mark the plan done`.
 ## Outcome
 
 Released as [v0.2.6](https://github.com/tomlin256/flywheel-dag/releases/tag/v0.2.6) from the release
-commit `c65dad4`. [CI run 38305810115](https://github.com/tomlin256/flywheel-dag/actions/runs/38305810115)
+commit `faa9fbc`. [CI run 38305810115](https://github.com/tomlin256/flywheel-dag/actions/runs/38305810115)
 is green on both legs, `build (ubuntu-latest)` and `build (macos-latest)`. CI builds with warnings as
 errors, under GCC 13.3 on ubuntu and Apple Clang 21 on macOS, so GCC printed no warning for the new
 tests, and the ubuntu leg ran them on glibc's `cosh`, which "Prototype" could not. Both legs pass all 36
 tests and the benchmark's invariants diff.
 
-Rerun on the committed tree, with the headers of `0a4d867` (the release commit changes only the version):
+Rerun on the committed tree, with the headers of `9767520` (the release commit changes only the version):
 
 - **Tests.** The build prints no warnings with `-DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON` and ctest passes
   36 of 36. `test_aad_dual` passes 13 of 13. Built with the two tests written first and the header

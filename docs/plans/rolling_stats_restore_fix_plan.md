@@ -8,7 +8,7 @@ Closes [flywheel-dag#90](https://github.com/tomlin256/flywheel-dag/issues/90).
 ## Problem
 
 The `tsan` job of the Sanitizers workflow has failed every night since `RollingStatsRestoredContinuesTheOriginal`
-came in with flywheel-dag#85 (`820fa98`): three runs at `db32828` and one at `4b19bae`, the same way each time. Saved
+came in with flywheel-dag#85 (`4043d1e`): three runs at `7101f32` and one at `c8274cd`, the same way each time. Saved
 after 40 samples into a window of 64 and restored into a fresh node, the restored node's `stddev()` is one ulp above
 the original's at push 42 (`0.29148638307542751` against `0.29148638307542746`), and `mean()` is equal. `asan` passes
 in the same runs, and so does CI's `relwithdebinfo-linux-x86_64`.
@@ -195,8 +195,8 @@ The `tsan` leg's verdict comes from the first nightly Sanitizers run after the p
 
 | Commit | Step | What |
 |---|---|---|
-| `0d9d04a` | 0 | the plan, with the out-of-line `pushBack()` timed |
-| `1262a1b` | 1 | the fix, the new test and the comments |
+| `dbbc207` | 0 | the plan, with the out-of-line `pushBack()` timed |
+| `acd081d` | 1 | the fix, the new test and the comments |
 | this commit | 2 | this Outcome |
 
 **Step 1, red first.** Against the unfixed headers `RollingStatsRestoredBeforeItsWindowFillsContinuesItsStats`
@@ -221,9 +221,9 @@ so that test failing too is the mutant doing what it should; the row now says so
 
 **The emulated CI build.** CI's `tsan-linux-x86_64` tree of the two suites, built with the `amd64v3` variant's GCC
 15.2.0 (`-march=x86-64-v3`, `-mfma` enabled) in an amd64 `ubuntu:26.04` under Docker Desktop's emulation, and run
-with the instrumented objects linked against a stub runtime. At `HEAD` (`5588f91`),
+with the instrumented objects linked against a stub runtime. At `HEAD` (`d2ab292`),
 `RollingStatsRestoredContinuesTheOriginal` failed with CI's message, `0.29148638307542751` against
-`0.29148638307542746`, saved after 40, at push 42, and the other 43 tests passed. With `1262a1b`'s headers and tests:
+`0.29148638307542746`, saved after 40, at push 42, and the other 43 tests passed. With `acd081d`'s headers and tests:
 26 of 26 and 19 of 19.
 
 **The hot path.** `bench_hot_path` on the Mac, before and after: `StatefulNodeBase<RollingStats, …>::eval` and

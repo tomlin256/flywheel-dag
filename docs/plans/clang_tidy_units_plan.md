@@ -8,8 +8,8 @@ Closes [flywheel-dag#65](https://github.com/tomlin256/flywheel-dag/issues/65).
 Follows [`clang_tidy_ci_plan.md`](clang_tidy_ci_plan.md) (the gate in CI) and
 [`clang_tidy_workflow_plan.md`](clang_tidy_workflow_plan.md) (the workflow of its own).
 Design source: cryptocogs plan 035, D9 ([tomlin256/cryptocogs#34](https://github.com/tomlin256/cryptocogs/issues/34)): its
-[module](https://github.com/tomlin256/cryptocogs/blob/a94b0e1/cmake/cryptocogs_clang_tidy.cmake) (the filter and the walk) and
-[`check_clang_tidy_units.cmake`](https://github.com/tomlin256/cryptocogs/blob/a94b0e1/tests/clang_tidy_checks/check_clang_tidy_units.cmake).
+[module](https://github.com/tomlin256/cryptocogs/blob/25208b3/cmake/cryptocogs_clang_tidy.cmake) (the filter and the walk) and
+[`check_clang_tidy_units.cmake`](https://github.com/tomlin256/cryptocogs/blob/25208b3/tests/clang_tidy_checks/check_clang_tidy_units.cmake).
 
 **Not here:** any change under `include/`, so no tag and no version (`docs/releasing.md`: a test or CI change needs no release);
 the checks in `.clang-tidy`, the LLVM major, the workflow's triggers and legs; a baseline file; the root's refusals (a tool that
@@ -24,7 +24,7 @@ flags a build uses.
 
 ### What I checked (2026-11-07, read-only)
 
-On `git archive` copies of `3aa98fd` in the session scratchpad, configured offline (`FETCHCONTENT_SOURCE_DIR_*` pointing at the
+On `git archive` copies of `1789caa` in the session scratchpad, configured offline (`FETCHCONTENT_SOURCE_DIR_*` pointing at the
 Mac tree's fetched sources) with the gate on; the repo and its trees were not touched. CMake 4.4.5, Homebrew clang-tidy 23.1.4.
 
 | Option set | Units in `compile_commands.json` | Per-unit tests registered | Registered and not built |
@@ -272,7 +272,7 @@ closed.
 | Step | Status | Notes |
 |---|---|---|
 | 0 Approval | Done | Approved as written on 2026-11-07, with the defaults of D1 to D4. |
-| 1 Start from green | Done | The last runs on `3aa98fd` (`CI` and `clang-tidy`) were green. The Mac tree at `aed3ff7` built with no warning and passed 77 of 77. |
+| 1 Start from green | Done | The last runs on `1789caa` (`CI` and `clang-tidy`) were green. The Mac tree at `6ca454c` built with no warning and passed 77 of 77. |
 | 2 The filter and the units script | Done | Red first ("does not exist"), then green: 78 of 78, no warning, 32 cases. Hand-made changes: a to t, 20 runs as expected (n green); o to t are rows the plan did not have. |
 | 3 The walk, the registration moves, `clang_tidy_units` | Done | Red first (the stubs fail to configure on the missing `flywheel_dag_clang_tidy_add_tests`; the real roots lack `clang_tidy_units`; the examples-off tree lists `clang_tidy_aad` and `clang_tidy_quickstart`), then green: 79 of 79, no warning, 31 cases. Gate on, Mac: 42, 40, 39 and 37 `clang_tidy_` tests green, with 36, 34, 33 and 31 units that `clang_tidy_units` finds exactly the tree's. Hand-made changes: 27 red and the control green, for the plan's a to m and 14 more (the Outcome lists them). |
 | 4 Docs, close | Done | The README, `CLAUDE.md` (6,493 of 6,500 bytes), `.clang-tidy`, `clang-tidy.yml`, the units script's header and this Outcome name the module. 79 of 79 on the Mac. flywheel-dag#65 is closed by hand, with a comment that lists the commits and the runs. |

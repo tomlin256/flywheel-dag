@@ -18,7 +18,7 @@ cycle (`TimeOnExit`, in `Engine::cycle()`) calls `record()`, `record()` throws o
 destructor calls `std::terminate`. The `NOLINT(bugprone-exception-escape)` over that destructor says `record()` cannot
 throw, which holds for every window but this one.
 
-Measured at `bec45b2` with Apple clang 21 (libc++) and, in `ubuntu-dev`, GCC 13.3 (libstdc++), with a throwaway
+Measured at `f087b05` with Apple clang 21 (libc++) and, in `ubuntu-dev`, GCC 13.3 (libstdc++), with a throwaway
 harness in the scratchpad: each node over an `Input<double>`, built with the window and evaluated three times with a
 new sample each time; `RollingCycleWindow` and `Engine` in a child process. The two libraries agree:
 
@@ -190,8 +190,8 @@ Commit: `docs: record the outcome`.
 | Step | Status | Notes |
 |---|---|---|
 | 0 — Approval | Done | Approved 2026-11-22 as written. flywheel-dag#83 links this file. |
-| 1 — The checks, tests first | Done | `c6f53bd`. Eight of the eleven new tests red on the unfixed headers, all eleven green with the checks. Twelve hand-made changes each failed exactly the tests predicted, and the control none; the change first planned for one row was equivalent and was replaced. ctest 154 of 154, no warnings, invariants match. |
-| 2 — The comments | Done | `5293fbd`. The comments the step lists, and one sentence in `dag_ring_buffer.hpp`'s Semantics block (Step 2 says what). ctest 154 of 154, no warnings. |
+| 1 — The checks, tests first | Done | `86edea4`. Eight of the eleven new tests red on the unfixed headers, all eleven green with the checks. Twelve hand-made changes each failed exactly the tests predicted, and the control none; the change first planned for one row was equivalent and was replaced. ctest 154 of 154, no warnings, invariants match. |
+| 2 — The comments | Done | `848d262`. The comments the step lists, and one sentence in `dag_ring_buffer.hpp`'s Semantics block (Step 2 says what). ctest 154 of 154, no warnings. |
 | 3 — Close | Done | This commit, pushed with the four before it. flywheel-dag#83 is closed by hand after the push. |
 
 ## Outcome
@@ -200,12 +200,12 @@ Fixed on `main`, not released. flywheel-dag#83 is closed by hand after the push,
 
 | Commit | Step | What |
 |---|---|---|
-| `480f9c5`, `a04779a` | 0 | the plan, and its approval |
-| `c6f53bd` | 1 | the seven checks and the eleven tests |
-| `5293fbd` | 2 | the comments at the declarations |
+| `8344082`, `b7f66f1` | 0 | the plan, and its approval |
+| `86edea4` | 1 | the seven checks and the eleven tests |
+| `848d262` | 2 | the comments at the declarations |
 | this commit | 3 | this Outcome |
 
-**The reproduction.** At `bec45b2` a throwaway harness in the scratchpad gave the table in "Problem" exactly, with
+**The reproduction.** At `f087b05` a throwaway harness in the scratchpad gave the table in "Problem" exactly, with
 Apple clang 21 and with GCC 13.3 in `ubuntu-dev`: the six nodes accept `SIZE_MAX` and throw at their first evaluation,
 `WindowNode` evaluates, and `Engine(SIZE_MAX)` builds and ends the process with `SIGABRT` at its first `step()`.
 

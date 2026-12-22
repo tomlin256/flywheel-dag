@@ -97,8 +97,8 @@ of docs commits are not waited for. The release is not part of this plan.
 
 | Step | Status | Commit |
 |---|---|---|
-| 1 — The plan | Done | `e8e2db5`; the approval is recorded in `1e9e07f` |
-| 2 — The change and its tests | Done | `90e6c4d` |
+| 1 — The plan | Done | `3439f83`; the approval is recorded in `c89793e` |
+| 2 — The change and its tests | Done | `382e44d` |
 | 3 — Close out | Done | the commit that adds this section |
 
 Every item of Step 2's "done when" held, on the files as committed:
@@ -119,12 +119,12 @@ Every item of Step 2's "done when" held, on the files as committed:
 - In `ubuntu-dev` (GCC 13.3.0, glibc) the Linux tree builds at `--parallel 4` without a warning, `ctest` passes 46
   of 46, and the 13 `DagGraphToSvg` tests pass. Only `test_dag_graph` includes `dag_graph.hpp`, so it is the one
   binary that needed relinking.
-- CI run 41843319933 on `90e6c4d` is green: `build` and `clang-tidy`, each on macOS and on Ubuntu (x86_64).
+- CI run 41843319933 on `382e44d` is green: `build` and `clang-tidy`, each on macOS and on Ubuntu (x86_64).
 
 Where the work differs from the plan: it does not. No throwaway `ubuntu:26.04` container was run, as the plan
 said; CI's Ubuntu leg is the GCC 15.2.0 check.
 
-**Released (2026-11-04).** You asked for v1.0.2 after the plan was done. It is `e6c2ecd` (`build: release v1.0.2`),
+**Released (2026-11-04).** You asked for v1.0.2 after the plan was done. It is `be0c285` (`build: release v1.0.2`),
 tagged and published at https://github.com/tomlin256/flywheel-dag/releases/tag/v1.0.2, and carries
 flywheel-dag#61, flywheel-dag#62 and this change, and moves the version strings in `CMakeLists.txt` and the README
 to 1.0.2. Run 41845708247 on it is green on all four jobs: `build` on Ubuntu 26.04 (GCC 15.2) and on
@@ -132,7 +132,7 @@ macOS 26 (Apple Clang 21), 46 of 46 each, and `clang-tidy` on both, 40 of 40 eac
 LLVM 23.1.4). On the Mac `ctest` passed 46 of 46 with CI's flags and no warning. The notes name the two changes a
 consumer can meet: `toSvg()` is not declared where `<spawn.h>` is absent (flywheel-dag#62, D3), and the shell no
 longer expands `outPath`. The container check of the release commit was not run: Docker Desktop would not start. Its
-`include/` and `tests/` are those of `90e6c4d`, which passed 46 of 46 in `ubuntu-dev` (GCC 13.3.0), and CI's Ubuntu
+`include/` and `tests/` are those of `382e44d`, which passed 46 of 46 in `ubuntu-dev` (GCC 13.3.0), and CI's Ubuntu
 leg is green on the release commit itself.
 
 ## Self-review — risks and assumptions

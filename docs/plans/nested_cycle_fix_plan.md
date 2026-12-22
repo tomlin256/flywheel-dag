@@ -7,7 +7,7 @@ time, drops an `AsyncQueue`'s batch and leaves `CycleSeqLock` out of step. The t
 [flywheel-dag#24](https://github.com/tomlin256/flywheel-dag/issues/24) added for a registration, the
 two counters `Engine` keeps already, and it goes first in `cycle()`, which both calls end in. The check
 adds four instructions to `cycle()`, and `bench_hot_path` reads inside the spread of two controls built
-from `22aeb99`'s own headers. The plan refuses rather than makes a nested call work, and "The
+from `05037d6`'s own headers. The plan refuses rather than makes a nested call work, and "The
 decision" gives the reasons. The plan was approved as written, with the check at the top of `cycle()`
 and the nested call refused rather than made to work by a deferral or a nested cycle.
 
@@ -19,7 +19,7 @@ Closes [flywheel-dag#39](https://github.com/tomlin256/flywheel-dag/issues/39).
 being called while a cycle is in flight: from an output callback, from a node's `eval()` or from a
 source's `flush()`. The call begins a cycle inside the one running. Neither call is documented as
 allowed there: `step()` is "for deterministic testing only", and `run()` "must be called from exactly
-one thread". On `22aeb99`, which has v0.2.4's engine, a nested cycle breaks three things:
+one thread". On `05037d6`, which has v0.2.4's engine, a nested cycle breaks three things:
 
 1. **It flushes every source a second time in one cycle.** An `AsyncQueue` that the outer cycle has
    already flushed finds nothing staged and rebinds its value to the shared empty batch, so its batch is
@@ -54,15 +54,15 @@ before the rest of the callback that stepped.
 The issue names one fix, to refuse a nested `step()` or `run()` as the plan for flywheel-dag#24 refuses
 a registration, by the same test: a cycle is in flight while `cycles_` differs from `timedCycles_`. What
 is left to decide is where the check goes and whether to refuse at all. Each cell is the change against
-`22aeb99` in the same run, as the median over 16 alignments of `Engine::cycle()` and then the lowest to
+`05037d6` in the same run, as the median over 16 alignments of `Engine::cycle()` and then the lowest to
 the highest (see "Prototype" for the method). The rows come from one sweep of 20 rounds, with two
-controls built from `22aeb99`'s own headers:
+controls built from `05037d6`'s own headers:
 
 | Design | A `step()` or `run()` inside a cycle | What the engine pays | chain | idle-queues | ingest |
 |---|---|---|---|---|---|
 | Check at the top of `cycle()` (this plan) | throws, begins nothing | two loads, a compare and a branch in every cycle | +0.05% (-0.49% to +19.34%) | +0.13% (-10.03% to +0.78%) | -0.53% (-1.31% to +2.27%) |
 | Check in `step()`, and at the entry of `run()` | throws, begins nothing | the same in `step()`; nothing in `cycle()` or in `run()`'s loop | -0.04% (-0.75% to +0.93%) | +0.01% (-9.99% to +0.51%) | +0.20% (-2.00% to +2.52%) |
-| Control 1: `22aeb99`'s headers, built again | as today | nothing | +0.06% (-0.41% to +19.29%) | -0.02% (-0.40% to +0.44%) | -0.47% (-2.58% to +2.31%) |
+| Control 1: `05037d6`'s headers, built again | as today | nothing | +0.06% (-0.41% to +19.29%) | -0.02% (-0.40% to +0.44%) | -0.47% (-2.58% to +2.31%) |
 | Control 2: the same | as today | nothing | -0.06% (-0.45% to +0.36%) | +0.02% (-0.42% to +0.45%) | -0.87% (-2.53% to +2.56%) |
 
 The base times, in ns per cycle, are 265 (chain), 236 (idle-queues) and 122 (ingest). The controls are
@@ -198,7 +198,7 @@ of "Prototype" (the mutations) that fail it:
 | 7 | `AReadAfterARefusedStepInTheCallbackReturnsAtOnce` | `readConsistent()` after the refusal runs its function once and returns | a, e, i, m (these wait for ever), n |
 | 8 | `AnotherEnginesStepMayBeCalledFromACallback` | a callback of one engine steps another, which delivers | h |
 
-Test 8 passes on `22aeb99`'s headers. It pins that the refusal is per engine, and fails only under a
+Test 8 passes on `05037d6`'s headers. It pins that the refusal is per engine, and fails only under a
 refusal that is not. Two existing tests are pinned by the change and need none of their assertions
 touched: `EngineRun.ARunCalledWhileRunningThrowsAndLeavesTheRunGoing`, which says that "already
 running" still comes first, and `EngineRegistrationInCycle.ARegistrationAfterANestedStepIsStillRefused`,
@@ -206,13 +206,13 @@ which says that a refused `step()` changes nothing. The second gets a new commen
 
 ## Prototype
 
-Built on scratch copies of the repository (`git archive` of `22aeb99`, and the same with each change),
+Built on scratch copies of the repository (`git archive` of `05037d6`, and the same with each change),
 with the flags of `build/compile_commands.json` and `-Werror`, under Apple Clang 21 on arm64. The
 repository tree is untouched. The code is the sketch above, and the tests are the table.
 
 - **Tests.** A full build of the change with `-Werror=dev -Werror=deprecated
   -DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON` prints no warnings, and ctest passes 36 of 36. `test_dag_async`
-  passes 139 of 139: the 131 it has and the 8 new. Against `22aeb99`'s headers the 131 pass and, run one
+  passes 139 of 139: the 131 it has and the 8 new. Against `05037d6`'s headers the 131 pass and, run one
   at a time, tests 1 to 6 fail, test 7 waits for ever and test 8 passes.
 - **Mutations.** One change per scratch copy of `include/`, against the new test file, with a control
   copy that passes all 139. Every test ran on its own under a watchdog, so a crash or a hang loses only
@@ -237,9 +237,9 @@ repository tree is untouched. The code is the sketch above, and the tests are th
   stopped the refused one too, which cleared the flag the refusal had left set. It acts only inside a run
   that was not refused now.
 - **The programs.** The two programs of the issue, and a third that shows the effect the issue does not
-  name, built against `22aeb99`'s headers and against the change:
+  name, built against `05037d6`'s headers and against the change:
 
-  | Program | On `22aeb99` | With the change |
+  | Program | On `05037d6` | With the change |
   |---|---|---|
   | A callback steps while two values wait in a queue | the queue's output sees no batch; 4 cycles counted | a batch of 2; 2 cycles |
   | A read from the callback after the nested `step()` | prints that it is reading, never the result; killed after 5 s | reads 1 |
@@ -251,7 +251,7 @@ repository tree is untouched. The code is the sketch above, and the tests are th
   `EngineNestedCycle`, `EngineCycleStats`, `EngineRun`, `EngineNewOutput` and `EngineAbortedCycle` pass
   under `-fsanitize=thread` with no report. CI runs neither sanitizer.
 - **Hot path.** `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt`.
-  `llvm-objdump` of `Engine::cycle()` in the benchmark, built from `22aeb99`'s headers and from the
+  `llvm-objdump` of `Engine::cycle()` in the benchmark, built from `05037d6`'s headers and from the
   change, shows 199 and 205 instructions: the check's `ldr`, `ldr`, `cmp` and `b.ne` at the top, a call
   to `throwNestedCycle()` among the function's other cold code, and the landing pads moved around it.
   `TimeOnExit::~TimeOnExit` is the same 80 instructions in both, and differs in the address of one
@@ -277,7 +277,7 @@ overview, `cycleInFlight()`, `throwNestedCycle()`, and `WriteScope`'s comment), 
 
 **Done when:**
 
-- tests 1 to 7 fail on `22aeb99`'s headers and test 8 passes, as the table says; each mutation above
+- tests 1 to 7 fail on `05037d6`'s headers and test 8 passes, as the table says; each mutation above
   fails the tests it lists and no others, on scratch copies of `include/`, since the repository's own
   tree is never mutated, with a control copy that passes them all;
 - the build prints no warnings with `-DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON`, and ctest is green
@@ -285,7 +285,7 @@ overview, `cycleInFlight()`, `throwNestedCycle()`, and `WriteScope`'s comment), 
 - `test_dag_async` passes under `-fsanitize=address,undefined`, the issue's program ends in the refusal
   with no report, and the tests of the suites named above pass under `-fsanitize=thread`;
 - `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt`, and no row is more than
-  1% slower than `22aeb99` at the median over 16 alignments, with a control built from `22aeb99`'s
+  1% slower than `05037d6` at the median over 16 alignments, with a control built from `05037d6`'s
   headers in the same rounds;
 
 Commit: `fix: refuse a cycle begun inside a cycle`.
@@ -359,11 +359,11 @@ Commits: `build: release v0.2.5` and `docs: mark the plan done`.
 ## Outcome
 
 Released as [v0.2.5](https://github.com/tomlin256/flywheel-dag/releases/tag/v0.2.5) from the release
-commit `4e9a428`. [CI run 38283897454](https://github.com/tomlin256/flywheel-dag/actions/runs/38283897454)
+commit `61c9936`. [CI run 38283897454](https://github.com/tomlin256/flywheel-dag/actions/runs/38283897454)
 is green on both legs, `build (ubuntu-latest)` and `build (macos-latest)`. CI builds with warnings as
 errors, so GCC's build of the new code and tests printed no warning.
 
-Rerun on the committed tree, with the headers of `9c3f184` (the release commit changes only the version):
+Rerun on the committed tree, with the headers of `8510f86` (the release commit changes only the version):
 
 - **Tests.** The build prints no warnings with `-DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON` and ctest passes
   36 of 36. `test_dag_async` passes 139 of 139. Against the headers before the fix, run one at a time,
@@ -378,8 +378,8 @@ Rerun on the committed tree, with the headers of `9c3f184` (the release commit c
   `(1, 0)`. With the fix they give a batch of 2 in 2 cycles, a read of 1, and `(1, 1)`.
 - **Hot path.** `bench_hot_path --invariants` matches. `Engine::cycle()` goes from 199 to 205
   instructions and the guard's destructor stays at 80. Over 16 alignments and 20 shuffled rounds, the
-  medians against `22aeb99` are +0.06% (chain), +0.04% (idle-queues) and +0.41% (ingest), and two
-  controls built from `22aeb99`'s headers read +0.22%, +0.04% and +0.06%, and +0.08%, +0.01% and
+  medians against `05037d6` are +0.06% (chain), +0.04% (idle-queues) and +0.41% (ingest), and two
+  controls built from `05037d6`'s headers read +0.22%, +0.04% and +0.06%, and +0.08%, +0.01% and
   -0.36%.
 - **Install.** The installed version file reports 0.2.5.
 
@@ -388,7 +388,7 @@ Where the work differs from the plan:
 - **`cycleInFlight()` is defined in `dag_engine.inl`,** not in the class as "The fix" sketches. Every
   member body of `Engine` lives in the `.inl`, and `dag_engine.hpp` declares it.
 - **The release is wider than the fix.** v0.2.5 also carries the two `std::string_view` commits made
-  since v0.2.4 (`f3ba449` and `22aeb99`). One of them changes the public parameter of
+  since v0.2.4 (`06be0ae` and `05037d6`). One of them changes the public parameter of
   `CycleSeqLock::readConsistent()` from `const char*` to `std::string_view`. That is source-compatible,
   but it is a signature change, so Step 2's "no signature changes" holds for the fix alone. The release
   commit and the notes say so under **Changed**.

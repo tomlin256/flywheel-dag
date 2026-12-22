@@ -59,7 +59,7 @@ One step, one commit.
 
 ## Outcome
 
-As planned, in `e713461`, with one change to a parameter. The copy is build-tools v0.5.0, commit `68a8a2f`.
+As planned, in `826e620`, with one change to a parameter. The copy is build-tools v0.5.0, commit `8d55556`.
 
 - **Mac** (CMake 4.5.1, AppleClang 21.0.0): relwithdebinfo 145 of 145, with the clang-tidy gate on (LLVM 23.1.7);
   release 93 of 93; debug 93 of 93; asan 96 of 96; tsan 95 of 95. Each tree gained `test_workflow_options` and lost

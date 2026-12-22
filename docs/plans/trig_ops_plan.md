@@ -123,7 +123,7 @@ time. `Dual`'s `sin` and `cos` give the same bits as before.
 
 ### Prototype
 
-A scratch prototype on `cd5df17`, built with Apple Clang 21 and `-Wall -Wextra -Wpedantic -Werror`,
+A scratch prototype on `44a4e71`, built with Apple Clang 21 and `-Wall -Wextra -Wpedantic -Werror`,
 added the seven `Op`s, their aliases and `Derivative` specialisations, and the `Dual` functions. It
 compiled without a warning, with and without `-ffp-contract=off`, and:
 

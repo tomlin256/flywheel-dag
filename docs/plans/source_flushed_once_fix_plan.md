@@ -164,7 +164,7 @@ No test is modified. The 100 tests in `test_dag_async` and the 15 in `test_dag_r
 
 ## Prototype
 
-Built on scratch copies of the repo (`git archive` of `45e0696`, v0.2.1, and the same with the
+Built on scratch copies of the repo (`git archive` of `afbb3ab`, v0.2.1, and the same with the
 change), with `-DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON`, under Apple Clang on arm64. The repo tree is
 untouched. The code is the sketch above, and the tests are the table.
 

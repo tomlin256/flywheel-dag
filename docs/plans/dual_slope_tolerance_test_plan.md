@@ -32,7 +32,7 @@ Below a slope of 1 that is an absolute 1e-15, a relative error of 1e-15 / |slope
 The other 18 accept between 1.0e-15 and 1.9e-14. It is why
 [flywheel-dag#15](https://github.com/tomlin256/flywheel-dag/issues/15) went unseen. v0.2.5's `tanh` slope,
 `1 − t·t`, is 5.6e-14 off its oracle at 4.2 (467 ulp). With HEAD's test file and v0.2.5's `dag_aad.inl`
-(the one file under `include/` that differs, `git diff 9873f4a HEAD`), this check passes and only
+(the one file under `include/` that differs, `git diff 7ee726f HEAD`), this check passes and only
 flywheel-dag#15's two new tests fail.
 
 ## How the oracle and the Dual reach a slope
@@ -222,7 +222,7 @@ Commit: `docs: mark the plan done`.
 
 ## Outcome
 
-[CI run 38626903111](https://github.com/tomlin256/flywheel-dag/actions/runs/38626903111) on `c62d7c1` is
+[CI run 38626903111](https://github.com/tomlin256/flywheel-dag/actions/runs/38626903111) on `0c9e100` is
 green on both legs, `build (ubuntu-latest)` and `build (macos-latest)`, each through its Build, Test and
 Benchmark steps. CI builds with warnings as errors, under GCC 13.3 on ubuntu and Apple Clang 21 on macOS.
 It is the check the self-review names: the new tolerance holds on the real runners, not only on the
@@ -233,7 +233,7 @@ Rerun on the committed tree:
 - **Tests.** A clean build prints no warnings with `-DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON` and ctest passes
   36 of 36. `test_aad_dual` passes 13 of 13.
 - **Mutations.** M1, M2, A1 and A2 each fail only the tests the table below lists, one test at a time under
-  a watchdog, on scratch copies of `include/`, against the test file before `c62d7c1` and the one at it.
+  a watchdog, on scratch copies of `include/`, against the test file before `0c9e100` and the one at it.
   The control copy passes all 13 under both files. None crashed or hung.
 - **No `include/` change.** `git diff v0.2.6 HEAD --stat -- include` is empty, so v0.2.6 stays the latest
   and no tag is cut.

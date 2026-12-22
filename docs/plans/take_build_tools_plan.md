@@ -39,7 +39,7 @@ Closes [flywheel-dag#89](https://github.com/tomlin256/flywheel-dag/issues/89).
 
 ## Outcome
 
-As planned. The copy is v0.1.0, commit `fe0e82f` of build-tools.
+As planned. The copy is v0.1.0, commit `8173d4f` of build-tools.
 
 - **Arguments:** every compile and link line of the three Mac trees is as before, with its arguments sorted and also in
   their own order (relwithdebinfo 68 units and 48 link files, asan 70 and 50, tsan 69 and 49).

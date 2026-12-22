@@ -37,9 +37,9 @@ next `eval()` pulls its input and gives the value to `doCompute()` as a new samp
 the first cycle after a restore that brings the node's source no sample, the node takes the value the source holds:
 after a restart, the source's initial value.
 
-Measured on the merge this plan builds on (flywheel-dag#99's revised prototype, committed as `e845b81` on the branch
+Measured on the merge this plan builds on (flywheel-dag#99's revised prototype, committed as `84e23f1` on the branch
 `restore-protos`, which applies the prototypes of flywheel-dag#88, flywheel-dag#98 and flywheel-dag#99 to `main`'s
-headers at `de5ff88`, unchanged since `1262a1b`), with Apple clang 21 (`clang-2100.4.1.1`) on arm64: the issue's
+headers at `a1967d6`, unchanged since `acd081d`), with Apple clang 21 (`clang-2100.4.1.1`) on arm64: the issue's
 `RollingSumNode` of 8 behind an `AsyncInput<double>` that holds 0 takes 1, 2 and 3, one per `step()`, and is saved; a
 new engine restores it with `filled()` 3 and `sum()` 6.
 
@@ -297,7 +297,7 @@ restores; `IStatefulNode::restoreState()`'s signature; a node of your own that d
 `eval()`, `set()` and `flush()`; the `eval()` of every compute node with inputs (one of no inputs counts its
 evaluations, D7); the size of every class but those of `StatefulNodeBase` (and of those too under D9's second design).
 
-A prototype over the merge's headers (`e845b81`), with the tests of Step 1 in copies of five suites, built with Apple
+A prototype over the merge's headers (`84e23f1`), with the tests of Step 1 in copies of five suites, built with Apple
 clang 21 (`clang-2100.4.1.1`) on arm64:
 
 - Of the 48 new tests, the 44 that compile against the merge run on it: 39 fail there and pass with the fix. 5 pass with
@@ -339,33 +339,33 @@ clang 21 (`clang-2100.4.1.1`) on arm64:
 - D9's second design passes the same: the five suites, 149 tests, under AddressSanitizer too, and the other 32, 822
   tests; clang-tidy reports nothing, and its `--invariants` match.
 - GCC 13.3 in `ubuntu-dev` on aarch64, which fuses multiply-adds, built the prototype with flywheel-dag#100's over it,
-  under each of D9's designs, with D2's keys read as a flag and a plain value (`da9d88e` and `6623515` on branch
+  under each of D9's designs, with D2's keys read as a flag and a plain value (`9758d16` and `6a86571` on branch
   `restore-protos`): no warning and no CMake warning under `-Werror`, 94 of 94 `ctest` tests passed, the rounding bounds
   included, and `--invariants` matches. On the Mac the same two, the whole tree with clang-tidy and the CI flags, pass
-  146 of 146 `ctest` tests with no warning. The closing design for D2's keys, which came after, is `4917860` (A) and
-  `e323c9a` (B), over `791d7f7` and `ddac66e`, the same two with flywheel-dag#100's refusal tests that also give the
+  146 of 146 `ctest` tests with no warning. The closing design for D2's keys, which came after, is `d647371` (A) and
+  `bdf8b9c` (B), over `0214f9f` and `b3d16e0`, the same two with flywheel-dag#100's refusal tests that also give the
   node its bag alone. GCC built each with no warning and no CMake warning, 94 of 94 `ctest` tests passed, and
   `--invariants` matches; on the Mac the whole tree of each, with clang-tidy and the CI flags, passes 146 of 146 with no
   warning, the six suites pass 176 tests each, and clang-tidy reports nothing in the three suites it changes.
-- The fix as it lands, with the closing designs and the review's items (over `9390519` (A) and `5038f02` (B), which hold
+- The fix as it lands, with the closing designs and the review's items (over `83e55e2` (A) and `9a02ecf` (B), which hold
   flywheel-dag#100's change over the reviews' earlier items): on the Mac, with Apple clang 21, the whole tree of each,
   with clang-tidy and the CI flags, builds with no warning and no CMake warning but googletest's two, which the root
   demotes, passes 146 of 146 `ctest` tests, its clang-tidy tests included, and its `--invariants` match. The JSON suite
-  against this change's headers alone over `e845b81`, as it lands, before flywheel-dag#100: the two stand-in tests,
+  against this change's headers alone over `84e23f1`, as it lands, before flywheel-dag#100: the two stand-in tests,
   which give a node that has taken samples the bag with `standIn` beside the value, and the revision test pass, and of
   the suite's 59 tests that compile there only flywheel-dag#100's `ARefusedRestoreLeavesEveryNodeAsItWas` fails, which
-  needs its put-back. With a publish that throws changing nothing (`af2701e` (A) and `07cb3d9` (B), over
-  flywheel-dag#100's engine change, `7495e1d` and `00d76eb`; the test file's list and the new test's comment in
-  `2e0cb8e` and `eaaabe7`; and flywheel-dag#100's comment of `Engine::restoreState()` in `adf3df4` and `809f3cf`, which
-  change comments alone): the same on the Mac, 146 of 146, on both pairs; and GCC 13.3 in `ubuntu-dev` builds `af2701e`
-  and `07cb3d9` with no warning and no CMake warning, passes 94 of 94 `ctest` tests, and its `--invariants` match. GCC's
+  needs its put-back. With a publish that throws changing nothing (`7fe288c` (A) and `40db999` (B), over
+  flywheel-dag#100's engine change, `3f003f1` and `2beb49d`; the test file's list and the new test's comment in
+  `9bc7ed4` and `3c40f7d`; and flywheel-dag#100's comment of `Engine::restoreState()` in `cbbd07a` and `a319be2`, which
+  change comments alone): the same on the Mac, 146 of 146, on both pairs; and GCC 13.3 in `ubuntu-dev` builds `7fe288c`
+  and `40db999` with no warning and no CMake warning, passes 94 of 94 `ctest` tests, and its `--invariants` match. GCC's
   counts are in What it costs.
-- **The review's part 2d**, five defects of the restore's failure paths, each closed over `adf3df4` (A) and `809f3cf`
+- **The review's part 2d**, five defects of the restore's failure paths, each closed over `cbbd07a` (A) and `a319be2`
   (B), with a test that fails without its fix, but for a lock that throws, which no test can make; a hand-made change
   that undoes the fix; and its cost. On the Mac, with Apple clang 21, the five suites pass under both designs, 168 tests
   each, with no warning; the three of the four new tests that compile against the merge fail there; and no function the
-  counts cover changes, under either design, with Apple clang or with GCC 13.3. The five are committed as `f37e77d` (A)
-  and `9f5ecf5` (B): GCC's counts of them equal those of `adf3df4` and `809f3cf` in every row, and give the figures What
+  counts cover changes, under either design, with Apple clang or with GCC 13.3. The five are committed as `2a41ea9` (A)
+  and `5bf18cc` (B): GCC's counts of them equal those of `cbbd07a` and `a319be2` in every row, and give the figures What
   it costs states, the four `eval()`s 134, 157, 258 and 122 under both designs; `partials()` 38, 37, 33 and 41 under (A)
   and 90, 89, 85 and 41 under (B); `AsyncQueue<double>::flush()` 260 under (A) and 261 under (B); the compute nodes'
   `publish()` 88, 89, 83 and 84 under (A) and 106, 107, 101 and 102 under (B); and the destructor's clones 375 in all
@@ -376,16 +376,16 @@ clang 21 (`clang-2100.4.1.1`) on arm64:
   follows, a save wrote the value the node held before, and `sampled` from it, beside the snapshot's state, so that a
   restart from that save published no value for a node whose state has samples. `takeRestoreMark()` forgets only the
   restore; the node is unfinished until a `publishRestored()` publishes the value the state gives, or finds that it
-  gives none, or the node takes a sample. `ANodeARestoreLeavesUnfinishedSavesWhatItsSnapshotKept` fails on `adf3df4` and
-  `809f3cf`, through the store that restores alone after the restore that threw, and through either store after a later
+  gives none, or the node takes a sample. `ANodeARestoreLeavesUnfinishedSavesWhatItsSnapshotKept` fails on `cbbd07a` and
+  `a319be2`, through the store that restores alone after the restore that threw, and through either store after a later
   restore from a store that holds nothing: the `DeltaNode` saves a delta of 7 where its snapshot kept 3, and the
   `ThresholdNode` `sampled` false. The hand-made change that clears the mark again fails it alone, under both designs.
   It costs nothing.
 - **A publish whose consumer throws (A, the review's fix b).** `publishRestored()` set the phase after
   `notifyDownstream()`, so that a consumer whose invalidation throws left the node watching with its sources let go: the
   value its source was given next was no sample. The phase is set before the publish, as (B) sets its marks.
-  `ANodeWhosePublishThrowsInAConsumerIsLeftPublished` fails on `adf3df4` (A), 20 over 4 where 40 over 5 is due, and
-  passes on `809f3cf` (B); the hand-made change that sets the phase after the publish fails it alone. It costs nothing.
+  `ANodeWhosePublishThrowsInAConsumerIsLeftPublished` fails on `cbbd07a` (A), 20 over 4 where 40 over 5 is due, and
+  passes on `a319be2` (B); the hand-made change that sets the phase after the publish fails it alone. It costs nothing.
 - **The table's entries under one lock (B, the review's fix a).** `publishRestored()` took the node's sources out of the
   table under one lock and its value under another: a second lock that throws left the node watching with no sources to
   ask. `detail::dropKept()` takes both under one lock, before the marks change. No test can make a lock throw, and the
@@ -394,8 +394,8 @@ clang 21 (`clang-2100.4.1.1`) on arm64:
 - **A source that cannot say (B, the review's N2).** `evalRestored()` took the sources out of the table before asking
   their `givenSince()`, so that one that throws left the node watching with no entry, and the value its source was given
   next counted as no sample. The node asks through `detail::keptSources()` and takes them out after.
-  `ARestoredNodeWhoseSourceCannotSayKeepsWatchingIt` fails on `809f3cf` (B), 12 over 3 where 22 over 4 is due, and
-  passes on `adf3df4` (A), which asks before it changes anything; the hand-made change that takes them out first fails
+  `ARestoredNodeWhoseSourceCannotSayKeepsWatchingIt` fails on `a319be2` (B), 12 over 3 where 22 over 4 is due, and
+  passes on `cbbd07a` (A), which asks before it changes anything; the hand-made change that takes them out first fails
   it alone. It costs a second lock and lookup at a watching node's first evaluation, on the restore's path (D9). Taking
   the entry out with `extract()` before asking, and putting it back if `givenSince()` or the pull throws, would save
   that lock on the normal path, but loses the entry if the put-back's own lock throws after either has thrown, leaving
@@ -414,22 +414,22 @@ clang 21 (`clang-2100.4.1.1`) on arm64:
   (A), failed nothing. `ARestoredNodeLetsGoOfWhatItKeptWhenItPublishes` counts the instances of its node's type alive
   after two restores, the second after the node's source is given a value, and reads no table, so that one test holds
   both designs: each of those changes fails both its counts, and one that keeps the sources an earlier restore kept
-  fails the second. It changes no code of the engine's and costs nothing. Over `f37e77d` (A) and `9f5ecf5` (B), on the
+  fails the second. It changes no code of the engine's and costs nothing. Over `2a41ea9` (A) and `5bf18cc` (B), on the
   Mac with Apple clang 21, the five suites pass under both designs, 169 tests each, with no warning, and clang-tidy 23
   finds nothing in the test's file. It compiles only against the fix, whose `RestoreKept`, `snapshotValue()` and
   `INodeState::contains()` its node uses.
-- **The final tops, `4dbee32` (A) and `62bf383` (B).** They hold this plan's `3479875` and `3e5757b`, the test of what a
+- **The final tops, `2306dba` (A) and `9284d57` (B).** They hold this plan's `57d1190` and `8ac26da`, the test of what a
   publish lets go and the comments on when a node stops being unfinished, and over them flywheel-dag#100's v13,
-  `7ba2820` and `9146fa2` (`ANodePutBackSavesWhatItSavedUntilItsNextSample` and `restoreEach()`'s comment), from which
+  `3154ba3` and `ce2dc8f` (`ANodePutBackSavesWhatItSavedUntilItsNextSample` and `restoreEach()`'s comment), from which
   they differ in one comment of the test of what a publish lets go alone: that `Input<T>::set()` keeps no value it
-  replaces, on which the test's second count depends. The final runs are on `7ba2820` and `9146fa2`. On the Mac, with
+  replaces, on which the test's second count depends. The final runs are on `3154ba3` and `ce2dc8f`. On the Mac, with
   Apple clang 21, the whole tree of each, with clang-tidy and the CI flags, passes 146 of 146 `ctest` tests with no
   warning, and its `--invariants` match; under ASan and UBSan, with `detect_stack_use_after_return=1`, the seven suites
   that restore a node pass 43 + 61 + 39 + 77 + 9 + 18 + 18 = 265 tests each, with no report. GCC 13.3 in `ubuntu-dev`,
   with the CI flags, builds each with no warning and no CMake warning, passes 94 of 94 `ctest` tests, and its
   `--invariants` match. The hand-made change that keeps the value the snapshot kept after the publish (Step 1,
   `publishRestored()`'s row among the changes to D2's keys) fails `ARestoredNodeLetsGoOfWhatItKeptWhenItPublishes` alone
-  on `7ba2820`, both its counts, 3 instances where 2 are due, and so does its counterpart under (B) on `9146fa2`, which
+  on `3154ba3`, both its counts, 3 instances where 2 are due, and so does its counterpart under (B) on `ce2dc8f`, which
   leaves the value's table entry and the kept mark to the node's next sample; the five suites' other 169 tests pass
   under each, with no warning.
 
@@ -508,23 +508,23 @@ clang 21 (`clang-2100.4.1.1`) on arm64:
 
 ## What it costs
 
-Measured with Apple clang 21 (`clang-2100.4.1.1`) on arm64, at -O2, on the merge (`e845b81`) and on the prototype, D2's
+Measured with Apple clang 21 (`clang-2100.4.1.1`) on arm64, at -O2, on the merge (`84e23f1`) and on the prototype, D2's
 keys with their revision and D7's count included, and on D9's second design where it differs. Where a figure is given
 "without" D2 or D7, it is the prototype with the rest of the fix and not that part. The closing design for D2's keys
 (the revision, `holdsEveryKey()`, `sampled` always and `standIn`) changes no instruction count, size, survey case or
 invariant below: each was measured again with it, and is the same. The closing designs for what GCC adds (`eval()`
 returning `evalRestored()`, and under D9's first design the track let go through a deleter whose call is out of line)
-are in every Apple clang count below, of the fix as it lands over `e845b81` under each design, the review's items
+are in every Apple clang count below, of the fix as it lands over `84e23f1` under each design, the review's items
 included: they shorten the restored path of `eval()` by an instruction and, under (A), the destructor, and change no
 path of a node no restore has reached.
 
 Beside each Apple clang count is GCC 13.3's (`g++` 13.3.0 in `ubuntu-dev` on aarch64), from a probe compiled with `g++
--O2 -g -DNDEBUG -std=gnu++23` against the merge's headers, against the prototype's 14 over them, as `4917860` (A) and
-`e323c9a` (B) hold them with the review's first items but for flywheel-dag#100's lines in three, and against the same
+-O2 -g -DNDEBUG -std=gnu++23` against the merge's headers, against the prototype's 14 over them, as `d647371` (A) and
+`bdf8b9c` (B) hold them with the review's first items but for flywheel-dag#100's lines in three, and against the same
 with the closing designs, each clone of the destructor counted; compiled with Apple clang, the probe prints every Apple
 clang count below. The closing designs GCC measured also mark the restored checks of `partials()` and `reduceReads()`
 `[[unlikely]]`, which leaves GCC's `partials()` as they were and which the fix does not take (`partials()` below); GCC's
-counts of the fix as it lands over `e845b81`, under each design, are those with the closing designs, function by
+counts of the fix as it lands over `84e23f1`, under each design, are those with the closing designs, function by
 function, but for (B)'s `publish()` once a publish that throws changes nothing (A compute node of no inputs, below). A
 path is the instructions a node runs in the function, read from GCC's code, a call counted as its one instruction. GCC's
 inliner budgets the whole translation unit, so a count moves in a function whose text the fix does not touch: in the
@@ -820,10 +820,10 @@ where GCC breaks a bar the plan claims, it says so plainly, with the closing des
   restored as nodes that have sampled, so that one saved before its first sample takes no sample at its first
   evaluation, where its twin takes one. The alternative refuses that snapshot too, by the rule. Measured on the
   prototype with every file read as one at revision 1 (hand-made change E6), it refuses every file that v1.4.0 and
-  `e845b81` save of the 18 rows after 0, 1, 3 and 20 samples: at 0 samples with `INodeState: node 'n11': key absent:
+  `84e23f1` save of the 18 rows after 0, 1, 3 and 20 samples: at 0 samples with `INodeState: node 'n11': key absent:
   'sampled'`, a `ThresholdNode`'s, and after a sample with `INodeState: node 'n7': key absent: 'delta'`, a
   `DeltaNode`'s. Restored alone, 3 of the 18 rows are refused at 0 samples, 5 at 1 and at 3, and 7 at 20. A file of an
-  `EWMANode`, a `DeltaNode` and another `EWMANode` that `e845b81` saved after 5 samples throws `INodeState: node 'd':
+  `EWMANode`, a `DeltaNode` and another `EWMANode` that `84e23f1` saved after 5 samples throws `INodeState: node 'd':
   key absent: 'delta'` with the first `EWMANode` restored and the second cold, and on the stack with flywheel-dag#100
   with all three as they were before the restore, here cold. Every graph with a `ThresholdNode`, a `DebounceCountNode`,
   a `LatchedDebounceNode`, a `DeltaNode` that has taken a sample or a warm `DelayNode` starts cold across the upgrade.
@@ -835,13 +835,13 @@ where GCC breaks a bar the plan claims, it says so plainly, with the closing des
 
   The revision keeps that bar for a snapshot saved after this change. A build before it reads no field of the envelope
   but `version`, which stays 1, and `nodes`, and no key it does not know. Measured with a probe that saves every row
-  after 0, 1, 3 and 20 samples, built against v1.4.0's headers, `e845b81`'s and the prototype's, each restoring each
-  one's files: every restore returns true. v1.4.0 and `e845b81` restore the prototype's files, the revision and D2's
-  keys in them, as they restore `e845b81`'s: `e845b81`'s restored nodes save what its twins that took the same samples
+  after 0, 1, 3 and 20 samples, built against v1.4.0's headers, `84e23f1`'s and the prototype's, each restoring each
+  one's files: every restore returns true. v1.4.0 and `84e23f1` restore the prototype's files, the revision and D2's
+  keys in them, as they restore `84e23f1`'s: `84e23f1`'s restored nodes save what its twins that took the same samples
   save, and v1.4.0's differ from its twins in the same 1 and 4 of the 18 rows after 3 and 20 samples (`RollingSumNode`;
   `RollingStats`, `RollingMinMaxNode`, `ZScoreNode` and `OutlierGateNode`), whose state the fixes since v1.4.0 save
   otherwise. The prototype restores both older builds' files with the stand-ins above and nothing else, but for the rows
-  of v1.4.0's that `e845b81` restores otherwise too. A later revision is read as revision 1, so this change restores the
+  of v1.4.0's that `84e23f1` restores otherwise too. A later revision is read as revision 1, so this change restores the
   files of a later build, which hold revision 1's keys.
 
   A store of one's own keeps `holdsEveryKey()`'s default, no, until it says yes for the bags it knows hold every key:
@@ -850,10 +850,10 @@ where GCC breaks a bar the plan claims, it says so plainly, with the closing des
   default, no, keeps a store written before this change compiling and running with them
   (`AStoreWhoseNodeStateCannotSayWhetherItHoldsAKeyGivesTheStandIns`).
 
-  Read only where the bag holds them, as `5990b46` reads them, the keys let a snapshot saved after this change that lost
+  Read only where the bag holds them, as `01a24e6` reads them, the keys let a snapshot saved after this change that lost
   `sampled` restore silently as a node that has sampled; and there, reading `sampled` as the key's absence
   (`!s.contains("sampled")`) in the three classes passes all 132 tests of the three suites the review ran, whose
-  snapshots of every row are saved after 20 samples, where `5990b46` writes no `sampled`. flywheel-dag#99's two tests
+  snapshots of every row are saved after 20 samples, where `01a24e6` writes no `sampled`. flywheel-dag#99's two tests
   over every row here take the snapshot saved before the first sample as well as the one after 20:
   `EveryStatefulNodeRefusesAValueOfAnotherType`, at revision 1, and `EveryStatefulNodeRefusesASnapshotThatLacksAKey`, in
   which a snapshot at revision 1 that lacks any one key is refused, and one without a revision that lacks one of D2's
@@ -979,7 +979,7 @@ where GCC breaks a bar the plan claims, it says so plainly, with the closing des
   where a restore's second half throws, which the prototypes did not, once a publish that throws leaves its node as it
   was (What the rollback of flywheel-dag#100 gets): with flywheel-dag#100's engine change over them, the five suites
   pass under both, 164 tests, 168 with the review's part 2d, 169 with the test of what a publish lets go, and 170 on
-  `7ba2820` and `9146fa2`, which add flywheel-dag#100's `ANodePutBackSavesWhatItSavedUntilItsNextSample`. (A), the
+  `3154ba3` and `ce2dc8f`, which add flywheel-dag#100's `ANodePutBackSavesWhatItSavedUntilItsNextSample`. (A), the
   plan's default, is the track above: a `std::unique_ptr<detail::RestoreTrack>` in `StatefulNodeBase`. (B) keeps the
   phase and its three marks in the low byte of a word of `NodeBase` (`restoreWord_`, 12 bytes in, in the padding after
   `heardMaybe_`, which only `StatefulNodeBase` reads and writes, and in which a compute node of no inputs keeps D7's
@@ -1011,12 +1011,12 @@ where GCC breaks a bar the plan claims, it says so plainly, with the closing des
   track, and a table entry under the lock for each node that keeps its sources: for 10,000 nodes behind one chain of
   100, on the prototype, the walk takes 0.29 ms and 10,218 allocations under (B) against 0.086 ms and 218 under (A), the
   first evaluation after 0.39 ms against 0.14 ms, and `Engine::restoreState()` through an `InMemoryStateStore` 2.04 ms
-  against 1.92 ms. On `adf3df4` (A) and `809f3cf` (B), and with the review's part 2d over them, the builds in one
+  against 1.92 ms. On `cbbd07a` (A) and `a319be2` (B), and with the review's part 2d over them, the builds in one
   rotation, three rounds of the three shapes: (B)'s first evaluation asks the table what the node keeps before it takes
   it out, a second lock and lookup, which takes it from 0.36 ms to 0.43 ms behind one chain of 100, from 0.84 ms to 0.93
   ms in chains of their own and from 0.047 ms to 0.056 ms on a chain of 1,000, 6 to 9 ns a node; and takes it out only
   once its pull has returned, which adds about 7 ns a node in chains of their own, 0.93 ms to 1.01 ms, nothing behind
-  one chain of 100, 0.426 ms to 0.428 ms, and 0.056 ms to 0.060 ms on the chain of 1,000. (A)'s is the same on `adf3df4`
+  one chain of 100, 0.426 ms to 0.428 ms, and 0.056 ms to 0.060 ms on the chain of 1,000. (A)'s is the same on `cbbd07a`
   and with the fixes: 0.554 ms and 0.559 ms in chains of their own, 0.137 ms and 0.135 ms behind one chain of 100, and
   0.027 ms on the chain of 1,000. Both costs are on the restore's path, at a restored node's first evaluation, and not
   on the path of a node no restore has reached, which is the plan's bar. No design takes the check out of `eval()`: a
@@ -1192,7 +1192,7 @@ and run whole under a 60 s watchdog, each suite with a `TMPDIR` of its own (flyw
 changes nothing. Measured on the prototype as it stands, D2's keys with their revision and D7's count included, each
 against every test of Step 1: the 64 changes of the earlier rounds, 39 to the lines D2's keys and D7's count add (the
 second part of the table), and 26 to the lines the revision, `holdsEveryKey()`, `sampled` written always and `standIn`
-add, the review's change to `sampled` first (the third). The last part is measured on the fix as it lands over `9390519`
+add, the review's change to `sampled` first (the third). The last part is measured on the fix as it lands over `83e55e2`
 (A), against every test of Step 1 as it lands there, each suite compiled with Apple clang 21 at -O2 with every warning
 an error and run once, with a `TMPDIR` of its own, without the watchdog: the review's five changes, three that refuse
 `standIn` beside the value after the node's state is assigned, Step 1's five changes whose lines the closing designs
@@ -1277,7 +1277,7 @@ the order of their names, up to three, and counts the rest. The second revision'
 | `snapshotValue()`: the value from before, between the halves | `EveryStatefulNodeSavedBeforeItsNextSampleSavesWhatItWasGiven` |
 | `snapshotValue()`: a value that is not finite saved | `ANodeHoldingAValueThatIsNotFiniteSavesAStandInForIt` |
 | `snapshotValue()`: an integer no double holds saved | `EveryStatefulNodeGivenItsOwnSnapshotIsAsItWas`, `EveryStatefulNodeTakesNoSampleAtAnEvaluationThatBringsItNone` |
-| `publishRestored()`: the kept value kept after the publish | `ARestoredNodeLetsGoOfWhatItKeptWhenItPublishes`, on `7ba2820` (A), and its counterpart under (B) on `9146fa2`; nothing on the prototype, which has no such test |
+| `publishRestored()`: the kept value kept after the publish | `ARestoredNodeLetsGoOfWhatItKeptWhenItPublishes`, on `3154ba3` (A), and its counterpart under (B) on `ce2dc8f`; nothing on the prototype, which has no such test |
 | `DeltaNode`: `standIn` saved in place of `delta` | 6 tests: `AGraphRestoredGoesOnAsOneThatNeverStopped`, `ANodeRestoredFromASnapshotWithoutItsValueHoldsAStandIn`, `ANodeRestoredFromItsSnapshotHoldsTheValueItsStateDoesNotGive`, and 3 more |
 | `DeltaNode`: `delta` not read | 9 tests: `AGraphRestoredGoesOnAsOneThatNeverStopped`, `AnIntegerNodeTakesBackWhatItSaves`, `ANodeHoldingAValueThatIsNotFiniteSavesAStandInForIt`, and 6 more |
 | `DelayNode`: `standIn` saved in place of `delayed` | 6 tests: `AGraphRestoredGoesOnAsOneThatNeverStopped`, `ANodeRestoredFromASnapshotWithoutItsValueHoldsAStandIn`, `ANodeRestoredFromItsSnapshotHoldsTheValueItsStateDoesNotGive`, and 3 more |
@@ -1334,7 +1334,7 @@ the order of their names, up to three, and counts the rest. The second revision'
 | `DeltaNode`: `delta` read where the snapshot says `standIn` | 6 tests: `AnIntegerNodeTakesBackWhatItSaves`, `ANodeHoldingAValueThatIsNotFiniteSavesAStandInForIt`, `ANodeRestoredFromASnapshotWithoutItsValueHoldsAStandIn`, and 3 more |
 | `DelayNode`: `delayed` read where the snapshot says `standIn` | `ANodeHoldingAValueThatIsNotFiniteSavesAStandInForIt`, `ANodeRestoredFromASnapshotWithoutItsValueHoldsAStandIn` |
 | `LatchedDebounceNode`: `edge` read where the snapshot says `standIn` | `ANodeRestoredFromASnapshotWithoutItsValueHoldsAStandIn` |
-| **On the fix as it lands over `9390519` (A): the review's items and the closing designs** | |
+| **On the fix as it lands over `83e55e2` (A): the review's items and the closing designs** | |
 | none (the control) | nothing |
 | `DeltaNode`: `standIn` beside `delta` taken, the refusal dropped | `ANodeHoldingAValueThatIsNotFiniteSavesAStandInForIt` |
 | `DelayNode`: `standIn` beside `delayed` taken, the refusal dropped | `ANodeHoldingAValueThatIsNotFiniteSavesAStandInForIt` |
@@ -1353,16 +1353,16 @@ the order of their names, up to three, and counts the rest. The second revision'
 | `publishRestored()`: lets go of the sources and marks the node finished before `doRestoredValue()`, under (A) | `ARestoreWhoseSecondHalfThrowsLeavesTheNodesItDidNotPublishAsItFoundThem` |
 | `publishRestored()`: takes the sources out of the table and sets the phase `Restored` before `doRestoredValue()`, under (B) | `ARestoreWhoseSecondHalfThrowsLeavesTheNodesItDidNotPublishAsItFoundThem` |
 | `restoreState()` sets the phase `Restored` on a track it finds | `ARestoredNodePutBackBeforeAStepTakesNoSample`, `ARestoreWhoseSecondHalfThrowsLeavesTheNodesItDidNotPublishAsItFoundThem` |
-| **On `adf3df4` (A) and `809f3cf` (B): the review's part 2d** | |
+| **On `cbbd07a` (A) and `a319be2` (B): the review's part 2d** | |
 | `takeRestoreMark()` clears the unfinished mark too, under (A) and under (B) | `ANodeARestoreLeavesUnfinishedSavesWhatItsSnapshotKept` |
 | `takeRestoreMark()` gives `Unfinished` for an unfinished node whatever the restored mark, under (A) and under (B) | `ANodePutBackIsFinishedByNoRestore`, `ARestoreThatFailsLeavesNoNodeForALaterOneToFinish` |
 | `publishRestored()` sets the phase after it tells the consumers, under (A) | `ANodeWhosePublishThrowsInAConsumerIsLeftPublished` |
 | `publishRestored()` takes the node's two entries out of the table under two locks, under (B) | none |
-| `dropKept()` keeps the value's entry, under (B) | none; superseded by its row on `f37e77d` and `9f5ecf5` below, with the test of what a publish lets go |
+| `dropKept()` keeps the value's entry, under (B) | none; superseded by its row on `2a41ea9` and `5bf18cc` below, with the test of what a publish lets go |
 | `dropKept()` keeps the sources' entry, under (B) | `ARestoredNodeLetsGoOfWhatItKeptOfItsSources` |
 | `evalRestored()` takes the sources out of the table before it asks them, under (B) | `ARestoredNodeWhoseSourceCannotSayKeepsWatchingIt` |
 | `evalRestored()` lets go of the sources and settles before its pull, under (A) and under (B) | `ARestoredNodeWhoseInputThrowsKeepsWatchingItsSources` |
-| **On `f37e77d` (A) and `9f5ecf5` (B): what a publish lets go** | |
+| **On `2a41ea9` (A) and `5bf18cc` (B): what a publish lets go** | |
 | `publishRestored()` keeps the value the snapshot kept once it has published it, under (A) | `ARestoredNodeLetsGoOfWhatItKeptWhenItPublishes` |
 | `publishRestored()` keeps the sources an earlier restore kept, under (A) | `ARestoredNodeLetsGoOfWhatItKeptOfItsSources`, `ARestoredNodeLetsGoOfWhatItKeptWhenItPublishes` |
 | `dropKept()` keeps the value's entry, under (B) | `ARestoredNodeLetsGoOfWhatItKeptWhenItPublishes` |
@@ -1383,8 +1383,8 @@ Of the changes to D2's keys and D7's count, one failed nothing in that run: `pub
 snapshot kept once it has published it. After the publish only another `publishRestored()` reads that value, and it
 follows a first half that replaces it or, for a node `finishRestore()` names twice or the engine finishes again,
 publishes the same value again; the value is freed at the node's next sample in place of at the publish, which only the
-instances alive show: `ARestoredNodeLetsGoOfWhatItKeptWhenItPublishes` fails it on `7ba2820` (A), and its counterpart
-under (B) on `9146fa2`, and no other test does (its row). What a save between the two halves writes is held by
+instances alive show: `ARestoredNodeLetsGoOfWhatItKeptWhenItPublishes` fails it on `3154ba3` (A), and its counterpart
+under (B) on `ce2dc8f`, and no other test does (its row). What a save between the two halves writes is held by
 `EveryStatefulNodeSavedBeforeItsNextSampleSavesWhatItWasGiven` alone, and a forced evaluation of a compute node of no
 inputs by `ACallerInvalidatingAComputeNodeOfNoInputsGivesARestoredNodeASample` alone; and that such a node's evaluation
 that finds it dirty is counted once, and not again at its publish, by
@@ -1401,16 +1401,16 @@ refusal of `standIn` beside the value it stands in for is held through `expectSt
 `ANodeRestoredFromASnapshotWithoutItsValueHoldsAStandIn`, and each of the review's five changes fails the test its row
 names. The three that refuse `standIn` beside the value after the node's state is assigned fail where the test gives a
 node that has taken samples the bag alone and finds that it saves what it saved, which nothing else holds: the check
-through the store reads the refusal alone. They fail there on this change's headers alone over `e845b81` too, before
+through the store reads the refusal alone. They fail there on this change's headers alone over `84e23f1` too, before
 flywheel-dag#100, where of the suite's tests that compile only flywheel-dag#100's own
 `ARefusedRestoreLeavesEveryNodeAsItWas` fails without a change. Step 1's changes made again on the closing designs fail
 what they failed on the prototype, and a restored node's first sample that returns the value the node holds, in place of
 its evaluation, fails 76 tests.
 
-The changes for a publish that throws were made over `af2701e` (A) and `07cb3d9` (B), the fix with flywheel-dag#100's
+The changes for a publish that throws were made over `7fe288c` (A) and `40db999` (B), the fix with flywheel-dag#100's
 engine change over it and the publish's order, with the five suites run whole, each suite with a `TMPDIR` of its own:
 each fails the tests its row names and no other. The two that make the publish's changes before `doRestoredValue()` fail
-the new test as `7495e1d` and `00d76eb`, without the order, do: under (A) the node whose publish throws loses the sample
+the new test as `3f003f1` and `2beb49d`, without the order, do: under (A) the node whose publish throws loses the sample
 given before its first evaluation, (6, 20) where (20, 20) is due, and under (B) it takes the value its source held as a
 sample, (17, 6) where (6, 6) is due. Resetting the phase at the first half makes both nodes take that value, (17, 17),
 and the node put back too.
@@ -1422,7 +1422,7 @@ Two fail nothing there: two locks in place of one, since no test can make a lock
 keeps the value's entry, which leaves a value the node no longer reads in the table until a node at the same address
 replaces it or the process ends. The test of what a publish lets go fails the second.
 
-The changes for what a publish lets go were made over `f37e77d` (A) and `9f5ecf5` (B), the review's part 2d as
+The changes for what a publish lets go were made over `2a41ea9` (A) and `5bf18cc` (B), the review's part 2d as
 committed, with `ARestoredNodeLetsGoOfWhatItKeptWhenItPublishes` in its suite, and the five suites run whole, each suite
 with a `TMPDIR` of its own: each fails the tests its row names and no other. A publish lets go of what it kept under
 both designs, the value the snapshot kept and the sources an earlier restore kept: the test counts the instances of its
@@ -1523,10 +1523,10 @@ flags, and the hand-made changes of Step 1 that touch the lines it changes run a
 GCC 13.3 refuses under `-Werror` a key read into a `const std::optional<double>` whose value is read only where it holds
 one: `-Wmaybe-uninitialized` at `detail::fromSnapshot<T>()` for T of `int`, `long`, `unsigned int` and `unsigned long`,
 inlined from `DeltaNode<T>::doRestoreState()` and `DelayNode<T>::doRestoreState()`, 10 times under (A) and 9 under (B),
-with flywheel-dag#100's prototype over this one (`5990b46` over (A)'s `02c6455`, `7b23ecc` over (B)'s `0f36230`). Apple
+with flywheel-dag#100's prototype over this one (`01a24e6` over (A)'s `9588a22`, `203cd70` over (B)'s `826914b`). Apple
 clang accepts that code, and it is correct: GCC misreads the optional. So each of D2's keys is read as a flag and a
 plain value, which leaves nothing uninitialized, and the comment in `DeltaNode<T>::doRestoreState()` says why; with
-that, GCC built both stacks (`da9d88e` and `6623515`) with no warning and passed 94 of 94 `ctest` tests. An
+that, GCC built both stacks (`9758d16` and `6a86571`) with no warning and passed 94 of 94 `ctest` tests. An
 `-Wmaybe-uninitialized` at a key read into a `std::optional` is this trap again, fixed the same way, never silenced.
 
 The plan gets its Outcome and its Status, and is pushed with Steps 0 to 2: once, `git fetch` first, never forced. CI is
@@ -1676,8 +1676,8 @@ Commit: `docs: record the outcome`.
   none and 6, saved after the third: 6 of the 9 steps differ from a twin, on `main`, on flywheel-dag#99's headers and
   under both of D9's designs. This plan neither causes nor changes it (flywheel-dag#111, Not in this plan). The tests
   compare nodes that run the same code on the same samples, so their comparisons to the bit hold under any compiler. The
-  rounding bound holds under GCC 13.3 on aarch64, which fuses multiply-adds (94 `ctest` tests on `da9d88e` and on
-  `6623515`); its margin, an eighth or more on the rows' samples, is measured with Apple clang.
+  rounding bound holds under GCC 13.3 on aarch64, which fuses multiply-adds (94 `ctest` tests on `9758d16` and on
+  `6a86571`); its margin, an eighth or more on the rows' samples, is measured with Apple clang.
 - **GCC's counts are the probe's unit's.** GCC 13.3's inliner budgets the whole translation unit, so code anywhere in a
   unit moves what it inlines elsewhere: in the probe's, (A) calls out of line what the merge inlines, and (B) inlines
   what the merge calls (What it costs). A program's unit may inline otherwise, under the merge too, and no header holds
@@ -1694,19 +1694,19 @@ Commit: `docs: record the outcome`.
 
 | Step | Status | Notes |
 |---|---|---|
-| Before approval: GCC 13.3 build | Done | `da9d88e` (A) and `6623515` (B), this plan's prototype with flywheel-dag#100's over it and D2's keys read as a flag and a plain value, in `ubuntu-dev` on aarch64: no warning and no CMake warning, 94 of 94 `ctest` tests, `--invariants` match. On the Mac the whole tree of each, with clang-tidy and the CI flags, 146 of 146 with no warning |
-| Before approval: GCC 13.3 build of D2's closing design | Done | `4917860` (A) and `e323c9a` (B), the closing design over `791d7f7` and `ddac66e`, in `ubuntu-dev` on aarch64: no warning and no CMake warning, 94 of 94 `ctest` tests, `--invariants` match. On the Mac the whole tree of each, with clang-tidy and the CI flags, 146 of 146 with no warning, and `--invariants` match |
+| Before approval: GCC 13.3 build | Done | `9758d16` (A) and `6a86571` (B), this plan's prototype with flywheel-dag#100's over it and D2's keys read as a flag and a plain value, in `ubuntu-dev` on aarch64: no warning and no CMake warning, 94 of 94 `ctest` tests, `--invariants` match. On the Mac the whole tree of each, with clang-tidy and the CI flags, 146 of 146 with no warning |
+| Before approval: GCC 13.3 build of D2's closing design | Done | `d647371` (A) and `bdf8b9c` (B), the closing design over `0214f9f` and `b3d16e0`, in `ubuntu-dev` on aarch64: no warning and no CMake warning, 94 of 94 `ctest` tests, `--invariants` match. On the Mac the whole tree of each, with clang-tidy and the CI flags, 146 of 146 with no warning, and `--invariants` match |
 | Before approval: GCC 13.3 instruction counts | Done | of every function the plan quotes, against the merge's headers and the prototype's 14 over them under each design, beside Apple clang's in What it costs, D6, D7 and D9, with the path a node takes; the bars GCC breaks are said there |
-| Before approval: the closing designs for what GCC adds | Done | GCC 13.3's counts of each over `4917860` (A) and `e323c9a` (B): `eval()` returning `evalRestored()` gives `eval()` the merge's clean return under both designs, and under (A) the track let go through a deleter whose call is out of line holds `publish()`'s increment in line, as on the merge; the restored check of `partials()` and `reduceReads()` `[[unlikely]]` changes none of GCC's instructions and lengthens Apple clang's path, and is not taken; nothing measured holds (A)'s push in `partials()` in line. The fix takes the first two over `9390519` (A) and `5038f02` (B), with the review's items: Apple clang 21's counts, the whole tree of each with clang-tidy and the CI flags (146 of 146, no warning, `--invariants` match), and Step 1's changes made again on the lines they change (Step 1). In `ubuntu-dev`, GCC 13.3's counts of the fix as it lands over `e845b81` are the closing designs', function by function; GCC gives the unit's budget for growth as its reason for each call of the push, and holds the push in line with the budget raised; the functions only a restore runs marked cold leave the calls and make `publish()` call its increment again, and are not taken. The push goes to Rob with D9. GCC's build and `ctest`: of `af2701e` and `07cb3d9` (row: a publish that throws, and the review's notes) |
-| Before approval: the review's three items | Done | over `9390519` (A) and `5038f02` (B), with the closing designs: the revision's comment and test, an integer from 1 below 2^63, written as one, with `1.0`, 2^63 and 2^64 refused; `standIn` beside the value refused in `DeltaNode`, `DelayNode` and `LatchedDebounceNode`, with `expectStandInChecked()`'s case; the contract at `IStatefulNode::restoreState()`, the list at the top of `dag_timeseries.hpp` and `holdsEveryKey()`'s answer. The review's five hand-made changes each fail the test their row names (Step 1); the whole tree as above. GCC 13.3's build and `ctest`: of `af2701e` and `07cb3d9` (row: a publish that throws, and the review's notes) |
-| Before approval: the review of the two items' diffs | Done | over `9390519` (A) and `5038f02` (B): the revision's comment true from 2^64, which nlohmann/json reads as a double, and 2^64 in the test; a node that has taken samples given the bag with `standIn` beside the value alone, which must save what it saved, held at this change's landing before flywheel-dag#100 and failing the three changes that refuse after the state is assigned (Step 1); `JsonFileStateStore`'s comment citing flywheel-dag#115, 115 in `OPEN_ISSUES`, and D2's choice for Rob; flywheel-dag#100's text for a store that throws and a `finishRestore()` that throws part-way, true of both designs once a publish that throws changes nothing (next row) |
-| Before approval: a publish that throws, and the review's notes | Done | `af2701e` (A) and `07cb3d9` (B), over flywheel-dag#100's engine change (`7495e1d` and `00d76eb`), with the test file's list and the new test's comment in `2e0cb8e` and `eaaabe7`, and flywheel-dag#100's comment of `Engine::restoreState()` over them in `adf3df4` and `809f3cf`, which change comments alone and pass the whole tree on the Mac, 146 of 146, `--invariants` matching: `publishRestored()` calls what may throw before it changes anything, so that a node an earlier restore left watching keeps watching when a later restore's second half throws, under both designs, the other design's cost stated (What the rollback of flywheel-dag#100 gets). `ARestoreWhoseSecondHalfThrowsLeavesTheNodesItDidNotPublishAsItFoundThem` fails on `7495e1d` and `00d76eb`, without the change, and on the merge, fails under each of its three hand-made changes, and passes with the change (Step 1); the five suites, 164 of 164 under each design. Apple clang's counts: the same code with the change in every function counted. The whole tree of `af2701e` and `07cb3d9`, with clang-tidy and the CI flags, 146 of 146, no warning, `--invariants` match; GCC 13.3 in `ubuntu-dev`, no warning and no CMake warning, 94 of 94 `ctest` tests, `--invariants` match. GCC's counts with the change: (A)'s as before, and (B)'s but for each compute node's `publish()`, 18 instructions more and 10 fewer on the path of a publish of another value, by an inlining of the unit's; a copy in place of the move holds the count, costs the path those 10, and is not taken (What it costs, D9). Also: the stack a restored node's first sample takes, and an `eval()` of one's own that checks before anything else (The fix, "The evaluation"; What it costs); (B)'s two instructions in `partials()` and the `aad::Partials` design, flywheel-dag#116, in D9 |
-| Before approval: the review's part 2d | Done | over `adf3df4` (A) and `809f3cf` (B): a node a restore leaves unfinished saves what its snapshot kept, `takeRestoreMark()` forgetting only the restore; under (A) a publish sets the phase before it tells the consumers; under (B) a publish takes the node's table entries under one lock (`dropKept()`), and a first evaluation asks the table before it takes the sources out; under both a first evaluation lets go of its sources once its pull has returned. Four tests, each failing without its fix; the hand-made changes; on the Mac with Apple clang 21 the five suites pass, 168 of 168 under each design, with no warning, and no counted function changes, with Apple clang or with GCC 13.3 (GCC's counts of the commits, `f37e77d` and `9f5ecf5`, against `adf3df4` and `809f3cf`). (B)'s first evaluation after a restore costs 6 to 9 ns a node more for the second lock, and about 7 ns more in chains of their own for the pull's order, nothing behind one shared chain; (A)'s is the same |
-| Before approval: what a publish lets go | Done | over `f37e77d` (A) and `9f5ecf5` (B): `ARestoredNodeLetsGoOfWhatItKeptWhenItPublishes` counts the instances of a node's type alive after two restores and reads no table; the hand-made changes that keep the value the snapshot kept, in the track under (A) and in the table under (B), fail it alone, and those that keep the sources an earlier restore kept fail it and `ARestoredNodeLetsGoOfWhatItKeptOfItsSources`; on the Mac with Apple clang 21 the five suites pass, 169 of 169 under each design, with no warning, and clang-tidy 23 finds nothing in the test's file; the engine's code is unchanged |
-| Before approval: when a node is finished, in the comments | Done | over `bee4c69` (A) and `6a47a81` (B), whose two comments on the engine's first take, reworded with flywheel-dag#100's, are this plan's (Step 2): `IStatefulNode::restoreState()` and `takeRestoreMark()`, the phase `Restored` and `unfinished` in `detail::RestoreTrack` (A) and `detail::RestoreMarks` (B), and the comments in `StatefulNodeBase::restoreState()` and `takeRestoreMark()` say that a node is unfinished until a `publishRestored()` publishes the value the state gives, or finds that it gives none, and not until one returns: a consumer whose invalidation throws leaves the node published. Comments only, the plan's eight sentences with them; on the Mac with Apple clang 21 the five suites pass, 169 of 169 under each design, with no warning |
-| Before approval: the reviewer's part 2e, and the final tops | Done | no code defect in reviews 6 and 7. The tops `4dbee32` (A) and `62bf383` (B), over `7ba2820` and `9146fa2`, from which they differ in one comment of the test of what a publish lets go; the final runs on `7ba2820` and `9146fa2`, on the Mac with clang-tidy and the CI flags, under ASan and UBSan, and with GCC 13.3 in `ubuntu-dev` (The fix: the final tops). On them the change that keeps the value the snapshot kept after the publish fails `ARestoredNodeLetsGoOfWhatItKeptWhenItPublishes` alone, under (A) and as its counterpart under (B), which its row now says; the row the test of what a publish lets go supersedes says so; the `aad::Partials` design is named as flywheel-dag#116 in its row; the `extract()` sentence puts the entry back if `givenSince()` or the pull throws; (A)'s time behind one chain of 100 is 0.137 ms and 0.135 ms; and the plan names the commits its rounds called tips |
+| Before approval: the closing designs for what GCC adds | Done | GCC 13.3's counts of each over `d647371` (A) and `bdf8b9c` (B): `eval()` returning `evalRestored()` gives `eval()` the merge's clean return under both designs, and under (A) the track let go through a deleter whose call is out of line holds `publish()`'s increment in line, as on the merge; the restored check of `partials()` and `reduceReads()` `[[unlikely]]` changes none of GCC's instructions and lengthens Apple clang's path, and is not taken; nothing measured holds (A)'s push in `partials()` in line. The fix takes the first two over `83e55e2` (A) and `9a02ecf` (B), with the review's items: Apple clang 21's counts, the whole tree of each with clang-tidy and the CI flags (146 of 146, no warning, `--invariants` match), and Step 1's changes made again on the lines they change (Step 1). In `ubuntu-dev`, GCC 13.3's counts of the fix as it lands over `84e23f1` are the closing designs', function by function; GCC gives the unit's budget for growth as its reason for each call of the push, and holds the push in line with the budget raised; the functions only a restore runs marked cold leave the calls and make `publish()` call its increment again, and are not taken. The push goes to Rob with D9. GCC's build and `ctest`: of `7fe288c` and `40db999` (row: a publish that throws, and the review's notes) |
+| Before approval: the review's three items | Done | over `83e55e2` (A) and `9a02ecf` (B), with the closing designs: the revision's comment and test, an integer from 1 below 2^63, written as one, with `1.0`, 2^63 and 2^64 refused; `standIn` beside the value refused in `DeltaNode`, `DelayNode` and `LatchedDebounceNode`, with `expectStandInChecked()`'s case; the contract at `IStatefulNode::restoreState()`, the list at the top of `dag_timeseries.hpp` and `holdsEveryKey()`'s answer. The review's five hand-made changes each fail the test their row names (Step 1); the whole tree as above. GCC 13.3's build and `ctest`: of `7fe288c` and `40db999` (row: a publish that throws, and the review's notes) |
+| Before approval: the review of the two items' diffs | Done | over `83e55e2` (A) and `9a02ecf` (B): the revision's comment true from 2^64, which nlohmann/json reads as a double, and 2^64 in the test; a node that has taken samples given the bag with `standIn` beside the value alone, which must save what it saved, held at this change's landing before flywheel-dag#100 and failing the three changes that refuse after the state is assigned (Step 1); `JsonFileStateStore`'s comment citing flywheel-dag#115, 115 in `OPEN_ISSUES`, and D2's choice for Rob; flywheel-dag#100's text for a store that throws and a `finishRestore()` that throws part-way, true of both designs once a publish that throws changes nothing (next row) |
+| Before approval: a publish that throws, and the review's notes | Done | `7fe288c` (A) and `40db999` (B), over flywheel-dag#100's engine change (`3f003f1` and `2beb49d`), with the test file's list and the new test's comment in `9bc7ed4` and `3c40f7d`, and flywheel-dag#100's comment of `Engine::restoreState()` over them in `cbbd07a` and `a319be2`, which change comments alone and pass the whole tree on the Mac, 146 of 146, `--invariants` matching: `publishRestored()` calls what may throw before it changes anything, so that a node an earlier restore left watching keeps watching when a later restore's second half throws, under both designs, the other design's cost stated (What the rollback of flywheel-dag#100 gets). `ARestoreWhoseSecondHalfThrowsLeavesTheNodesItDidNotPublishAsItFoundThem` fails on `3f003f1` and `2beb49d`, without the change, and on the merge, fails under each of its three hand-made changes, and passes with the change (Step 1); the five suites, 164 of 164 under each design. Apple clang's counts: the same code with the change in every function counted. The whole tree of `7fe288c` and `40db999`, with clang-tidy and the CI flags, 146 of 146, no warning, `--invariants` match; GCC 13.3 in `ubuntu-dev`, no warning and no CMake warning, 94 of 94 `ctest` tests, `--invariants` match. GCC's counts with the change: (A)'s as before, and (B)'s but for each compute node's `publish()`, 18 instructions more and 10 fewer on the path of a publish of another value, by an inlining of the unit's; a copy in place of the move holds the count, costs the path those 10, and is not taken (What it costs, D9). Also: the stack a restored node's first sample takes, and an `eval()` of one's own that checks before anything else (The fix, "The evaluation"; What it costs); (B)'s two instructions in `partials()` and the `aad::Partials` design, flywheel-dag#116, in D9 |
+| Before approval: the review's part 2d | Done | over `cbbd07a` (A) and `a319be2` (B): a node a restore leaves unfinished saves what its snapshot kept, `takeRestoreMark()` forgetting only the restore; under (A) a publish sets the phase before it tells the consumers; under (B) a publish takes the node's table entries under one lock (`dropKept()`), and a first evaluation asks the table before it takes the sources out; under both a first evaluation lets go of its sources once its pull has returned. Four tests, each failing without its fix; the hand-made changes; on the Mac with Apple clang 21 the five suites pass, 168 of 168 under each design, with no warning, and no counted function changes, with Apple clang or with GCC 13.3 (GCC's counts of the commits, `2a41ea9` and `5bf18cc`, against `cbbd07a` and `a319be2`). (B)'s first evaluation after a restore costs 6 to 9 ns a node more for the second lock, and about 7 ns more in chains of their own for the pull's order, nothing behind one shared chain; (A)'s is the same |
+| Before approval: what a publish lets go | Done | over `2a41ea9` (A) and `5bf18cc` (B): `ARestoredNodeLetsGoOfWhatItKeptWhenItPublishes` counts the instances of a node's type alive after two restores and reads no table; the hand-made changes that keep the value the snapshot kept, in the track under (A) and in the table under (B), fail it alone, and those that keep the sources an earlier restore kept fail it and `ARestoredNodeLetsGoOfWhatItKeptOfItsSources`; on the Mac with Apple clang 21 the five suites pass, 169 of 169 under each design, with no warning, and clang-tidy 23 finds nothing in the test's file; the engine's code is unchanged |
+| Before approval: when a node is finished, in the comments | Done | over `a788522` (A) and `ba4fa56` (B), whose two comments on the engine's first take, reworded with flywheel-dag#100's, are this plan's (Step 2): `IStatefulNode::restoreState()` and `takeRestoreMark()`, the phase `Restored` and `unfinished` in `detail::RestoreTrack` (A) and `detail::RestoreMarks` (B), and the comments in `StatefulNodeBase::restoreState()` and `takeRestoreMark()` say that a node is unfinished until a `publishRestored()` publishes the value the state gives, or finds that it gives none, and not until one returns: a consumer whose invalidation throws leaves the node published. Comments only, the plan's eight sentences with them; on the Mac with Apple clang 21 the five suites pass, 169 of 169 under each design, with no warning |
+| Before approval: the reviewer's part 2e, and the final tops | Done | no code defect in reviews 6 and 7. The tops `2306dba` (A) and `9284d57` (B), over `3154ba3` and `ce2dc8f`, from which they differ in one comment of the test of what a publish lets go; the final runs on `3154ba3` and `ce2dc8f`, on the Mac with clang-tidy and the CI flags, under ASan and UBSan, and with GCC 13.3 in `ubuntu-dev` (The fix: the final tops). On them the change that keeps the value the snapshot kept after the publish fails `ARestoredNodeLetsGoOfWhatItKeptWhenItPublishes` alone, under (A) and as its counterpart under (B), which its row now says; the row the test of what a publish lets go supersedes says so; the `aad::Partials` design is named as flywheel-dag#116 in its row; the `extract()` sentence puts the entry back if `givenSince()` or the pull throws; (A)'s time behind one chain of 100 is 0.137 ms and 0.135 ms; and the plan names the commits its rounds called tips |
 | 0 — Approval | Done | Design A and legacy stand-ins approved. |
-| 1 — The fix | Done | `bf3d7f2`, on the landed flywheel-dag#99 implementation. See Outcome for validation limits. |
+| 1 — The fix | Done | `64e6dab`, on the landed flywheel-dag#99 implementation. See Outcome for validation limits. |
 | 2 — The comments | Done | Public contracts and the between-cycles rule updated with the implementation. |
 | 3 — Close | Done | Local macOS validation below; Linux assigned to CI. Store-wide rollback remains flywheel-dag#100. |
 

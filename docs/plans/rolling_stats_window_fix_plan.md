@@ -12,7 +12,7 @@ Welford's update, and adds the new one with Welford's update. Each step rounds, 
 so the rounding a sample leaves outlives it: the stats carry a residue from samples that are no longer in the window,
 and it random-walks for as long as the node runs. `M2` has a guard against going negative; nothing else does.
 
-Measured at `43b3c26` with Apple clang 21 on an M4 Pro, by a throwaway harness in the scratchpad that replays
+Measured at `0c080bd` with Apple clang 21 on an M4 Pro, by a throwaway harness in the scratchpad that replays
 `push()`'s arithmetic as v1.4.0 writes it (the first row is also the node itself, through an `Input<double>` with
 `AlwaysChangedPolicy`, so that a repeated sample still advances the window):
 
@@ -258,8 +258,8 @@ Commit: `docs: record the outcome`.
 | Step | Status | Notes |
 |---|---|---|
 | 0 — Approval | Done | Approved 2026-12-05 as written. flywheel-dag#85 links this file. |
-| 1 — The two stacks, tests first | Done | `820fa98`. Seven of the ten new tests red on the unfixed headers, all ten green with the fix. The seven hand-made changes each killed, the control none; four killed more than predicted, and one test was strengthened (the Outcome says why). ctest 154 of 154, no warnings, invariants match. |
-| 2 — The comments | Done | `770167e`. The comments the step lists, and the design-principles bullet on storage. ctest 154 of 154, no warnings. |
+| 1 — The two stacks, tests first | Done | `4043d1e`. Seven of the ten new tests red on the unfixed headers, all ten green with the fix. The seven hand-made changes each killed, the control none; four killed more than predicted, and one test was strengthened (the Outcome says why). ctest 154 of 154, no warnings, invariants match. |
+| 2 — The comments | Done | `0ad21ac`. The comments the step lists, and the design-principles bullet on storage. ctest 154 of 154, no warnings. |
 | 3 — Close | Done | This commit, pushed with the four before it. flywheel-dag#85 is closed by hand after the push. |
 
 ## Outcome
@@ -268,12 +268,12 @@ Fixed on `main`, not released. flywheel-dag#85 is closed by hand after the push,
 
 | Commit | Step | What |
 |---|---|---|
-| `d1410b9`, `8c2a7aa` | 0 | the plan, and its approval |
-| `820fa98` | 1 | the two stacks and the ten tests |
-| `770167e` | 2 | the comments |
+| `4166033`, `2546491` | 0 | the plan, and its approval |
+| `4043d1e` | 1 | the two stacks and the ten tests |
+| `0ad21ac` | 2 | the comments |
 | this commit | 3 | this Outcome |
 
-**The reproduction.** At `43b3c26` the node itself, through an `Input<double>` with `AlwaysChangedPolicy`, gives
+**The reproduction.** At `0c080bd` the node itself, through an `Input<double>` with `AlwaysChangedPolicy`, gives
 `mean()` `-1.0733601507606494e-19` at push 104 of the first case, as the issue measured, and no push through 400
 reads 0. The prototype of the fix reads 0 at every one of them.
 
@@ -338,7 +338,7 @@ tests among them. `bench_hot_path --invariants` matches `benchmarks/expected_inv
   design-principles bullet that named the buffer's allocation as the one a large window fails in: `RollingStats`
   allocates its front too.
 
-**CI and the rest.** Pushed at `995644a`, with `git fetch` first and not forced, and the runs are not waited for.
+**CI and the rest.** Pushed at `ca23f9f`, with `git fetch` first and not forced, and the runs are not waited for.
 GCC 15 and the sanitizers are CI's.
 
 **After the push.**

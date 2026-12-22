@@ -16,7 +16,7 @@ cycle is counted and never timed:
 - `meanCycleUs()` divides the total by `cycles_`, so it counts the cycle at zero and reads low;
 - `lastCycleUs()`, `minCycleUs()`, `maxCycleUs()` and `rollingMeanCycleUs()` leave it out.
 
-The issue's sequence is one `step()` whose callback throws, then one that does not. On `ef531e6`,
+The issue's sequence is one `step()` whose callback throws, then one that does not. On `3722963`,
 the engine as it stands, `cycleCount()` is 2, `lastCycleUs()` after the throw reads 0, and after the second step
 the minimum, maximum and rolling mean read 1.667 µs while `meanCycleUs()` reads 0.834, half of the
 minimum.
@@ -61,7 +61,7 @@ way.
   Declared before it, a reader could see the cycle closed and its duration missing.
 - **The destructor holds the recording itself.** A first draft called a private
   `recordCycle(ns)` from it. Apple Clang does not inline that, and `bench_hot_path`'s idle-queues
-  row slowed by 3%. The body in the destructor measures the same as `ef531e6`.
+  row slowed by 3%. The body in the destructor measures the same as `3722963`.
 - **A throwing cycle's duration is not a full cycle's.** It runs from `cycle()`'s start to the
   unwind out of it: shorter by the work it skipped, longer by the cost of the throw, which a probe
   put at 2.3 to 30.7 µs, and 96 µs for the process's first throw, against a normal cycle of about
@@ -86,7 +86,7 @@ In `test_dag_async.cpp`, in the `EngineCycleStats` section, with `#include <algo
 `ThrowingSource` (an `IFlushable` whose `flush()` throws). Each drives `Engine::step()` and checks
 the statistics against each other and against `lastCycleUs()`, read between steps. Nothing sleeps.
 
-| Test | Asserts | `ef531e6` |
+| Test | Asserts | `3722963` |
 |---|---|---|
 | `ACycleThatThrowsFromACallbackIsTimed` | One `step()` throws from an output callback. `cycleCount()` is 1, `lastCycleUs()` is above 0, and the minimum, maximum, mean and rolling mean equal it | `lastCycleUs()` is 0 |
 | `ACycleThatThrowsFromANodeIsTimed` | The same, with a `ComputeNode` functor that throws | `lastCycleUs()` is 0 |
@@ -101,8 +101,8 @@ misses.
 Built on scratch copies of `include/` and `tests/test_dag_async.cpp`, with the flags of
 `build/compile_commands.json` and `-Werror`, under Apple Clang. The repo tree is untouched.
 
-- **Tests.** The 77 existing tests of `test_dag_async` pass on `ef531e6` and with the fix. The four
-  new tests fail on `ef531e6`, each for the reason in the table, and with the fix all 81 pass.
+- **Tests.** The 77 existing tests of `test_dag_async` pass on `3722963` and with the fix. The four
+  new tests fail on `3722963`, each for the reason in the table, and with the fix all 81 pass.
 - **The issue's sequence with the fix.** The throwing cycle reads 95.792 µs, the process's first
   throw. The next cycle reads 1.417. The minimum is 1.417, the maximum 95.792, and the mean and
   rolling mean 48.605, their average.
@@ -110,7 +110,7 @@ Built on scratch copies of `include/` and `tests/test_dag_async.cpp`, with the f
   above 0. The clock's tick on this machine is 41 ns, and the shortest of 20,000 throwing cycles was
   2.291 µs, 55 ticks.
 - **Hot path.** `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt`. Medians
-  of 30 alternating runs, in ns/cycle, `ef531e6` against the fix: chain 256.9 and 256.2, idle-queues
+  of 30 alternating runs, in ns/cycle, `3722963` against the fix: chain 256.9 and 256.2, idle-queues
   225.2 and 226.6, ingest 112.0 and 112.7.
 - **The declaration order is not pinned.** Moving the guard above `writeScope` passes all 81 tests.
   A deterministic test would need a hook inside the cycle's exit, so the comment carries the rule.
@@ -128,12 +128,12 @@ the statistics in `dag_engine.hpp`. A comment over the guard says why it is decl
 
 **Done when:**
 
-- the four tests fail on `ef531e6` for the reasons given, and pass with the fix. They are checked on
+- the four tests fail on `3722963` for the reasons given, and pass with the fix. They are checked on
   scratch copies of the tree, since the repo's own tree is never mutated;
 - the build prints no warnings with `FLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON`, and ctest is green
   (36 of 36);
 - `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt`, and no row is slower
-  than `ef531e6` beyond run-to-run noise, timed on the same machine in alternating runs.
+  than `3722963` beyond run-to-run noise, timed on the same machine in alternating runs.
 
 Commit: `fix: time a cycle that throws`.
 
@@ -159,12 +159,12 @@ build printed no warnings, ctest was 36 of 36, and the installed version file re
 
 The checks on scratch copies of `include/`, with the repo's own tree untouched:
 
-- **The tests.** Built against `include/` from `ef531e6` and from v0.1.14, 77 tests of
+- **The tests.** Built against `include/` from `3722963` and from v0.1.14, 77 tests of
   `test_dag_async` pass and the four new ones fail. The three site tests fail on `lastCycleUs()`
   reading 0, and `StatsCoverACycleThatThrewAndOneThatDidNot` on the minimum and the rolling mean.
   With the fix all 81 pass.
 - **The hot path.** `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt`.
-  Over 40 rounds in random order, medians in ns/cycle, `ef531e6` against the fix: chain 259.1 and
+  Over 40 rounds in random order, medians in ns/cycle, `3722963` against the fix: chain 259.1 and
   259.6, idle-queues 231.6 and 232.2, ingest 116.1 and 117.0. Ingest's 0.9 ns (0.8%) is the one
   row above, inside the spread of a single series, about 6 ns.
 

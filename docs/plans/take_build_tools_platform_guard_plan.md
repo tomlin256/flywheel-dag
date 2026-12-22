@@ -60,7 +60,7 @@ One step, one commit.
 
 ## Outcome
 
-As planned, in `eef49cc`. The copy is build-tools v0.4.0, commit `b679e3e`.
+As planned, in `0a80d9a`. The copy is build-tools v0.4.0, commit `af835db`.
 
 - **Mac** (CMake 4.5.1): relwithdebinfo 144 of 144, with the clang-tidy gate on (LLVM 23.1.7); asan 95 of 95; tsan 94
   of 94. Each tree lost `test_platform_name` and gained none, and kept `FLYWHEEL_DAG_TREE_PLATFORM` as `macos-arm64`.

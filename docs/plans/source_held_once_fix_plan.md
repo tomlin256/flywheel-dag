@@ -16,7 +16,7 @@ staged. For an `AsyncQueue` it then refreshes the cached value to the shared `[]
 has read the batch the first call made. The output sees the same `[]` pointer it saw last cycle, no
 callback fires, and the batch is gone.
 
-The issue's sequence on `1f79d99` prints `calls=1 last.size=0`. With the source registered once it
+The issue's sequence on `07df70f` prints `calls=1 last.size=0`. With the source registered once it
 is `calls=2` and `last={1, 2}`.
 
 A queue is not the only source it hurts. `ReplayCoordinator::flush()` advances one group per call,
@@ -29,7 +29,7 @@ The same source reaches the engine by more than one path. A scratch program buil
 (`E` is the engine, `R` a registry, and `X:Y` means `X.add(Y)`, which is `addSource()` for `E`) and
 counted the flushes in one `step()`:
 
-| Wiring | `1f79d99` | This fix |
+| Wiring | `07df70f` | This fix |
 |---|---|---|
 | `E:S E:S` | 2 | 1 |
 | `R:S R:S E:R` | 2 | 1 |
@@ -166,7 +166,7 @@ No test is modified. The 88 tests in `test_dag_async` and the 14 in `test_dag_re
 Built on scratch copies of the repo, with `-DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON`, under Apple Clang.
 The repo tree is untouched.
 
-- **Baseline.** On `1f79d99` the build prints no warnings and ctest is 36 of 36.
+- **Baseline.** On `07df70f` the build prints no warnings and ctest is 36 of 36.
 - **The bug.** The issue's sequence prints `calls=1 last.size=0`; with the fix, `calls=2 last.size=2`.
 - **The wirings.** The table above, from the scratch program. The flush-time design reads 1 in all
   eleven.
@@ -181,12 +181,12 @@ The repo tree is untouched.
   hook before the check (1); `add()` does (1); `addSource()` checks only the last source (1);
   `addSource()` compares the pointer only (3 and 1); `add()` does (2).
 - **Hot path.** `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt`. 40 rounds
-  of the benchmark, each running the builds in a random order. Medians in ns/cycle, `1f79d99`
+  of the benchmark, each running the builds in a random order. Medians in ns/cycle, `07df70f`
   against the fix: chain 264.7 and 266.4 (+0.6%), idle-queues 234.9 and 234.9 (0.0%), ingest 121.0
   and 122.0 (+0.9%). `cycle()` does not change, so those are code layout. The flush-time design
   reads 265.0, 236.5 and 122.0.
 - **The registry path,** which none of those rows uses: 32 idle `AsyncQueue`s behind one registry,
-  15 shuffled rounds at each of eight code alignments. Median over alignments, `1f79d99` and the
+  15 shuffled rounds at each of eight code alignments. Median over alignments, `07df70f` and the
   fix: 238.1 and 238.1 ns/cycle (+0.1%). One alignment of the fix read +6.4% with `cycle()`
   unchanged, so the noise bound for this tight loop is wider than for the rows. The flush-time design
   reads 245.4 (+3.2%). Directly registered queues: 237.1 and 237.6 (+0.1%), and 238.1 for the
@@ -212,7 +212,7 @@ coverage list at the head of `test_dag_async.cpp`, and the `CLAUDE.md` bullet.
 - the build prints no warnings with `-DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON`, and ctest is green
   (36 of 36);
 - `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt`, and no row is slower
-  than `1f79d99` beyond run-to-run noise, timed on the same machine in alternating runs.
+  than `07df70f` beyond run-to-run noise, timed on the same machine in alternating runs.
 
 Commit: `fix: hold a source once`.
 
@@ -245,9 +245,9 @@ The checks on scratch copies of `include/`, with the repo's own tree untouched:
   copy passes all 100 `test_dag_async` and 15 `test_dag_replay` tests, and each change fails the
   tests the "Fails under" column names.
 - **The hot path.** `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt`.
-  Over 40 rounds in random order, medians in ns/cycle, `1f79d99` against the committed tree: chain
+  Over 40 rounds in random order, medians in ns/cycle, `07df70f` against the committed tree: chain
   259.4 and 260.0, idle-queues 232.0 and 231.6, ingest 115.9 and 115.3. The engine's headers are
-  the same in `1f79d99` and v0.2.0, so those are v0.2.0's numbers too.
+  the same in `07df70f` and v0.2.0, so those are v0.2.0's numbers too.
 
 The comments over `FeedRegistry` and `addSource()`, and the `CLAUDE.md` clause, point at
 flywheel-dag#37 for the four wirings the check misses.

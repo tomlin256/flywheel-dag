@@ -19,7 +19,7 @@ callback that registers an output, through `addOutput()`, `addFeedback()` or `in
 the new storage and frees the old. A functor small enough for the `std::function`'s own buffer lives
 inside that object, so the rest of its call reads freed memory.
 
-On `2384c8a`, which has v0.2.3's code, the issue's program reports a heap-use-after-free under
+On `00a0d92`, which has v0.2.3's code, the issue's program reports a heap-use-after-free under
 `-fsanitize=address` with Apple Clang 21, at `-O0` and at `-O2`. Its callback holds two references and
 registers eight outputs. The read is the callback's own capture, and the free is the `push_back` inside
 `addOutput()`. Without the sanitizer, in a build like the tests', the same program as test 1 below dies
@@ -158,13 +158,13 @@ refusal that is not. No existing test is modified, and the 119 that exist pass u
 
 ## Prototype
 
-Built on scratch copies of the repository (`git archive` of `2384c8a`, and the same with each change),
+Built on scratch copies of the repository (`git archive` of `00a0d92`, and the same with each change),
 with the flags of `build/compile_commands.json` and `-Werror`, under Apple Clang 21 on arm64. The
 repository tree is untouched. The code is the sketch above, and the tests are the table.
 
 - **Tests.** A full build of the change with `-Werror=dev -Werror=deprecated
   -DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON` prints no warnings, and ctest passes 36 of 36. `test_dag_async`
-  passes 128 of 128: the 119 it has and the 9 new. Against `2384c8a`'s headers the 119 pass and, run one
+  passes 128 of 128: the 119 it has and the 9 new. Against `00a0d92`'s headers the 119 pass and, run one
   at a time, tests 1 and 9 die with SIGSEGV, tests 2 to 7 fail, and test 8 passes.
 - **Mutations.** One change per scratch copy of `include/`, against the new test file, with a control
   copy that passes all 128:
@@ -196,7 +196,7 @@ repository tree is untouched. The code is the sketch above, and the tests are th
   flywheel-dag#39 costs at +0.88% on `ingest`; reading the counters closes it for nothing.
 - **Hot path.** `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt` for every build
   here. `llvm-objdump` of `Engine::cycle()` and of its guard's destructor in the benchmark, built from
-  `2384c8a`'s headers and from the change, shows the same 179 and 75 instructions. They differ in the
+  `00a0d92`'s headers and from the change, shows the same 179 and 75 instructions. They differ in the
   function's own address, in the call stubs and in the address of one constant. `step()` is a tail
   call of `cycle()` in both. The change adds no instruction to the hot path, so the timing checks the
   build, not the code. A padding function of 0 to 15 nops ahead of the benchmark's other code moves
@@ -221,7 +221,7 @@ calls, with the comment over it) and `CLAUDE.md` (the rule).
 
 **Done when:**
 
-- the 9 tests fail on `2384c8a`'s headers as the table says; each mutation above fails the tests it
+- the 9 tests fail on `00a0d92`'s headers as the table says; each mutation above fails the tests it
   lists and no others, on scratch copies of `include/`, since the repository's own tree is never
   mutated, with a control copy that passes them all;
 - the build prints no warnings with `-DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON`, and ctest is green
@@ -229,8 +229,8 @@ calls, with the comment over it) and `CLAUDE.md` (the rule).
 - `test_dag_async` passes under `-fsanitize=address,undefined`, the issue's program ends in the refusal
   with no report at `-O0` and `-O2`, and the 44 tests above pass under `-fsanitize=thread`;
 - `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt`, `Engine::cycle()` and
-  `step()` compile to `2384c8a`'s instructions, and no row is more than 1% slower than `2384c8a` at the
-  median over 16 alignments, with a control built from `2384c8a`'s headers in the same rounds.
+  `step()` compile to `00a0d92`'s instructions, and no row is more than 1% slower than `00a0d92` at the
+  median over 16 alignments, with a control built from `00a0d92`'s headers in the same rounds.
 
 Commit: `fix: refuse a registration made inside a cycle`.
 
@@ -262,7 +262,7 @@ flywheel-dag#24 is closed.
 The checks on a scratch copy of the committed headers and test file, with the repository's own tree
 untouched:
 
-- **The tests.** Against `2384c8a`'s headers, one at a time: tests 1 and 9 die with SIGSEGV, tests 2 to
+- **The tests.** Against `00a0d92`'s headers, one at a time: tests 1 and 9 die with SIGSEGV, tests 2 to
   7 fail, test 8 passes, and the 119 existing tests pass.
 - **The mutations,** rerun on the committed tree: the control passes all 128, and each change in the
   table fails the tests it lists and no others. Changes f and g also fail the existing tests the table
@@ -271,10 +271,10 @@ untouched:
   issue's program ends in the refusal at `-O0` and at `-O2` with no report, and the 44 tests pass under
   `-fsanitize=thread`.
 - **The hot path.** `bench_hot_path --invariants` matches. `Engine::cycle()` (179 instructions) and its
-  guard's destructor (75) are the instructions of `2384c8a`'s. 15 shuffled rounds at 16 matched
-  alignments, against `2384c8a`, as the median and then the lowest to the highest: chain -0.26%
+  guard's destructor (75) are the instructions of `00a0d92`'s. 15 shuffled rounds at 16 matched
+  alignments, against `00a0d92`, as the median and then the lowest to the highest: chain -0.26%
   (-0.53% to +0.57%), idle-queues -0.02% (-0.21% to +2.63%) and ingest +0.04% (-2.38% to +1.49%). The
-  control, built from `2384c8a`'s headers, read -0.17% (-0.57% to +5.48%), -0.02% (-0.21% to +0.13%)
+  control, built from `00a0d92`'s headers, read -0.17% (-0.57% to +5.48%), -0.02% (-0.21% to +0.13%)
   and +0.33% (-1.31% to +2.51%) in the same rounds. The sweeps before the commit read -0.38%, +0.00%
   and +0.00% for the same code, so `ingest` moves by about 0.6% between runs, and the bar is the
   median.
@@ -284,7 +284,7 @@ Two things differ from the plan as written:
 - **Test 9 keeps a `Probe`.** The `catch` around the nested `step()` first had an empty body, which
   clang-tidy's `bugprone-empty-catch` flags. It now records what the nested `step()` threw in a struct
   that also holds the node, so the callback still captures two references and fits the buffer (test 9
-  still dies on `2384c8a`'s headers), and the failure message says whether the nested `step()` ran or
+  still dies on `00a0d92`'s headers), and the failure message says whether the nested `step()` ran or
   threw.
 - **`addOutput()`'s doc says that a call from another thread "races the cycle: never do it".** Its
   first draft said that such a call "is not detected", which the plan's own bullet on another thread

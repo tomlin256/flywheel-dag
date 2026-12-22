@@ -13,7 +13,7 @@ A snapshot saved under the same node name before a window, or a delay, was made 
 from the samples it holds. `DelayNode::isWarm()` and `RollingMinMaxNode::filled()` then report a full window before the
 node has one.
 
-Measured at `7d5e656` with Apple clang 21: each node takes the samples 1 to 20 at 4, is saved to an
+Measured at `ba87b87` with Apple clang 21: each node takes the samples 1 to 20 at 4, is saved to an
 `InMemoryStateStore`, is restored into a node of the same name at 8, and takes 21 to 28. Two nodes of 8 run beside it:
 the *full* node, which took every sample, and the *fill-on* node, which took only the samples the snapshot holds, 17 to
 20, and those since. The fill-on node is what a restore can give, since the snapshot does not hold 1 to 16.
@@ -116,8 +116,8 @@ fill-on node by `filled()`, the min and the max at the restore and for 80 more s
 | Snapshot written | Restored | Right |
 |---|---|---|
 | with the fix | with the fix | 75 of 75 |
-| with the fix | at `7d5e656`, and with flywheel-dag#88's fix alone | all 48 that are not a larger window's snapshot, which is flywheel-dag#88 |
-| before the fix | with the fix | 51 of 75; the other 24 as at `7d5e656` (D3) |
+| with the fix | at `ba87b87`, and with flywheel-dag#88's fix alone | all 48 that are not a larger window's snapshot, which is flywheel-dag#88 |
+| before the fix | with the fix | 51 of 75; the other 24 as at `ba87b87` (D3) |
 
 ## Decisions to confirm
 
@@ -129,10 +129,10 @@ fill-on node by `filled()`, the min and the max at the restore and for 80 more s
   flag is wrong only until the next push, which gives a delayed sample. The key is written either way, since every
   version's restore reads it.
 - **D2. `RollingMinMaxNode`'s snapshot counts its ticks from the oldest sample it covers, and gains no key.** A snapshot
-  it writes is right in every case above, restored with the fix and at `7d5e656`, whose `RollingMinMaxNode` save,
+  it writes is right in every case above, restored with the fix and at `ba87b87`, whose `RollingMinMaxNode` save,
   restore and push are v1.4.0's. The issue's alternative is a sixth key, the count covered (or the window saved, from
   which the count follows), that the restore counts from. Built on a scratch copy, it is right for its own snapshots in
-  75 of 75 cases; `7d5e656` ignores the key, and restores them early in 24, as today; and a snapshot without the key is
+  75 of 75 cases; `ba87b87` ignores the key, and restores them early in 24, as today; and a snapshot without the key is
   D3's question. The other alternative derives the count from the entries. The oldest entry's distance from `tick` is
   the count only while the window's oldest sample is its min or its max: over 1,000 seeds of 200 samples drawn uniformly
   (splitmix64), it is the window for 486 of them at a window of 4, 239 at 8 and 34 at 64, and short by 0.66, 1.96 and
@@ -141,7 +141,7 @@ fill-on node by `filled()`, the min and the max at the restore and for 80 more s
 - **D3. A snapshot written before the fix restores as it does today, with no refusal.** It counts its ticks from the
   first sample its node took, and nothing in it says how many of them the node covered. Restored with the fix in the 75
   cases above, 51 restore right. The 24 restored into a window that reaches further than the saved one, after the saved
-  one filled, read `filled()` above the count covered, as at `7d5e656`, until the window has turned over: for 4 pushes
+  one filled, read `filled()` above the count covered, as at `ba87b87`, until the window has turned over: for 4 pushes
   saved at 4 and restored at 8; 60 and 56 saved at 4 and at 8 and restored at 64; and 3, 7 and 63 saved at 0 or 1 and
   restored at 4, 8 and 64. Their min and max are right. The alternative closes those 24 by the rule for a missing
   required value: D2's sixth key, and a restore that refuses a snapshot without it, by name. Measured on that scratch
@@ -208,7 +208,7 @@ Then the fix: `DelayNode<T>::doRestoreState()` and `RollingMinMaxNode::doSaveSta
 
 Hand-made changes, each on a scratch copy of the fixed headers with the two suites compiled against it and run whole
 under a 60 s watchdog, with a control that changes nothing. Measured on the prototype, this plan's change on
-flywheel-dag#88's (`149b8be` on branch `restore-protos`):
+flywheel-dag#88's (`9995195` on branch `restore-protos`):
 
 | Change | Fails |
 |---|---|
@@ -229,7 +229,7 @@ flywheel-dag#88's (`149b8be` on branch `restore-protos`):
 flywheel-dag#88's other fourteen changes, made again on the fixed headers, each still fail the tests of their row in its
 plan; three fail one or two of this step's tests as well.
 
-On the final stack, all five prototypes in the landing order (`4917860` on branch `restore-protos`), the two suites hold
+On the final stack, all five prototypes in the landing order (`d647371` on branch `restore-protos`), the two suites hold
 43 and 61 tests and pass. There the first four `DelayNode` changes are made on `warmNow`, which also sets what the node
 keeps for its first cycle (flywheel-dag#101), and the fifth moves the buffer's change ahead of the read of `warm`. Each
 change fails the tests of its row above and those below. The JSON suite's six `EveryStatefulNode…` tests are
@@ -338,7 +338,7 @@ Commit: `docs: record the outcome`.
   early, and the same 75 saved by the fix all right. A snapshot written before the fix is rebased too: ticks 16 to 19
   and `tick` 20, from a node of 4 that took 20 samples, restore into a node of 4 as ticks 0 to 3 and `tick` 4, with
   `filled()` 4, as `RollingMinMaxSnapshotCountsItsTicksFromTheOldestSampleItCovers` checks.
-- **On the final stack,** all five prototypes in the landing order (`4917860` on branch `restore-protos`), this plan's
+- **On the final stack,** all five prototypes in the landing order (`d647371` on branch `restore-protos`), this plan's
   `doSaveState()` stands as written, and its `DelayNode` rule as `warmNow`, which flywheel-dag#101 also reads for what
   the node keeps for its first cycle. The two suites pass, and every hand-made change fails the tests of its row, most
   of them more as well, as Step 1 records. A store's restore that throws puts back every node it restored, the one that
@@ -353,7 +353,7 @@ Commit: `docs: record the outcome`.
 
 ## Outcome
 
-`8eae21f` changes only the delay restore and the min/max save in the engine; `610a05d` documents
+`e3a121b` changes only the delay restore and the min/max save in the engine; `9545c23` documents
 their contracts. In the 4-to-8 case, min/max first reports full at sample 24 and the delay first
 reports warm at sample 25, when it emits 17. A legacy min/max snapshot remains readable, with its
 original coverage limitation when restored into a larger window.

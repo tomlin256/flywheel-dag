@@ -2,7 +2,7 @@
 
 **Status: Done (2026-11-14).** Approved as written, so D1 to D11 stood at their defaults. The two issues are closed and
 the milestone is closed, and there is no release. The Outcome at the end records what each step found on the committed
-files and where the work differs from this text. Everything under "Measured" was taken read-only at `528e466`, before
+files and where the work differs from this text. Everything under "Measured" was taken read-only at `9f1e8bb`, before
 the approval, in scratch copies and by hand-made builds outside the checkout.
 
 Closes [flywheel-dag#52](https://github.com/tomlin256/flywheel-dag/issues/52) and
@@ -35,7 +35,7 @@ Four things turned out differently from how the issues read, and each is under "
 
 Apple M4 Pro, Apple clang 21.0.0, CMake 4.4.5, LLVM 23.1.4, tree `relwithdebinfo-macos-arm64`; `ubuntu-dev` (aarch64,
 GCC 13.3.0), trees `relwithdebinfo-linux-arm64` and `asan-linux-arm64`; and GCC 15.2.0, CI's compiler on Linux, in a
-throwaway `ubuntu:26.04` container. At `528e466` the strict configure and the build print no warning and
+throwaway `ubuntu:26.04` container. At `9f1e8bb` the strict configure and the build print no warning and
 `bench_hot_path --invariants` is the committed file's, on the Mac and in `ubuntu-dev`; `ctest` passes 89 of 89 on the
 Mac and 134 of 134 in the container, whose tree has the clang-tidy gate on. Every prototype was compiled by hand with
 the flags the tree's `compile_commands.json` gives the benchmark, `-Werror` among them.
@@ -207,7 +207,7 @@ recomputes to the value it already publishes tells nobody, so `callbacks=0` is t
 **The unit tests.** The same holds for the suite. With one template at a time changed so that it never skips, in a copy
 of `include/`, and all 31 suites built against the copy:
 
-| Never skips | The 31 suites at `528e466` | The four new tests |
+| Never skips | The 31 suites at `9f1e8bb` | The four new tests |
 |---|---|---|
 | `UnaryOpNode` | all pass | `AUnaryOpIsNotCalledWhenItsInputDidNotMove` fails |
 | `BinaryOpNode` | all pass | `ABinaryOpIsNotCalledWhenItsInputsDidNotMove` fails |
@@ -338,7 +338,7 @@ new and 2 operator delete of its own", and no other file. The prototype of the c
 - `bench_hot_path --invariants` equals the committed file, which this step does not touch, on both;
 - a tree configured with `-DFLYWHEEL_DAG_BUILD_TESTS=OFF` builds `bench_hot_path`;
 - in `ubuntu-dev`'s AddressSanitizer tree, the benchmark with a hand-made `std::stable_sort` in `main()` runs to exit 0
-  with nothing on stderr, where the same change to `528e466` aborts;
+  with nothing on stderr, where the same change to `9f1e8bb` aborts;
 - GCC 15.2, in a throwaway container, builds the benchmark with no warning: the pragma was for GCC, and CI's GCC is
   the one that the container does not have;
 - the alignment sweep of "Measured" is run again on the committed files, and its table is in the Outcome.
@@ -459,10 +459,10 @@ milestone is closed. There is no release: nothing under `include/` changed.
 
 | Step | Status | Commit |
 |---|---|---|
-| 1 — The plan | Done | `5fdac13`, and `12cfbff` for the approval; each issue names the plan in a comment |
-| 2 — flywheel-dag#52: the benchmark counts through the counter | Done | `31630c4` |
-| 3 — flywheel-dag#38: the op nodes' skip, pinned | Done | `22a17b0` |
-| 4 — flywheel-dag#38: the three rows | Done | `cfd6db2` |
+| 1 — The plan | Done | `355d9ca`, and `574a71c` for the approval; each issue names the plan in a comment |
+| 2 — flywheel-dag#52: the benchmark counts through the counter | Done | `64e3d0a` |
+| 3 — flywheel-dag#38: the op nodes' skip, pinned | Done | `460e35c` |
+| 4 — flywheel-dag#38: the three rows | Done | `a73bb43` |
 | 5 — Close out | Done | the commit that adds this section |
 
 What each step's "done when" found, on the files as committed. Apple M4 Pro, Apple clang 21.0.0, CMake 4.4.5 and LLVM
@@ -478,12 +478,12 @@ container.
   - A tree configured with `-DFLYWHEEL_DAG_BUILD_TESTS=OFF` fetches no googletest, registers no test and builds the
     benchmark.
   - In the AddressSanitizer tree the benchmark runs 2,000 cycles to exit 0 with nothing on stderr, and so does a copy
-    with a `std::stable_sort` in `main()`, which prints the same columns. The same change to `528e466` aborts:
+    with a `std::stable_sort` in `main()`, which prints the same columns. The same change to `9f1e8bb` aborts:
     `alloc-dealloc-mismatch (operator new vs free)`.
   - The machine code, by function, in the binaries the sweep runs. The committed benchmark is the prototype's in
     every function. Against the control it differs in 8 of the 816 that both hold: the three allocation functions,
     the four row functions, and one outlined helper, which the counter's own unit adds under a name the control has
-    too. Against the benchmark at `528e466`, 654 of 807 are the same once a release through `free()` and one through
+    too. Against the benchmark at `9f1e8bb`, 654 of 807 are the same once a release through `free()` and one through
     `operator delete` count as the same call. `Engine::cycle()`, its timing guard's destructor,
     `NodeBase::propagate()`, the four `equal()`, `AsyncInput<double>::flush()` and the 19 `eval()` are among them,
     and the seven on a cycle's path that "Measured" names are among the 153 that differ.
@@ -491,20 +491,20 @@ container.
 
   | ns/cycle over the 16 alignments | `chain` | `idle-queues` | `ingest` | `solve` |
   |---|---|---|---|---|
-  | **Each row once.** The benchmark at `528e466` | 262.87 | 229.53 | 119.50 | 407.59 |
-  | At `31630c4` | 263.23 | 231.85 | 118.37 | 412.33 |
+  | **Each row once.** The benchmark at `9f1e8bb` | 262.87 | 229.53 | 119.50 | 407.59 |
+  | At `64e3d0a` | 263.23 | 231.85 | 118.37 | 412.33 |
   | Mean change | +0.14% | +1.01% | −0.95% | +1.16% |
   | Range | −0.53% to +0.99% | +0.53% to +1.53% | −2.03% to +0.97% | −0.60% to +3.02% |
   | Slower at | 10 of 16 | 16 of 16 | 2 of 16 | 14 of 16 |
-  | The control against `528e466` | +0.27%, 13 of 16 | +1.01%, 16 of 16 | −1.43%, 0 of 16 | +1.10%, 15 of 16 |
-  | `31630c4` against the control | −0.13%, 4 of 16 | −0.01%, 10 of 16 | +0.49%, 14 of 16 | +0.06%, 11 of 16 |
-  | **In rotation.** The benchmark at `528e466` | 264.30 | 230.08 | 121.00 | 409.85 |
-  | At `31630c4` | 270.57 | 231.84 | 122.46 | 420.21 |
+  | The control against `9f1e8bb` | +0.27%, 13 of 16 | +1.01%, 16 of 16 | −1.43%, 0 of 16 | +1.10%, 15 of 16 |
+  | `64e3d0a` against the control | −0.13%, 4 of 16 | −0.01%, 10 of 16 | +0.49%, 14 of 16 | +0.06%, 11 of 16 |
+  | **In rotation.** The benchmark at `9f1e8bb` | 264.30 | 230.08 | 121.00 | 409.85 |
+  | At `64e3d0a` | 270.57 | 231.84 | 122.46 | 420.21 |
   | Mean change | +2.38% | +0.76% | +1.21% | +2.53% |
   | Range | +1.30% to +3.27% | +0.53% to +0.98% | +0.13% to +2.45% | +1.49% to +3.93% |
   | Slower at | 16 of 16 | 16 of 16 | 16 of 16 | 16 of 16 |
-  | The control against `528e466` | +2.25%, 16 of 16 | +0.77%, 16 of 16 | +1.22%, 15 of 16 | +2.24%, 16 of 16 |
-  | `31630c4` against the control | +0.13%, 9 of 16 | −0.01%, 7 of 16 | −0.01%, 7 of 16 | +0.29%, 11 of 16 |
+  | The control against `9f1e8bb` | +2.25%, 16 of 16 | +0.77%, 16 of 16 | +1.22%, 15 of 16 | +2.24%, 16 of 16 |
+  | `64e3d0a` against the control | +0.13%, 9 of 16 | −0.01%, 7 of 16 | −0.01%, 7 of 16 | +0.29%, 11 of 16 |
 
   It is what "Measured" found: −0.95% to +1.16% with each row run once, +0.76% to +2.53% in rotation, and the
   control reads what the committed benchmark reads. `ingest` run once is 0.49% apart from the control, at 14 of 16
@@ -538,7 +538,7 @@ container.
   | `ops-moving` less `ops-compute`: the op-node shape | +19.62, from +17.14 to +23.14 | +19.75, from +16.84 to +22.05 |
   | `ops-moving` less `ops-held`: the skip | +100.56, from +96.51 to +106.90 | +99.21, from +96.72 to +101.57 |
 
-  - What the four older rows read with the three in the file, against the file of `31630c4`, which is "What a sweep
+  - What the four older rows read with the three in the file, against the file of `64e3d0a`, which is "What a sweep
     cannot say" on the committed files:
 
   | The seven-row file against the four-row file | `chain` | `idle-queues` | `ingest` | `solve` |
@@ -556,11 +556,11 @@ container.
   | `chain`, `idle-queues`, `ingest`, `solve` | −0.29% to +0.43% | −0.11% to +0.44% |
 
 - **CI.** Every run on this plan's commits finished, and none was cancelled by a push. `CI` run 43584933802 on
-  `31630c4` passed 90 of 90 on both legs, and run 43587179115 on `cfd6db2` passed 91 of 91 on both, under GCC 15.2.0
-  on x86-64 and Apple clang 21.0.0, with no `warning:` line in either log. On `cfd6db2` both legs print the seven
+  `64e3d0a` passed 90 of 90 on both legs, and run 43587179115 on `a73bb43` passed 91 of 91 on both, under GCC 15.2.0
+  on x86-64 and Apple clang 21.0.0, with no `warning:` line in either log. On `a73bb43` both legs print the seven
   rows with the committed columns, so the assumption of the Self-review holds: the x86-64 checksum of the two folds
-  is 9333831.3161690123. `CI` run 43586511917 on `22a17b0` passed on both legs. The `clang-tidy` runs 43584933744,
-  43586511697 and 43587179093 passed on both. The nightly `Sanitizers` run 43586239739, on `31630c4`, passed `asan`
+  is 9333831.3161690123. `CI` run 43586511917 on `460e35c` passed on both legs. The `clang-tidy` runs 43584933744,
+  43586511697 and 43587179093 passed on both. The nightly `Sanitizers` run 43586239739, on `64e3d0a`, passed `asan`
   and `tsan`.
 - **23 hand-made changes** to scratch copies, each beside a control: A1 to A5, B1 to B6, E1 to E7, the three
   never-skip templates, and E2 and E5 under the default policy. 18 fail the check, the column or the test written to
@@ -569,7 +569,7 @@ container.
 
 Where the work differs from the plan:
 
-- **The approval is a commit of its own,** `12cfbff`, as earlier plans recorded theirs.
+- **The approval is a commit of its own,** `574a71c`, as earlier plans recorded theirs.
 - **`CLAUDE.md` says that a program "counts through its `allocation_counter::` functions",** not that it calls
   `allocations_during()`: the benchmark calls `start()` and `stop()`. So the file is 6,404 bytes after Step 2 and
   6,469 after Step 4, three more than the rehearsal's.
@@ -588,7 +588,7 @@ Where the work differs from the plan:
   tests, and so does GCC 15.2 in Step 4's throwaway container. The step had left both to CI.
 - **The tree with the tests off was the Mac's.**
 - **E1 was swept again, both ways,** which Step 4 did not ask for: its table above is what the issue quotes.
-- **Two sessions read one binary about 1% apart.** The four-row binaries of `31630c4` read `chain` at 263.23 in Step
+- **Two sessions read one binary about 1% apart.** The four-row binaries of `64e3d0a` read `chain` at 263.23 in Step
   2's session and 265.80 in Step 4's, each row run once. Every comparison above is within one session.
 
 What this does not settle:

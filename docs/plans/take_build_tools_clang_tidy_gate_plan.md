@@ -67,7 +67,7 @@ untagged, as build-tools' step 6 rehearses it; only `test_copy` refuses that cop
 
 ## Outcome
 
-As planned, in `e6aa2a4`, with three changes to the plan's wiring. The copy is build-tools v1.0.0, commit `380be2b`.
+As planned, in `89ea72a`, with three changes to the plan's wiring. The copy is build-tools v1.0.0, commit `d36663f`.
 
 - **Mac** (CMake 4.5.1, AppleClang 21.0.0): relwithdebinfo 145 of 145, with the clang-tidy gate on (LLVM 23.1.7);
   release 93 of 93; debug 93 of 93; asan 96 of 96; tsan 95 of 95. Each tree lost `test_clang_tidy_module`, gained

@@ -11,7 +11,7 @@ Closes [flywheel-dag#79](https://github.com/tomlin256/flywheel-dag/issues/79).
 mutex, rebinds `value_` to the one shared empty batch and returns 0. The arrival path, which builds the batch, publishes
 it, and dirties and invalidates downstream, is in the same function, so the compiler builds one frame for both.
 
-Measured at `5c1541f`, v1.5.0, whose `dag_async.inl` is v1.4.0's, as `AsyncQueue<double>::flush()` sits in
+Measured at `26052e2`, v1.5.0, whose `dag_async.inl` is v1.4.0's, as `AsyncQueue<double>::flush()` sits in
 `bench_hot_path`, with Apple clang 21 on an M4 Pro. The idle path is 37 instructions:
 
 | Part of the idle path | Instructions | What it is |
@@ -330,9 +330,9 @@ Done on `main`, not released. flywheel-dag#79 is closed by hand after the push, 
 
 | Commit | Step | What |
 |---|---|---|
-| `7ef625b`, `f81280f` | 0 | the plan, and its approval |
-| `0df55ca` | 1 | the flag, `deliverArrivals()`, the compare, and the three tests |
-| `5b7c32e` | 2 | the block comment over `AsyncQueue`, and the drain deque's comment |
+| `60c65f8`, `1a5aadd` | 0 | the plan, and its approval |
+| `f258959` | 1 | the flag, `deliverArrivals()`, the compare, and the three tests |
+| `bbe9bac` | 2 | the block comment over `AsyncQueue`, and the drain deque's comment |
 | this commit | 3 | this Outcome |
 
 **The numbers stand for the committed code.** In `bench_hot_path` the committed `AsyncQueue<double>::flush()` is the
@@ -372,7 +372,7 @@ race in `deque::push_back`, where the control is clean 5 of 5.
   in the same file, and puts every post against a flush.
 - The comments of the code Step 1 touched were written with Step 1, so that no commit leaves one false. Step 2 is the
   block comment over `AsyncQueue` and the drain deque's member comment.
-- One commit the plan did not list: `f81280f`, which records the approval in Status and Progress.
+- One commit the plan did not list: `1a5aadd`, which records the approval in Status and Progress.
 
 **Left for later.**
 

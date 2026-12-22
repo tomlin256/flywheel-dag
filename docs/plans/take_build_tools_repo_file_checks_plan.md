@@ -48,7 +48,7 @@ One step, one commit.
 
 ## Outcome
 
-As planned, in `31fe87b`. The copy is build-tools v0.2.0, commit `5ea672f`.
+As planned, in `d08262f`. The copy is build-tools v0.2.0, commit `349b597`.
 
 - **Mac** (CMake 4.5.1): relwithdebinfo 147 of 147, with the clang-tidy gate on (LLVM 23.1.4); asan 98 of 98; tsan 97
   of 97. ctest lost the budget's six fixture tests and gained none.

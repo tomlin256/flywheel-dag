@@ -24,7 +24,7 @@ through them.
 
 ## What the flags find today
 
-A scratch build of `fc6758f` had `-Wall -Wextra -Wpedantic` added beside the existing flag. It used
+A scratch build of `5950ff1` had `-Wall -Wextra -Wpedantic` added beside the existing flag. It used
 Apple Clang 21 on arm64, `RelWithDebInfo`, and every target including `bench_hot_path`. It printed
 145 warnings from 10 sites:
 

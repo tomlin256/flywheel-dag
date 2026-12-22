@@ -40,7 +40,7 @@ nothing; and Newton's method on it finds a root inside an engine cycle.
 
 ## What I checked (2026-11-11, read-only; a scratch prototype outside the checkout)
 
-A prototype on `6bf1442`: a copy of `include/` with the contract, the steps of every node class below, and
+A prototype on `95ac0dd`: a copy of `include/` with the contract, the steps of every node class below, and
 `dag_reduce.hpp` with `dag_reduce.inl`; a scratch test of 24 cases; and three harnesses. Built with the tree's own flags
 (`-O2 -g -DNDEBUG -std=gnu++23 -Wall -Wextra -Wpedantic -Werror`).
 
@@ -1027,7 +1027,7 @@ The prototype of "What I checked" was not kept, so the code is written again fro
 - **The gate**, on the tree as committed, with CI's flags and the lint gate: 85 of 85 and 44 of 44 on the Mac (Apple
   clang 21.0.0, CMake 4.4.5, LLVM 23.1.4) and in `ubuntu-dev` (GCC 13.3.0, CMake 4.4.5, LLVM 23.1.6), no warning, the
   generated version file at 1.3.0 on both, and `--invariants` equal on both.
-- **The release.** The commit is `2eb68c2` (`build: release v1.3.0`), the annotated tag `v1.3.0` is on it, and the page
+- **The release.** The commit is `312dfd1` (`build: release v1.3.0`), the annotated tag `v1.3.0` is on it, and the page
   is [v1.3.0](https://github.com/tomlin256/flywheel-dag/releases/tag/v1.3.0), marked Latest. The release list shows it
   after v1.1.0: the page for v1.2.0 is the one `dot_path_for_public_plan.md` records as unpublished.
 - **CI on the release commit**, read once it had finished and before this record was pushed:

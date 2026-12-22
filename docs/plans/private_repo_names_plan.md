@@ -45,7 +45,7 @@ Recommend (a): the body is public text like any file here.
 
 ## Outcome
 
-- **Step 1** is `5b6e8ad`: line 464 says the image has `clang-tidy-23`, added in the image's own repository, with its
+- **Step 1** is `f0e8615`: line 464 says the image has `clang-tidy-23`, added in the image's own repository, with its
   suite green twice and three hand-made changes failing as stated. The full build and ctest in
   `relwithdebinfo-macos-arm64` passed, 93 of 93.
 - **flywheel-dag#46** (D1 (a)): its body names the container `ubuntu-dev`, the one phrase that changed. GitHub's edit

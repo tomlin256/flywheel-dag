@@ -31,7 +31,7 @@ The gate is green and CI holds it, as a job of `ci.yml` beside `build`. That pla
 
 - **The job today.** Two legs (`ubuntu-latest` with `relwithdebinfo-linux-x86_64`, `macos-latest` with
   `relwithdebinfo-macos-arm64`), `timeout-minutes: 30`, and the workflow's `concurrency` group (a newer run cancels the one in
-  flight). Run 42366473696 (`f62f349`): Ubuntu 1 min 59 s (install 11 s, configure 26 s, tests 77 s), macOS 2 min 12 s (install
+  flight). Run 42366473696 (`2964eee`): Ubuntu 1 min 59 s (install 11 s, configure 26 s, tests 77 s), macOS 2 min 12 s (install
   37 s, configure 32 s, tests 53 s), 41 tests on each; the build legs took 6 min 29 s and 3 min 29 s. Ubuntu is image
   `ubuntu-26.04` with LLVM 23.1.6, macOS is `macos-26-arm64` with Homebrew LLVM 23.1.4, CMake 4.4.5 on both. The lint is not the
   longest leg of anything, so moving it changes no time to a last green.

@@ -82,9 +82,9 @@ Status Done, the Outcome, and the issue closed. A docs commit; runs of docs comm
 
 | Step | Status | Commit |
 |---|---|---|
-| 1 — The plan | Done | `b443e42` |
-| 2 — The test and the change | Done | `4f05b41` |
-| 3 — The release | Done, except the release page (below) | `4ab2f45`, tagged `v1.2.0` |
+| 1 — The plan | Done | `b1bdfc2` |
+| 2 — The test and the change | Done | `fa5d4d8` |
+| 3 — The release | Done, except the release page (below) | `1615781`, tagged `v1.2.0` |
 | 4 — Close out | Done | the commit that adds this section |
 
 Every item of Step 2's "done when" held, on the files as committed:
@@ -107,12 +107,12 @@ Every item of Step 2's "done when" held, on the files as committed:
   warning, `ctest` 48 of 48, and the clang-tidy gate 41 of 41. Neither changed file has a `NOLINT`.
 - **The pre-push leak check** was clean on each push.
 
-**Released (2026-11-06).** `4ab2f45` (`build: release v1.2.0`) moves the version strings in `CMakeLists.txt` and the
+**Released (2026-11-06).** `1615781` (`build: release v1.2.0`) moves the version strings in `CMakeLists.txt` and the
 README to 1.2.0 (3 lines in 2 files), and `git diff v1.1.0..HEAD --stat -- include` named `dag_graph.hpp` alone. On the
 tree as committed, on both platforms: the generated version file reports 1.2.0, `ctest` passes 48 of 48, the gate 41 of
 41, and `bench_hot_path --invariants` matches the committed file. The annotated tag `v1.2.0` was pushed after that and
-points at `4ab2f45`. Run 42238303753 on that commit is green on all four jobs (`build` and `clang-tidy`, on Ubuntu and
-on macOS); the run on `4f05b41` was cancelled by the push after it. **The GitHub release page for v1.2.0 is not
+points at `1615781`. Run 42238303753 on that commit is green on all four jobs (`build` and `clang-tidy`, on Ubuntu and
+on macOS); the run on `fa5d4d8` was cancelled by the push after it. **The GitHub release page for v1.2.0 is not
 published yet**; the tag is what a FetchContent consumer pins.
 
 Where the work differs from the plan: only that the release page is not published, as above.

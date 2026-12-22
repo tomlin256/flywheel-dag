@@ -11,7 +11,7 @@ window. A snapshot saved under the same node name before the window was made sma
 buffer's error, which names neither the node nor the snapshot, at the restore or in the first cycle after it, or is
 taken in silently.
 
-Measured at `7d5e656` with Apple clang 21: each node takes the samples 1 to 20 at a window (or delay, or capacity) of
+Measured at `ba87b87` with Apple clang 21: each node takes the samples 1 to 20 at a window (or delay, or capacity) of
 5 or of 8, is saved to an `InMemoryStateStore`, is restored into a node of the same name at 4, and then takes 20 more.
 
 | Node | Saved at 5, restored at 4 | Saved at 8, restored at 4 |
@@ -20,7 +20,7 @@ Measured at `7d5e656` with Apple clang 21: each node takes the samples 1 to 20 a
 | `DelayNode<double>` | restores, warm; push 21 throws the same | the restore throws the same, with 5 of the samples in the buffer |
 | `WindowNode<double>` | restores, and holds 5 samples for as long as it runs | restores, and holds 8 |
 | `RollingMinMaxNode` | restores, and runs at the window of 4 | the restore throws the same, part-way through the min deque |
-| `RollingSumNode` | refused, by name, since `0fd1172` (flywheel-dag#86) | refused |
+| `RollingSumNode` | refused, by name, since `e2b98d7` (flywheel-dag#86) | refused |
 
 `ZScoreNode` and `OutlierGateNode` restore a `RollingStats` of their own through its `restoreState()`, so they fail
 as it does, and the gate sets its `lastWasOutlier` from the snapshot before its stats throw.
@@ -66,7 +66,7 @@ runs; a snapshot of a smaller window, which restores and fills on as before.
 
 A prototype on a scratch copy of the headers, with the tests of Step 1 on scratch copies of the two suites:
 
-- The nine new tests fail against `7d5e656`'s headers and pass with the fix, and the 45 tests already in the two suites
+- The nine new tests fail against `ba87b87`'s headers and pass with the fix, and the 45 tests already in the two suites
   pass with both.
 - The other suites that restore pass with the fix, and so do three more that include `dag_timeseries.hpp`:
   `test_engine_state`, `test_engine_stateful_discovery`, `test_stateful_node_base`, `test_dag_memoize` and
@@ -151,7 +151,7 @@ not copied (`docs/engine_rules.md`).
 
 The tests run first against the headers as they are, where all nine fail. Measured on the prototype's tests:
 
-| Test | Fails at `7d5e656` with |
+| Test | Fails at `ba87b87` with |
 |---|---|
 | `RollingStatsRefusesASnapshotOfALargerWindow` | the snapshot of 5 restored, leaving a count of 5 and a mean of 18, and the next sample threw the ring buffer's `std::logic_error` |
 | `DelayNodeRefusesASnapshotOfALongerDelay` | the snapshot of 5 restored, leaving 5 samples and the node warm, and the next sample threw the same |
@@ -255,8 +255,8 @@ Commit: `docs: record the outcome`.
 
 ## Outcome
 
-`dd76a47` implements D1 to D3 without changing the snapshot format or push paths.
-`66805b1` documents the restore contracts; `736a44c` addresses a clang-tidy finding in a test.
+`fe7dcf7` implements D1 to D3 without changing the snapshot format or push paths.
+`f763830` documents the restore contracts; `a3df59c` addresses a clang-tidy finding in a test.
 
 All nine new tests failed on the original headers, with all 45 existing tests in the two suites passing.
 All 54 passed after the fix. The min/max test compared the saved deques at restore and followed each of

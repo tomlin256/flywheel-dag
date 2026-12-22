@@ -23,7 +23,7 @@ another thread that lands inside a cycle. `CycleSeqLock::readConsistent()` makes
 thread wait the cycle out, but it returns at once on the cycle's own thread, so a callback cannot get
 the mean of the ended cycles through it.
 
-On `ce5e5e2`, the new tests read `meanCycleUs()` from an output callback, in µs, against the mean of
+On `ee1a87d`, the new tests read `meanCycleUs()` from an output callback, in µs, against the mean of
 the cycles that had ended. The ratios are the issue's:
 
 | cycle | `meanCycleUs()` | mean of the ended cycles | ratio |
@@ -138,13 +138,13 @@ bumped at the end of `cycle()` and a throw skips it.
 
 ## Prototype
 
-Built on scratch copies of the repo (`git archive` of `ce5e5e2`, v0.2.2, and the same with the
+Built on scratch copies of the repo (`git archive` of `ee1a87d`, v0.2.2, and the same with the
 change), with the flags of `build/compile_commands.json` and `-Werror`, under Apple Clang on arm64.
 The repo tree is untouched. The code is the sketch above, and the tests are the table.
 
 - **Tests.** A full build of the changed copy with `-Werror=dev -Werror=deprecated
   -DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON` prints no warnings, and ctest passes 36 of 36.
-  `test_dag_async` passes 119 of 119: the 116 it has and the 3 new. Against `ce5e5e2`'s headers the
+  `test_dag_async` passes 119 of 119: the 116 it has and the 3 new. Against `ee1a87d`'s headers the
   3 new tests fail and the 116 pass.
 - **Mutations.** One change per scratch copy of `include/`, against the new test file:
 
@@ -175,25 +175,25 @@ The repo tree is untouched. The code is the sketch above, and the tests are the 
   cost is timed. A padding function of 0 to 21 nops, in steps of 3, ahead of the benchmark's other
   code moves `Engine::cycle()` through eight alignments. 15 shuffled rounds of every build at every
   alignment, a core spun for 300 ms before each run. Each cell is a build's change against
-  `ce5e5e2` at the same alignment: the median over the eight, then the lowest to the highest.
+  `ee1a87d` at the same alignment: the median over the eight, then the lowest to the highest.
 
   | build | chain | idle-queues | ingest |
   |---|---|---|---|
   | the change: divide first, store last | +0.21% (-0.53% to +0.57%) | +0.36% (+0.13% to +0.47%) | +0.75% (-2.21% to +1.83%) |
   | the issue's sketch: the total and the count stored apart | +0.23% (-0.08% to +0.76%) | +0.17% (-0.04% to +0.47%) | +0.58% (-1.47% to +0.83%) |
-  | a control: the new member and getter, the guard as `ce5e5e2`'s | +0.25% (-0.26% to +0.42%) | -0.06% (-0.30% to +0.26%) | +0.33% (-1.56% to +1.17%) |
+  | a control: the new member and getter, the guard as `ee1a87d`'s | +0.25% (-0.26% to +0.42%) | -0.06% (-0.30% to +0.26%) | +0.33% (-1.56% to +1.17%) |
   | the mean stored right after the divide | +1.10% (+0.53% to +1.41%) | +1.55% (+1.32% to +1.62%) | +2.80% (+1.52% to +3.91%) |
   | the same, with the total and the count atomic | +1.16% (+0.23% to +1.60%) | +1.47% (+1.23% to +1.66%) | +3.09% (+1.19% to +4.00%) |
 
   The last two rows come from an earlier sweep at the same eight alignments. The control does
-  `ce5e5e2`'s work, and its median reads within 0.4% on every row, so a cost that holds at every
+  `ee1a87d`'s work, and its median reads within 0.4% on every row, so a cost that holds at every
   alignment is real. Storing the mean right after the divide, before
   `rollingCycles_.record(ns)`, costs +1.10%, +1.55% and +2.80% at the median, and is slower at every
   alignment. Moving the store after the call removes the cost, and atomic fields are no cheaper.
   The total and the count kept as doubles, to skip two integer-to-double conversions, read
   +1.50%, +2.53% and +3.61% at four alignments.
   One pair of binaries is not enough: in an earlier 40-round A/B of one binary each, a control
-  with `ce5e5e2`'s own hot path (the new member and getter, nothing stored in the guard) read
+  with `ee1a87d`'s own hot path (the new member and getter, nothing stored in the guard) read
   +10.6% on idle-queues.
 
 ## Steps
@@ -208,7 +208,7 @@ statistics) and `dag_engine.inl` (`meanCycleUs()`, the guard and the comment ove
 
 **Done when:**
 
-- the 3 tests fail on `ce5e5e2`'s headers; each mutation in the table above fails the tests it lists
+- the 3 tests fail on `ee1a87d`'s headers; each mutation in the table above fails the tests it lists
   and no others, on scratch copies of `include/`, since the repo's own tree is never mutated, with a
   control copy that passes them all; and test 3 passes 1,000 repeats on the committed tree;
 - the build prints no warnings with `-DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON`, and ctest is green
@@ -216,7 +216,7 @@ statistics) and `dag_engine.inl` (`meanCycleUs()`, the guard and the comment ove
 - the `EngineCycleStats`, `CycleSeqLock` and `EngineCycleSeqLock` tests pass under
   `-fsanitize=thread` with no report;
 - `bench_hot_path --invariants` matches `benchmarks/expected_invariants.txt`, and no row is more than
-  1% slower than `ce5e5e2` at the median over eight code alignments, timed on the same machine in
+  1% slower than `ee1a87d` at the median over eight code alignments, timed on the same machine in
   shuffled rounds.
 
 Commit: `fix: take meanCycleUs() over the cycles that have ended`.
@@ -280,7 +280,7 @@ The checks on scratch copies of the committed tree, with the repo's own tree unt
 
 ## Self-review — risks and assumptions
 
-- **The guard's cost.** The change reads +0.21%, +0.36% and +0.75% against `ce5e5e2`
+- **The guard's cost.** The change reads +0.21%, +0.36% and +0.75% against `ee1a87d`
   at the median over eight alignments, and +1.83% at the worst alignment of any row. The bar is 1%
   at the median. Ingest has the shortest cycle, so it shows a cost first, and the control reads
   -1.56% to +1.17% there at single alignments, so only the median means anything. The

@@ -8,7 +8,7 @@ The procedure is `docs/releasing.md`; this plan holds what is particular to this
 
 ## Scope
 
-Measured at `808ce8e`, the tip of `main`, against `v1.5.0`: 12 commits, 11 of them besides the merge, 11 files under
+Measured at `80ce9dc`, the tip of `main`, against `v1.5.0`: 12 commits, 11 of them besides the merge, 11 files under
 `include/` (+526 −25).
 
 | Issue | What | Commits |
@@ -92,7 +92,7 @@ Then the Status and an Outcome here in a docs commit, pushed, and flywheel-dag#1
 
 ## Self-review
 
-- **CI has not run on `808ce8e`.** No `CI` or `clang-tidy` run exists for it, and the last two nightly `Sanitizers` runs
+- **CI has not run on `80ce9dc`.** No `CI` or `clang-tidy` run exists for it, and the last two nightly `Sanitizers` runs
   were cancelled. The local gate in Step 2 is the release's check, as `docs/releasing.md` has it; the sanitizers are a
   gap until the next nightly run, and a failure it finds gets a patch release.
 - **flywheel-dag#81 reached `main` as a pull request** and was not gated by this procedure; it is a large change to

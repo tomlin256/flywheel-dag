@@ -54,7 +54,7 @@ One step, one commit.
 
 ## Outcome
 
-As planned, in `ae9d04d`. The copy is build-tools v0.3.0, commit `92b2d06`.
+As planned, in `81d506f`. The copy is build-tools v0.3.0, commit `1fdac0c`.
 
 - **Mac** (CMake 4.5.1): relwithdebinfo 145 of 145, with the clang-tidy gate on (LLVM 23.1.4); asan 96 of 96; tsan 95
   of 95. ctest lost `test_sanitize_flags` and `test_sanitizer_scripts` and gained none.

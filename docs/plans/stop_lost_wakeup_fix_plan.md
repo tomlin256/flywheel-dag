@@ -353,21 +353,21 @@ Commits: `build: release v0.3.1` and `docs: mark the plan done`.
 |---|---|---|
 | 0 — Approval | Done | Approved as written on 2026-11-02. |
 | 1 — Start from green | Done | ctest 39 of 39 on the Mac and in the container, no warning, invariants match. |
-| 2 — Extract the wake state | Done | `2aefd4d`. 40 of 40 on both; `bench_hot_path` within its noise. |
-| 3 — Tests, red, then the fix | Done | `054b0e1`. Red on the extraction on both platforms, green with the fix; CI's GCC 15.2 leg passed. |
-| 4 — Release | Done | `37974bc`, tag `v0.3.1`, release published. |
+| 2 — Extract the wake state | Done | `d4c8f6e`. 40 of 40 on both; `bench_hot_path` within its noise. |
+| 3 — Tests, red, then the fix | Done | `90882b9`. Red on the extraction on both platforms, green with the fix; CI's GCC 15.2 leg passed. |
+| 4 — Release | Done | `c23ecbd`, tag `v0.3.1`, release published. |
 
 ## Outcome
 
-Released as [v0.3.1](https://github.com/tomlin256/flywheel-dag/releases/tag/v0.3.1), tag `v0.3.1` on `37974bc`.
+Released as [v0.3.1](https://github.com/tomlin256/flywheel-dag/releases/tag/v0.3.1), tag `v0.3.1` on `c23ecbd`.
 
 | Commit | Step | What |
 |---|---|---|
-| `bdf9b49` | 0 | the plan, proposed |
-| `dcce5b5` | 0 | the approval, recorded |
-| `2aefd4d` | 2 | the wake state is a class, behaviour unchanged |
-| `054b0e1` | 3 | the window tests, the `EngineStop` guard and the fix |
-| `37974bc` | 4 | release v0.3.1 |
+| `7a3a30b` | 0 | the plan, proposed |
+| `62a3181` | 0 | the approval, recorded |
+| `d4c8f6e` | 2 | the wake state is a class, behaviour unchanged |
+| `90882b9` | 3 | the window tests, the `EngineStop` guard and the fix |
+| `c23ecbd` | 4 | release v0.3.1 |
 
 **Step 1.** Green on both platforms: the Mac (Apple Clang 21) printed no warning, ctest passed 39 of 39 and
 `bench_hot_path --invariants` matched the committed file; the Linux container (GCC 13.3, libstdc++) passed 39 of
@@ -421,7 +421,7 @@ comparisons with v0.3.0 sit inside it.
 change, that no public signature changed, and keep flywheel-dag#50 as the open neighbour.
 
 **CI.** [Run 41511907647](https://github.com/tomlin256/flywheel-dag/actions/runs/41511907647) on the release commit
-`37974bc` is green on both legs, GCC 15.2.0 on ubuntu-26.04 and Apple Clang 21 on macOS: 40 of 40 tests, no compiler
+`c23ecbd` is green on both legs, GCC 15.2.0 on ubuntu-26.04 and Apple Clang 21 on macOS: 40 of 40 tests, no compiler
 warning in either log, and the benchmark step, which diffs `--invariants`, passed. The two commits before it had only
 their ubuntu legs: the macOS job sat queued for 8 minutes on Step 2's run and for 7 on Step 3's, and each run was
 cancelled by the next push (`cancel-in-progress`). On the release commit the macOS job started at once. The Step 3

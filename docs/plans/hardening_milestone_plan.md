@@ -3,7 +3,7 @@
 **Status: Done (2026-11-12).** Approved as written, so D1 to D8 stood at their defaults. The five issues are closed,
 v1.3.1 is released and the milestone is closed. The Outcome at the end records what each step found and where the work
 differs from this text: the two includes that Step 4 puts in `dag.hpp` went into `dag.inl`. Everything under "Measured"
-was taken read-only at `0b21b87`, before the approval, in scratch copies and scratch trees outside the checkout.
+was taken read-only at `c82612a`, before the approval, in scratch copies and scratch trees outside the checkout.
 
 Closes [flywheel-dag#32](https://github.com/tomlin256/flywheel-dag/issues/32),
 [flywheel-dag#66](https://github.com/tomlin256/flywheel-dag/issues/66),
@@ -54,7 +54,7 @@ list with the header, which is how a fourteenth class went unnoticed.
 
 ### flywheel-dag#66 — headers and the standard headers they use
 
-`dag.hpp` has had `<string>` since `eea43b9`. The rest of the issue stands, and one part of it is worse than it reads.
+`dag.hpp` has had `<string>` since `9178a9d`. The rest of the issue stands, and one part of it is worse than it reads.
 Each of the 16 public headers, as the only include of a unit, `-std=c++23 -fsyntax-only`:
 
 | Compiler and standard library | Headers that compile alone |
@@ -123,7 +123,7 @@ A tree made before the change is not fetched again: a full-depth tree, reconfigu
 
 ### flywheel-dag#67 — `-Werror` by default
 
-CI is green with the option on: `CI` run 43182800843 on `0b21b87`, both legs, and the scheduled `Sanitizers` run
+CI is green with the option on: `CI` run 43182800843 on `c82612a`, both legs, and the scheduled `Sanitizers` run
 43209434927, `asan` and `tsan`. Those are RelWithDebInfo trees. With the default on, the `release` and `debug` presets
 become strict too, so each was built in a scratch tree with `-DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON`, every target and
 `bench_hot_path`:
@@ -151,7 +151,7 @@ Each has a default, which is what the steps below do.
 - **D2. flywheel-dag#66 fixes what another library's header was trusted for: three lines.** `<cmath>` and `<typeinfo>`
   in `dag.hpp`, `<ctime>` in `dag_state_store.inl`. It does not add the 30 lines that an engine header on the way
   already names, `dag_async.hpp`'s `<string>` among them: the issue's reason is that the standard does not promise
-  what a *standard* header includes, and since `eea43b9` that header reaches `<string>` through `dag.hpp`. Naming all
+  what a *standard* header includes, and since `9178a9d` that header reaches `<string>` through `dag.hpp`. Naming all
   32 is include-what-you-use proper, and it stays true only with `clang-include-cleaner` as a gate: a tool the Ubuntu
   lint leg does not install, a wrapper unit for each `.inl`, and a list for the tool's two false findings. That is a
   design of its own and not a small, specified change, so it becomes an issue (D8). *Alternative:* add the 30 lines
@@ -422,13 +422,13 @@ published as Latest, and the milestone is closed.
 
 | Step | Status | Commit |
 |---|---|---|
-| 1 — The plan | Done | `2f84ba2`; each issue names the plan in a comment |
-| 2 — flywheel-dag#73: the rows | Done | `bb6b1db` |
-| 3 — flywheel-dag#32: the list, and its check | Done | `1584cf4` |
-| 4 — flywheel-dag#66: the includes, and headers alone | Done | `04d1547` |
-| 5 — flywheel-dag#69: what a cold configure fetches | Done | `b9635d5` |
-| 6 — flywheel-dag#67: `-Werror` by default | Done | `34628d4` |
-| 7 — Release v1.3.1 | Done | `12555db`, tagged `v1.3.1` |
+| 1 — The plan | Done | `009257a`; each issue names the plan in a comment |
+| 2 — flywheel-dag#73: the rows | Done | `51e78e0` |
+| 3 — flywheel-dag#32: the list, and its check | Done | `b2eb907` |
+| 4 — flywheel-dag#66: the includes, and headers alone | Done | `221bfa5` |
+| 5 — flywheel-dag#69: what a cold configure fetches | Done | `d0af903` |
+| 6 — flywheel-dag#67: `-Werror` by default | Done | `9eaa770` |
+| 7 — Release v1.3.1 | Done | `1863379`, tagged `v1.3.1` |
 | 8 — Close out | Done | the commit that adds this section |
 
 What each step's "done when" found, on the files as committed:
@@ -491,9 +491,9 @@ Where the work differs from the plan:
 - **Every tree already held `ON`.** The five trees on each host had been configured with the option on, so clearing
   it changed none of them. The stale case showed itself anyway: a scratch tree made before Step 6 printed "warnings
   are not errors in this tree" on its next configure.
-- **CI did not run every checkpoint on macOS.** A push cancels the `CI` run in flight. The runs on `2f84ba2` and
-  `bb6b1db` were cancelled. The run on `1584cf4` ended `failure` with its Ubuntu leg green and a macOS job that has no
-  steps: a runner that never came, cancelled by the next push. `04d1547`, `b9635d5`, `34628d4` and `12555db` each
+- **CI did not run every checkpoint on macOS.** A push cancels the `CI` run in flight. The runs on `009257a` and
+  `51e78e0` were cancelled. The run on `b2eb907` ended `failure` with its Ubuntu leg green and a macOS job that has no
+  steps: a runner that never came, cancelled by the next push. `221bfa5`, `d0af903`, `9eaa770` and `1863379` each
   have a `CI` run that passed on both legs and a `clang-tidy` run that passed on both.
 
 What this does not settle:

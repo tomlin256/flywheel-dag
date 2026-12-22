@@ -15,7 +15,7 @@ loop. The pair outlives the test, and LeakSanitizer reports it when the binary e
 
 ### What I measured
 
-At `0e4e9ce` (the commit after v0.3.1), in the `ubuntu-dev` container (GCC 13.3, aarch64), tree
+At `d5d3e9e` (the commit after v0.3.1), in the `ubuntu-dev` container (GCC 13.3, aarch64), tree
 `build/asan-linux-arm64` (`RelWithDebInfo`, `-fsanitize=address,undefined -fno-omit-frame-pointer`),
 rebuilt from the current sources:
 
@@ -219,26 +219,26 @@ Commit: `docs: mark the plan done`.
 |---|---|---|
 | 0 — Approval | Done | Approved as written on 2026-11-02. |
 | 1 — Start from green | Done | 40 of 40 on the Mac and in the container, no warning. |
-| 2 — The fix, with its checks | Done | `d231dca`. The three mutants fail as stated; the AddressSanitizer tree passes `test_dag_traversal` and 38 of 40 overall; CI is green on both legs. |
+| 2 — The fix, with its checks | Done | `5c1a33a`. The three mutants fail as stated; the AddressSanitizer tree passes `test_dag_traversal` and 38 of 40 overall; CI is green on both legs. |
 | 3 — Close | Done | The plan is marked done, flywheel-dag#48 is closed, and flywheel-dag#45 is told. |
 
 ## Outcome
 
 | Commit | Step | What |
 |---|---|---|
-| `df3a812` | 0 | the plan, proposed |
-| `f035de9` | 0 | the approval, recorded |
-| `d231dca` | 2 | the fix |
+| `79ed710` | 0 | the plan, proposed |
+| `21e5933` | 0 | the approval, recorded |
+| `5c1a33a` | 2 | the fix |
 
 **Step 1.** Green on both platforms: the Mac (Apple Clang 21) and the container (GCC 13.3) printed no warning
 with `-Werror=dev -Werror=deprecated -DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON` and passed 40 of 40. Both trees had
 been built with the strict flags already, so the baseline builds compiled nothing: the evidence is that earlier
 strict build and a clean test run.
 
-CI shows `failure` on `0e4e9ce`, the commit the plan started from, and it is not a code failure. Its ubuntu
+CI shows `failure` on `d5d3e9e`, the commit the plan started from, and it is not a code failure. Its ubuntu
 leg passed. Its macOS job started 58 minutes after the run was created, recorded no step, left no log, and
 was cancelled at 20:59:02Z, 13 minutes before this plan's first push, so it was not the `concurrency` group.
-The next run, on `f035de9` (documentation only), passed both legs.
+The next run, on `21e5933` (documentation only), passed both legs.
 
 **Step 2.** `tests/test_dag_traversal.cpp` is the only file the commit changes. With it:
 
@@ -259,7 +259,7 @@ with no change passed, as a whole binary (14 tests) and alone.
 | `inputs()` drops the weak inputs | exit 1: the check that `a` lists `b` fails, one failure and nothing else |
 | `BfsRange` does not dedupe | hangs in `FeedbackCycleTerminates`; the alarm ends it, exit 142 |
 
-**CI.** [Run 41527056695](https://github.com/tomlin256/flywheel-dag/actions/runs/41527056695) on `d231dca` is green
+**CI.** [Run 41527056695](https://github.com/tomlin256/flywheel-dag/actions/runs/41527056695) on `5c1a33a` is green
 on both legs, GCC 15.2.0 on ubuntu-26.04 and Apple Clang 21.0.0 on macOS: Configure, Build (warnings as errors),
 Test (40 of 40) and the benchmark step, which diffs `--invariants`, passed, and neither log has a compiler
 warning.

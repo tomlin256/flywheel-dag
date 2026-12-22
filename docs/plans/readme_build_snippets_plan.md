@@ -112,8 +112,8 @@ docs commits are not waited for. No release.
 
 | Step | Status | Commit |
 |---|---|---|
-| 1 — The plan | Done | `2fef8a3`; the approval is recorded in `fac9044` |
-| 2 — The rule, then the README | Done | `398e998` |
+| 1 — The plan | Done | `4f2dcac`; the approval is recorded in `a8e37ce` |
+| 2 — The rule, then the README | Done | `22e990b` |
 | 3 — Close out | Done | the commit that adds this section |
 
 Step 2's "done when" held, on the files as committed, except the last item (CI):
@@ -146,11 +146,11 @@ Step 2's "done when" held, on the files as committed, except the last item (CI):
 Where the work differs from the plan:
 
 - **CI was not read.** Step 2 asked for a green run on both legs. You asked to close the plan while run 41868258297
-  on `398e998` was still queued. The push of the close-out commit supersedes it (CI cancels the earlier run), and
+  on `22e990b` was still queued. The push of the close-out commit supersedes it (CI cancels the earlier run), and
   the run on that commit has the same `include/`, `tests/` and README. Neither result had been read when the plan
   was closed.
 - The flat form is matched as the flag, `build`, then anything but a path character, and not "a space or the end of
-  the line" as the plan first said; the plan's text was corrected in `398e998`.
+  the line" as the plan first said; the plan's text was corrected in `22e990b`.
 
 ## Self-review — risks and assumptions
 

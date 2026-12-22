@@ -239,9 +239,9 @@ Commit: `docs: name dag::threadFence as the second exception to the warning rule
 
 | Step | Status | Commit |
 |---|---|---|
-| 1 — The plan | Done | `1ad0a48`; the approval is recorded in `377c75e` |
-| 2 — The helper and its tests | Done | `a22ec49` |
-| 3 — `CycleSeqLock` uses it, and the check that holds it | Done | `2a4a8c5` |
+| 1 — The plan | Done | `8ef29e0`; the approval is recorded in `b045bce` |
+| 2 — The helper and its tests | Done | `4ff81f8` |
+| 3 — `CycleSeqLock` uses it, and the check that holds it | Done | `faa5b0b` |
 | 4 — Docs, and close out | Done | the commit that adds this section |
 
 Every item of Step 2's and Step 3's "done when" held, on the files as committed:
@@ -276,9 +276,9 @@ Every item of Step 2's and Step 3's "done when" held, on the files as committed:
   | M6, `-Wtsan` misspelt | `ubuntu-dev`: both units at both levels, `unknown option after '#pragma GCC diagnostic' kind [-Werror=pragmas]` |
   | M7, the control no longer a fence | `ubuntu-dev`: `the control compiled` at `-O0` and `-O2` |
 
-- **CI,** run 42208191045 on `2a4a8c5`, is green on all four jobs: `build` on Ubuntu (GCC 15.2.0, CMake 4.4.5, x86-64)
+- **CI,** run 42208191045 on `faa5b0b`, is green on all four jobs: `build` on Ubuntu (GCC 15.2.0, CMake 4.4.5, x86-64)
   and on macOS (Apple clang 21.0.0), 48 of 48 each, `test_tsan_fences` among them (14.7 s and 6.7 s on the shared
-  runners), and `clang-tidy` on both. Run 42206613192 on `a22ec49` is green too.
+  runners), and `clang-tidy` on both. Run 42206613192 on `4ff81f8` is green too.
 
 Where the work differs from the plan:
 
@@ -293,7 +293,7 @@ Where the work differs from the plan:
 - **M5 and M6 were run twice,** on the probe, as the plan said, and again on the test itself.
 
 **Released (2026-11-06).** You asked for the release after the plan was done (D6), and the new header made it 1.1.0
-(D2). It is `c3cd9a1` (`build: release v1.1.0`), tagged and published at
+(D2). It is `6009f12` (`build: release v1.1.0`), tagged and published at
 https://github.com/tomlin256/flywheel-dag/releases/tag/v1.1.0, and carries this change and flywheel-dag#64 (the README's
 build snippets name a preset). It moves the version strings in `CMakeLists.txt` and the README to 1.1.0. Run 42211466885
 on it is green on all four jobs: `build` on Ubuntu (GCC 15.2.0) and on macOS (Apple clang 21.0.0), 48 of 48 each, and

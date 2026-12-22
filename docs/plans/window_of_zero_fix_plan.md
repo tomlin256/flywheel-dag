@@ -12,7 +12,7 @@ Closes [flywheel-dag#80](https://github.com/tomlin256/flywheel-dag/issues/80).
 `std::logic_error`, which names neither the node nor the window. The last two build a `RollingStats` with the
 window they are given.
 
-Measured again at `5ce4042` with Apple clang 21: each node over an `Input<double>`, built with a window of 0 and
+Measured again at `ef7cc53` with Apple clang 21: each node over an `Input<double>`, built with a window of 0 and
 evaluated three times with a new sample each time (a throwaway harness in the scratchpad, not in the repo). The
 issue's table holds:
 
@@ -165,7 +165,7 @@ Commit: `docs: record the outcome`.
 
 - **A window of `SIZE_MAX`** wraps the ring buffer's `window + 1` to 0 in six nodes (these four,
   `RollingMinMaxNode` and `DelayNode`), and they fail at the first evaluation with the same kind of message. Found
-  while measuring for this plan, and measured at `5ce4042`. It is
+  while measuring for this plan, and measured at `ef7cc53`. It is
   [flywheel-dag#83](https://github.com/tomlin256/flywheel-dag/issues/83) (`bug`, `nodes`, Hardening), because it
   also covers the two nodes that this plan leaves accepting 0.
 - **A release.** This is a fix on `main` after v1.4.0, and a tag is a separate call.
@@ -190,9 +190,9 @@ Commit: `docs: record the outcome`.
 | Step | Status | Notes |
 |---|---|---|
 | 0 — Approval | Done | Approved 2026-11-21 as written. flywheel-dag#80 links this file, and flywheel-dag#83 is the `SIZE_MAX` edge. |
-| 1 — The checks, tests first | Done | `c6dd416`. The four rejection tests red on the unfixed headers, fifteen hand-made changes each failing exactly the tests predicted, ctest 150 of 150, no warnings. |
-| 2 — The comments | Done | `039ef5a`. ctest 150 of 150. |
-| 3 — The dead guard | Done | `1e69ea8` records the measurement, which was not what D3 expected, and `0a1b287` is the comment: D3 resolved as (a), the guard stays. |
+| 1 — The checks, tests first | Done | `045bab9`. The four rejection tests red on the unfixed headers, fifteen hand-made changes each failing exactly the tests predicted, ctest 150 of 150, no warnings. |
+| 2 — The comments | Done | `117f1bc`. ctest 150 of 150. |
+| 3 — The dead guard | Done | `2eb1371` records the measurement, which was not what D3 expected, and `4ba2e83` is the comment: D3 resolved as (a), the guard stays. |
 | 4 — Close | Done | This commit, pushed together with the one before it. flywheel-dag#80 is closed by hand after the push, with a comment that links this file. |
 
 ## Outcome
@@ -201,14 +201,14 @@ Fixed on `main`, not released. flywheel-dag#80 is closed by hand after the push,
 
 | Commit | Step | What |
 |---|---|---|
-| `86c51a1`, `3552cd2`, `23f1ddd` | 0 | the plan, the approval, and the plan's commit subjects without a scope (below) |
-| `c6dd416` | 1 | the four checks and their six tests |
-| `039ef5a` | 2 | the comments at the declarations |
-| `1e69ea8` | 3 | what the disassembly showed |
-| `0a1b287` | 3 | the comment over the guard |
+| `680374e`, `42c65f6`, `4b46973` | 0 | the plan, the approval, and the plan's commit subjects without a scope (below) |
+| `045bab9` | 1 | the four checks and their six tests |
+| `117f1bc` | 2 | the comments at the declarations |
+| `2eb1371` | 3 | what the disassembly showed |
+| `4ba2e83` | 3 | the comment over the guard |
 | this commit | 4 | this Outcome |
 
-**The reproduction.** At `5ce4042`, built with Apple clang 21, a throwaway harness in the scratchpad gave the
+**The reproduction.** At `ef7cc53`, built with Apple clang 21, a throwaway harness in the scratchpad gave the
 table in "Problem" exactly: the first evaluation of `RollingStats`, `ZScoreNode` and `OutlierGateNode` throws, the
 second of `RollingSumNode` throws, and the other three evaluate.
 
@@ -243,7 +243,7 @@ the choice was put to Rob. It went unanswered, so (a) was taken, the option that
 The comment is the only change, and the disassembly of `eval` is identical to the one before it, branch targets
 reduced to instruction indices.
 
-**Where the work differs from the approved plan.** `c6dd416` brought the plan's Step 1 up to what was built.
+**Where the work differs from the approved plan.** `045bab9` brought the plan's Step 1 up to what was built.
 
 - Six tests and not four. The approved plan had `RejectsAWindowOfZero` for all four nodes, a separate
   `MessageNamesTheNodeTheCallerBuilt`, `AWindowOfOneIsAccepted` and `AWindowOfZeroStillBuildsWhereItDid`. As built,
@@ -254,7 +254,7 @@ reduced to instruction indices.
   the first statement of its `make()`, ahead of anything built or wired, but none of the six tests looks at it.
 - Step 3 stopped, and D3 was resolved by default as (a). Its commit is a comment and not the removal.
 - The first push was refused by the pre-push hook, which rejects a bare issue reference in the tree, and the plan's
-  commit subjects had them. They omit the scope now, as other plans in `docs/plans/` do (`23f1ddd`).
+  commit subjects had them. They omit the scope now, as other plans in `docs/plans/` do (`4b46973`).
 
 **Found outside the plan.**
 [flywheel-dag#83](https://github.com/tomlin256/flywheel-dag/issues/83) (`bug`, `nodes`, Hardening): a window of
@@ -262,10 +262,10 @@ reduced to instruction indices.
 [flywheel-dag#84](https://github.com/tomlin256/flywheel-dag/issues/84) (`bug`, `build`, Hardening): a CI job whose
 runner has CMake 4.5.0 fails at Configure, on `non-target-directive`, under `-Werror=author`.
 
-**CI.** Looked at in passing up to `1e69ea8`, then not at all, on Rob's instruction: he is out of CI compute. The
-macOS leg of the run on `1e69ea8` finished green (Configure, Build, 98 of 98 tests, Benchmark) on a runner with
+**CI.** Looked at in passing up to `2eb1371`, then not at all, on Rob's instruction: he is out of CI compute. The
+macOS leg of the run on `2eb1371` finished green (Configure, Build, 98 of 98 tests, Benchmark) on a runner with
 CMake 4.4.5. Every ubuntu job in the runs measured, and each macOS job that got CMake 4.5.0, failed at Configure
-(flywheel-dag#84), so no GCC build has seen these changes. The two commits after `1e69ea8` are pushed together, and
+(flywheel-dag#84), so no GCC build has seen these changes. The two commits after `2eb1371` are pushed together, and
 their runs are not looked at.
 
 **Left for later.** The new tests under GCC in `ubuntu-dev`, and the sanitizers: both optional, and neither run.

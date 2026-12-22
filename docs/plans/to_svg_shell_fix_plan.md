@@ -149,8 +149,8 @@ of docs commits are not waited for. The release is not part of this plan.
 
 | Step | Status | Commit |
 |---|---|---|
-| 1 — The plan | Done | `dd9a4ff`; the approval is recorded in `5755c58`, and the step list loses the scope of its commit subjects in `a4088b3` |
-| 2 — The change and its tests | Done | `84c7015` |
+| 1 — The plan | Done | `f9b5d55`; the approval is recorded in `431ab26`, and the step list loses the scope of its commit subjects in `04e11d0` |
+| 2 — The change and its tests | Done | `1d8ebd0` |
 | 3 — Close out | Done | the commit that adds this section |
 
 Every item of Step 2's "done when" held, on the files as committed:
@@ -175,7 +175,7 @@ Every item of Step 2's "done when" held, on the files as committed:
 - In `ubuntu-dev` (GCC 13.3.0, glibc) the Linux tree builds without a warning and `ctest` passes 46 of 46.
 - In a throwaway `ubuntu:26.04` (GCC 15.2.0, CMake 4.2.3) with CI's flags, `test_dag_graph` builds without a
   warning and passes, the nine new tests included.
-- CI run 41836650421 on `84c7015` is green: `build` and `clang-tidy`, each on macOS and on Ubuntu (x86_64).
+- CI run 41836650421 on `1d8ebd0` is green: `build` and `clang-tidy`, each on macOS and on Ubuntu (x86_64).
 
 Where the work differs from the plan:
 

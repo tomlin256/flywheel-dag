@@ -14,11 +14,11 @@ closed-issue reference. Nothing durable stated the rule, and 69 are back.
 
 ## Problem
 
-Measured at `6cf5282`:
+Measured at `358e709`:
 
 - **Volume.** 6,309 full-line comment lines (524,424 characters) in 94 files: `include/` 2,869
   lines, `tests/` 3,002, `benchmarks/` and `examples/` 226, and the root CMake files, `cmake/`, CI
-  and the two tool configs 212. Since the last sweep (`2c768e0`) 165 commits have added 1,633 of
+  and the two tool configs 212. Since the last sweep (`d7205fb`) 165 commits have added 1,633 of
   them, mostly to `test_dag_async.cpp`, `test_dag_graph.cpp`, `check_presets.cmake`,
   `test_wake_state.cpp`, `test_engine_stateful_discovery.cpp` and `dag_engine.*`.
 - **Issue references.** 72 `flywheel-dag#N` in comments. 69 point at 23 closed issues
@@ -74,10 +74,10 @@ changes, and the compare script lists each such message for review.
 1. **The code is identical.** A scratch script strips the comments from each file of the step
    (string, character and raw-string literals read as literals; CMake line and bracket comments;
    YAML comments), collapses whitespace, and compares the result with a snapshot taken at
-   `6cf5282`. A changed assertion message is listed for review; any other token fails.
+   `358e709`. A changed assertion message is listed for review; any other token fails.
 2. **Build and tests.** `cmake --preset relwithdebinfo-macos-arm64
    -DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON`, a full build with no warning (`-Wcomment` catches a stray
-   continuation), and `ctest --preset relwithdebinfo-macos-arm64` green: 55 of 55 at `6cf5282`.
+   continuation), and `ctest --preset relwithdebinfo-macos-arm64` green: 55 of 55 at `358e709`.
 3. **Names resolve.** A scratch script lists every file name, test name (`Suite.Test`) and code-like
    word in the step's comments that no code defines. Each hit is fixed or shown to be English, CMake
    or the standard library.
@@ -100,7 +100,7 @@ so the final run covers the macOS leg of an earlier checkpoint.
 
 ## Steps
 
-Comment-line counts are at `6cf5282`. They add up to 6,309.
+Comment-line counts are at `358e709`. They add up to 6,309.
 
 | Step | Files | Lines |
 |---|---|---|
@@ -209,7 +209,7 @@ Each has a default. Approving the plan as written takes the default.
   runs the leak audit.
 - **GCC is unverified locally.** Builds here use Apple Clang, which also has `-Wcomment`. CI's GCC
   leg sees the commits when they are pushed; a build in `ubuntu-dev` is left for later.
-- **Assumptions:** ctest is 55 of 55 at `6cf5282` (Step 0 confirms); the dependencies are already in
+- **Assumptions:** ctest is 55 of 55 at `358e709` (Step 0 confirms); the dependencies are already in
   `build/relwithdebinfo-macos-arm64/_deps`, so no network is needed; the scratch scripts handle every
   comment form in the tree, which check 1's self-test shows.
 
@@ -233,12 +233,12 @@ Each has a default. Approving the plan as written takes the default.
 
 ## Outcome
 
-Eleven commits to `main` and no release: `74c8052`, `7a3b5b2`, `9828e77`, `f133afd`, `966b570`,
-`73da523`, `5f6d5f4`, `5793e71`, `3aeda13`, `f34b1eb` and `931257a`. The engine's code is unchanged:
-the comment-stripped text of 92 of the 93 files read is identical to `6cf5282`, and the 93rd,
+Eleven commits to `main` and no release: `17ba9e4`, `b3cddee`, `4245583`, `63ed785`, `f5d7dba`,
+`2dd59c7`, `f37bcf7`, `2164173`, `81a5291`, `5598250` and `c1e503c`. The engine's code is unchanged:
+the comment-stripped text of 92 of the 93 files read is identical to `358e709`, and the 93rd,
 `tests/CMakeLists.txt`, differs by the registration of `test_comment_refs` and nothing else.
 
-| | At `6cf5282` | Now |
+| | At `358e709` | Now |
 |---|---|---|
 | `flywheel-dag#N` in comments | 72: 69 to 23 closed issues, 3 to open ones | 3: flywheel-dag#31 twice, flywheel-dag#32 once |
 | Pointers into `docs/plans/` | 3 | 0 |

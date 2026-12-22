@@ -12,7 +12,7 @@ Closes [flywheel-dag#26](https://github.com/tomlin256/flywheel-dag/issues/26) an
 
 ## Problem
 
-Measured at `c05963f`:
+Measured at `6eb9239`:
 
 - **Volume.** 5,571 of the 22,861 lines in the C++ and CMake files are comments (24%). In
   `include/flywheel/` it is 2,767 of 8,652 (32%).
@@ -73,13 +73,13 @@ and say so in the report.
 ## Checks at every step
 
 1. **The code is identical.** A scratch script strips the comments from every file of the step,
-   normalises whitespace, and compares the result with a snapshot taken at `c05963f`. It reads
+   normalises whitespace, and compares the result with a snapshot taken at `6eb9239`. It reads
    string, character and raw-string literals, so a `//` inside one is not a comment. In a test, an
    assertion message (the string after `<<`) may change too, as Rob approved on 2026-10-03: the
    script lists each changed message for review, and any other token still fails. It stays in the
    scratchpad: it is a verification aid, not project code.
 2. **Build and tests.** A configure with `-DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON`, a full build with
-   no warnings, and ctest green (36 of 36 at `c05963f`). The build directory is a scratch one with
+   no warnings, and ctest green (36 of 36 at `6eb9239`). The build directory is a scratch one with
    `build/`'s options.
 3. **Names resolve.** A scratch script lists every file name, test name (`Suite.Test`) and
    code-like word in the step's comments that no code defines. Each hit is fixed, or shown to be
@@ -102,7 +102,7 @@ the scope, as `CLAUDE.md` asks (`type(#N): …`).
 ## Steps
 
 Each step reads its files whole, code with comments, before editing. Comment-line counts are at
-`c05963f`, banners included.
+`6eb9239`, banners included.
 
 ### Step 0 — Baseline and tools (no commit)
 

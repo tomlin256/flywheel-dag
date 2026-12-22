@@ -21,7 +21,7 @@ restore can read past the end of. Three more restore into a state the node canno
 a 64-bit node's own greatest value, a `RollingMinMaxNode` tick near 2^64, and a `RollingStats` count other than its
 samples'. And the errors name the key alone, not the node whose snapshot holds it.
 
-Measured at `7d5e656` with Apple clang 21, and on a prototype of flywheel-dag#88's fix: each of the 14 classes that
+Measured at `ba87b87` with Apple clang 21, and on a prototype of flywheel-dag#88's fix: each of the 14 classes that
 derive `StatefulNodeBase`, and the four templates at `int` as well as at `double` (18 rows), takes 20 samples and is
 saved to a `JsonFileStateStore`. The snapshot is changed and restored into a node of the same class that has taken
 samples of its own, beside a twin that is never restored, and the two are compared by the snapshot each then saves and
@@ -33,7 +33,7 @@ so the state a restored one saves and what one given `maxDeq.ticks` of `[2.5]` g
 **A key that is absent.** Of the 51 keys and sub-bags, each dropped in turn, every restore throws `std::runtime_error`
 naming the key, and 27 change the node first:
 
-| Node | Keys | Changed before the throw at `7d5e656` | With flywheel-dag#88's fix |
+| Node | Keys | Changed before the throw at `ba87b87` | With flywheel-dag#88's fix |
 |---|---|---|---|
 | `RollingStats` | 6 | 5: without `M2`, `count`, `mean`, `prevMean` or `prevStddev`, the samples and the stats read before it | none |
 | `ZScoreNode`, `OutlierGateNode` | 7, 9 | 5 and 8: their `RollingStats`', and the gate's flag | none |
@@ -88,7 +88,7 @@ with its average already the snapshot's, and gives 50 at its next sample, where 
 both lists of one length, and the ticks whole numbers below `tick`, each greater than the one before. The restore
 reads `ticks[i]` for each value, converts it with `static_cast<std::size_t>`, and trusts the order. A node of 4 that
 has taken 1, 2 and 1.5 is given 17 snapshots, most of them the one a node of 4 saves after 10, 20 and 15 with one
-thing changed, and runs 60 more pushes beside its twin. At `7d5e656`, and the same with flywheel-dag#88's fix:
+thing changed, and runs 60 more pushes beside its twin. At `ba87b87`, and the same with flywheel-dag#88's fix:
 
 | The snapshot | What happens |
 |---|---|
@@ -616,7 +616,7 @@ Commit: `docs: record the outcome`.
 
 ## Outcome
 
-`482def1` implements Steps 1 to 4 together, on the landed window fixes. The 12 new tests cover
+`42acd3f` implements Steps 1 to 4 together, on the landed window fixes. The 12 new tests cover
 both stores. The shared rows exercise all 14 stateful classes and the four integral variants;
 removing a row made the coverage check fail by name. Review also identified a non-object JSON
 sub-bag: opening it now reports the bag's path instead of blaming a missing key inside it.

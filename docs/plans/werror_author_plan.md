@@ -9,7 +9,7 @@ Closes [flywheel-dag#59](https://github.com/tomlin256/flywheel-dag/issues/59).
 
 The issue reads: *"cmake --preset relwithdebinfo-linux-x86_64 -Werror=dev -Werror=deprecated
 -DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON — The error=dev option is deprecated. Use -Werror=author instead."* That is CI's
-Configure step, and the line is in its log today: run 41695678712 (`3725a1a`) prints it on `ubuntu-latest` and on
+Configure step, and the line is in its log today: run 41695678712 (`da87eda`) prints it on `ubuntu-latest` and on
 `macos-latest`, both CMake 4.4.4. The floor job (CMake 4.0.7) prints nothing.
 
 CMake 4.4 replaced the `dev` switches with diagnostic categories: `-W<category>`, `-Werror=<category>`
@@ -110,7 +110,7 @@ until it is green.
 
 ### Step 0 — Approval
 
-The plan was committed as Proposed (`9a6dc46`) and linked from flywheel-dag#59. It was approved with one change, the
+The plan was committed as Proposed (`1ee1486`) and linked from flywheel-dag#59. It was approved with one change, the
 floor job's removal (D2), and this commit records both.
 
 **Done when:** `git status` is clean on that commit and flywheel-dag#59 carries the link and the change.
@@ -211,17 +211,17 @@ The plan's status, the progress table and an Outcome section. Commit: `docs: mar
 
 | Step | Status | Notes |
 |---|---|---|
-| 0 Approval | Done | Proposed in `9a6dc46`; approved with the floor job's removal (D2). |
+| 0 Approval | Done | Proposed in `1ee1486`; approved with the floor job's removal (D2). |
 | 1 Start from green | Done | No commit. Mac, CMake 4.4.5, CI's flags: no CMake or compiler warning, ctest 44 of 44. |
-| 2 The spelling, the floor job and the test | Done | `c151318`. T1 was red on the unchanged tree and named `ci.yml`, `README.md` and `CLAUDE.md`. Eleven hand-made changes (M1 to M6, and five that isolate one claim each) failed the case they pin. ctest 45 of 45, no warning, no notice. The script passes under 4.0.7 and 4.2.3 run directly, and says it skipped the behaviour. |
-| 3 Push, and read CI | Done | `afeaa64` carried Steps 0 to 2 (four commits, one push). Run 41701796788: both jobs green, named as before, no third job. Neither Configure log has an "option is deprecated" line. ctest 45 of 45 in both, `test_cmake_diagnostics` included. |
+| 2 The spelling, the floor job and the test | Done | `08a873d`. T1 was red on the unchanged tree and named `ci.yml`, `README.md` and `CLAUDE.md`. Eleven hand-made changes (M1 to M6, and five that isolate one claim each) failed the case they pin. ctest 45 of 45, no warning, no notice. The script passes under 4.0.7 and 4.2.3 run directly, and says it skipped the behaviour. |
+| 3 Push, and read CI | Done | `49ac2f3` carried Steps 0 to 2 (four commits, one push). Run 41701796788: both jobs green, named as before, no third job. Neither Configure log has an "option is deprecated" line. ctest 45 of 45 in both, `test_cmake_diagnostics` included. |
 | 4 Mark the plan done | Done | This commit. |
 
 ## Outcome
 
-- **The notice is gone.** Run 41701796788 (`afeaa64`) configures with `-Werror=author -Werror=deprecated
+- **The notice is gone.** Run 41701796788 (`49ac2f3`) configures with `-Werror=author -Werror=deprecated
   -DFLYWHEEL_DAG_WARNINGS_AS_ERRORS=ON` on both runners and prints no "option is deprecated" line. The run before it
-  (`3725a1a`) printed one on each.
+  (`da87eda`) printed one on each.
 - **The runners moved.** `ubuntu-latest` now reports CMake 4.4.5, `macos-latest` 4.4.4. The plan said 4.4.4 for both;
   the `Tool versions` step is what shows it.
 - **`test_cmake_diagnostics` ran its behaviour cases in CI** on both runners (CMake 4.4 or later), so the gate is
@@ -233,7 +233,7 @@ The plan's status, the progress table and an Outcome section. Commit: `docs: mar
   test at once, so the spelling check holds and only the behaviour catches it: CMake 4.4 rejects the category.
 - **A bare issue number in a tracked file is refused at push.** The plan first listed its commit subjects in the
   `type(#N): …` form with this issue's number, and a dry run of the pre-push check refused it. The plan of
-  flywheel-dag#57 omits the scope from the subjects it lists, and `afeaa64` does the same here.
+  flywheel-dag#57 omits the scope from the subjects it lists, and `49ac2f3` does the same here.
 - **The declared floor is untested.** CMake 4.0 stays in `CMakeLists.txt`, the check scripts and the README, and
   `test_cmake_floor` keeps them to one number, but no job builds on it. That is D2. Raising it to 4.4 would drop the
   skip path in `test_cmake_diagnostics`; it is a separate issue if wanted.

@@ -108,8 +108,8 @@ build reads changes.
 
 | Step | Status | Commit |
 |---|---|---|
-| 1 — The plan | Done | `d93fcd6`; the approval is recorded in `a771d09` |
-| 2 — The change | Done | `48d9c83` |
+| 1 — The plan | Done | `da339c8`; the approval is recorded in `cc9eecd` |
+| 2 — The change | Done | `fd1931e` |
 | 3 — Close out | Done | the commit that adds this section |
 
 Every item of Step 2's "done when" held, on the file as committed:
@@ -123,7 +123,7 @@ Every item of Step 2's "done when" held, on the file as committed:
   tests pass. With `makeWakeHook()` capturing `this`, the first four crash with `SIGSEGV` (exit 139) and
   `APostStillWakesARunningEngine` passes. That held on Apple Clang 21 on the Mac and on GCC 13.3.0 with
   glibc in `ubuntu-dev`.
-- CI run 41814776253 on `48d9c83` is green: `build` and `clang-tidy`, each on macOS and on Ubuntu.
+- CI run 41814776253 on `fd1931e` is green: `build` and `clang-tidy`, each on macOS and on Ubuntu.
 
 Where the work differs from the plan: the four tests crash under the hand-made change where the plan said
 they fail. The change is not v0.2.6's hook, which locked a dead mutex and threw `std::system_error`; it

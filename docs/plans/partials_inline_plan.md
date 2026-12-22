@@ -23,7 +23,7 @@ and reductions use the same `Partials` interface.
 
 ## Measurements
 
-Against `a847063`, Apple clang 21, arm64, `-O2`, `-ffp-contract=off`, in the
+Against `0acad34`, Apple clang 21, arm64, `-O2`, `-ffp-contract=off`, in the
 `bench_hot_path.cpp` object: instruction counts for `EWMANode`, `RollingStats`,
 `RollingSumNode` and `ZScoreNode` `partials()` are respectively 39, 38, 34, 43
 before and 31, 30, 27, 37 with this design. Counts include cold paths in each

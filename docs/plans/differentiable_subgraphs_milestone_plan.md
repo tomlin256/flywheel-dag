@@ -3,7 +3,7 @@
 **Status: Done (2026-11-15).** Approved as written, so D1 to D14 stood at their defaults, and D15 was put to you
 with its figures before the tag. v1.4.0 is released, the five issues are closed and the milestone is closed. The
 Outcome at the end records what each step found on the committed files and where the work differs from this text.
-Everything under "Measured" was taken read-only at `ff19003`, in scratch copies and by hand-made builds outside the
+Everything under "Measured" was taken read-only at `bc17b65`, in scratch copies and by hand-made builds outside the
 checkout. The prototypes were kept outside the checkout, and the code was written again from this plan, test first.
 
 Closes [flywheel-dag#11](https://github.com/tomlin256/flywheel-dag/issues/11),
@@ -51,7 +51,7 @@ Six things turned out differently from how the issues read, and each is under "M
 
 Apple M4 Pro, Apple clang 21.0.0, CMake 4.4.5, LLVM 23.1.4, tree `relwithdebinfo-macos-arm64`; `ubuntu-dev` (aarch64,
 GCC 13.3.0, LLVM 23.1.6); and GCC 15.2.0, CI's compiler on Linux, in a throwaway `ubuntu:26.04` container. At
-`ff19003` the Mac configures and builds with no warning, `ctest` passes 91 of 91, and `bench_hot_path --invariants` is
+`bc17b65` the Mac configures and builds with no warning, `ctest` passes 91 of 91, and `bench_hot_path --invariants` is
 the committed file's. The 31 suites of `tests/` hold 751 tests.
 
 Each prototype is a copy of the checkout with edited headers. Every suite of `tests/` was compiled against it by hand,
@@ -627,7 +627,7 @@ suites that use it built and run under GCC 15.2 in a throwaway container; `bench
 committed file on all three; then the leak audit and a push. CI is read in passing and not waited for.
 
 **The cycle's cost** is held three ways at each step that changes a header a cycle runs: the size of every node
-class against the table of `ff19003`; the benchmark's machine code, function by function, against the build before
+class against the table of `bc17b65`; the benchmark's machine code, function by function, against the build before
 the step; and, where a function on a cycle's path changed, the benchmark's rows at the 16 alignments, each row once
 and in rotation, against a control that is a second build of the same headers. **A reduction's cost** is held by a
 probe of the calls a one-root reduction had at v1.3.1 (`bind()`, a call, `gradient()`, on the Black–Scholes call),
@@ -971,15 +971,15 @@ defaults. D15 was put to you before the tag, with the figures under Step 7 below
 
 | Step | Status | Commit |
 |---|---|---|
-| 1 — The plan | Done | `489c895`, and `df84034` for the approval; each issue names the plan in a comment |
-| 2 — flywheel-dag#11: a tape through the stateful nodes | Done | `ae5ce40` |
-| 3 — flywheel-dag#13: a tape that is kept | Done | `3bd9102` |
-| 4 — flywheel-dag#75: several roots | Done | `97ab83e` |
-| 5 — flywheel-dag#76: a condition an argument moves | Done | `10aebe7` |
-| 6 — flywheel-dag#11: a reduction through the stateful nodes | Done | `d6cac06` |
-| 7 — flywheel-dag#74: `ReductionNode` | Done | `b79cad8`, and `1f31326` for D15 |
-| 8 — Example and docs | Done | `c3daa51` |
-| 9 — Release v1.4.0, and close out | Done | `8d6db44`, tagged `v1.4.0`, and the commit that adds this section |
+| 1 — The plan | Done | `f408b51`, and `c1487fd` for the approval; each issue names the plan in a comment |
+| 2 — flywheel-dag#11: a tape through the stateful nodes | Done | `a0e0880` |
+| 3 — flywheel-dag#13: a tape that is kept | Done | `813c4ac` |
+| 4 — flywheel-dag#75: several roots | Done | `0af438b` |
+| 5 — flywheel-dag#76: a condition an argument moves | Done | `1c30862` |
+| 6 — flywheel-dag#11: a reduction through the stateful nodes | Done | `c1af575` |
+| 7 — flywheel-dag#74: `ReductionNode` | Done | `e6d2072`, and `b443a6c` for D15 |
+| 8 — Example and docs | Done | `786e70b` |
+| 9 — Release v1.4.0, and close out | Done | `85ac7d0`, tagged `v1.4.0`, and the commit that adds this section |
 
 What each step's "done when" found, on the files as committed. Apple M4 Pro, Apple clang 21.0.0, CMake 4.4.5 and LLVM
 23.1.4 on the Mac; GCC 13.3.0, CMake 4.4.5 and LLVM 23.1.6 in `ubuntu-dev`; GCC 15.2.0 in a throwaway `ubuntu:26.04`.
@@ -992,11 +992,11 @@ reduction is v1.3.1's: 8 alignments, 8 rounds.
 - **Step 2.** Red: `test_aad_timeseries` did not compile, and `AadReverse.APassDoesNotAdvanceAStatefulNode` threw
   "x reaches root root through ewma, which has no partials". `ANodeThatIsNotANodeBaseIsAskedThroughTheMixin` passed
   at the old headers: it holds the new split. The checkpoint passed at 92 tests, 138 with the gate. Ten hand-made
-  changes. Every class is the size it was at `ff19003`. The benchmark's machine code against `ff19003`'s headers: of
+  changes. Every class is the size it was at `bc17b65`. The benchmark's machine code against `bc17b65`'s headers: of
   909 functions, 842 are the same, `Engine::cycle()`, `NodeBase::propagate()`, the four `equal()`, the six
   `flush()`, the four `emitImpl()` and 20 of the 22 `eval()` among them; 63 of the 67 that differ differ in one
   immediate, and the other four are the `eval()` of `EWMANode` and of `DeltaNode<double>`, one store longer each, and
-  their constructors. The sweep against a second build of `ff19003`'s headers: each row once, `chain` +0.01% (slower
+  their constructors. The sweep against a second build of `bc17b65`'s headers: each row once, `chain` +0.01% (slower
   at 9 of 16) and `ops-moving` +0.30% (9 of 16), where the control read +0.01% and +0.17%; in rotation, `chain`
   +0.79% (12 of 16) and `ops-moving` −0.19%, where the control read −0.13% on `chain`.
   - Departures: each `static_assert` says `sizeof == sizeof(double) + alignof(state)`, not "two doubles", so that an
@@ -1028,7 +1028,7 @@ reduction is v1.3.1's: 8 alignments, 8 rounds.
   - Departures: the comments on `ReduceReads::decides()`, `ConditionNode` and its step are written for the rule; the
     README's sentence on a moved condition was made true here, ahead of Step 8.
 - **Step 6.** Red: the 17 tests failed at Step 5's headers. The checkpoint passed at 96, 146 with the gate. Nine
-  hand-made changes. Every node class is the size it was at `ff19003`. The benchmark's machine code against Step 5's
+  hand-made changes. Every node class is the size it was at `bc17b65`. The benchmark's machine code against Step 5's
   headers: of 1,027 functions, 1,019 are the same, every `eval()`, every function of `ZScoreNode` and
   `Engine::cycle()` among them, and no row holds an `OutlierGateNode`, so `chain` was not swept. The probe:
   `gradient()` +2.7% and +0.8%, `bind()` +1.1% and +1.1%.
@@ -1044,7 +1044,7 @@ reduction is v1.3.1's: 8 alignments, 8 rounds.
     each root clean where it reads it, as v1.3.1's `bind()` did, it read +0.1% over vol (100.9 to 103.7 ns against
     100.2 to 103.2) and +1.7% over five, at 1,346 instructions; a `bind()` and six gradients −0.5%. `gradient()`'s
     code is the same in the three builds, and read +0.2% to +2.6% between them: that is what layout gives it.
-  - The second build is `1f31326`, a commit of its own, its `bind()` the same instructions. Two tests check that a
+  - The second build is `b443a6c`, a commit of its own, its `bind()` the same instructions. Two tests check that a
     refused bind lets go of its point, and pass at the headers before it. Six hand-made changes: `rebind()` checks
     one root, or several; `bind()` skips the check of one root, or of several; a refused bind keeps its point, for one
     root or for several. Its checkpoint passed at 98, 150 with the gate, on the Mac and in `ubuntu-dev`, and the 37
@@ -1078,16 +1078,16 @@ reduction is v1.3.1's: 8 alignments, 8 rounds.
   966 functions both hold, 880 are the same and 63 differ in one immediate, and `Engine::cycle()` and every `eval()`
   of the seven older rows but `EWMANode`'s and `DeltaNode<double>`'s, one store longer each, are among the 880. The
   release page is up, and `v1.4.0` is the latest release.
-- **CI.** Every run on this plan's commits finished, and none was cancelled by a push. `CI` passed on `ae5ce40`
-  (43715169832), `3bd9102` (43717774866), `97ab83e` (43723178687), `10aebe7` (43724534651), `d6cac06`
-  (43725892077), `b79cad8` (43726683237), `c3daa51` (43730732156), `1f31326` (43731399874) and the release commit
+- **CI.** Every run on this plan's commits finished, and none was cancelled by a push. `CI` passed on `a0e0880`
+  (43715169832), `813c4ac` (43717774866), `0af438b` (43723178687), `1c30862` (43724534651), `c1af575`
+  (43725892077), `e6d2072` (43726683237), `786e70b` (43730732156), `b443a6c` (43731399874) and the release commit
   (43735357847), and `clang-tidy` on each of them (43715169833, 43717774862, 43723178612, 43724534589, 43725892114,
   43726683304, 43730732122, 43731399916 and 43735357821). The nightly `Sanitizers` run before them, 43707700589 on
-  `ff19003`, passed; the first on these commits is the next night's.
+  `bc17b65`, passed; the first on these commits is the next night's.
 
 Where the work differs from the plan:
 
-- **`1f31326`**, which is not a step: Step 7's code, made again so that `bind()` costs what it did (above).
+- **`b443a6c`**, which is not a step: Step 7's code, made again so that `bind()` costs what it did (above).
 - **Steps 4 to 7 were staged** each in a scratch copy, from the prototypes and test first, and verified there with
   the same checks before they were applied to the checkout.
 - **The six tests of Step 3** in the two sensitivity-node suites, where a note said seven.
