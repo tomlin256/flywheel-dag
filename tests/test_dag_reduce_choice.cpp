@@ -17,7 +17,7 @@
 #include "reduce_test_nodes.hpp"
 #include "test_nodes.hpp"
 #include "flywheel/dag.hpp"
-#include "flywheel/dag_aad.hpp"
+#include "flywheel/dag_aad_tape.hpp"
 #include "flywheel/dag_ops.hpp"
 #include "flywheel/dag_reduce.hpp"
 #include <array>

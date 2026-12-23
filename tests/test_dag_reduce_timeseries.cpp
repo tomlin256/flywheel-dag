@@ -20,7 +20,7 @@
 #include "allocation_counter.hpp"
 #include "reduce_test_nodes.hpp"
 #include "flywheel/dag.hpp"
-#include "flywheel/dag_aad.hpp"
+#include "flywheel/dag_aad_tape.hpp"
 #include "flywheel/dag_async.hpp"
 #include "flywheel/dag_engine.hpp"
 #include "flywheel/dag_ops.hpp"

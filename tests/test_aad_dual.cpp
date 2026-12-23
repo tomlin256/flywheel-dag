@@ -11,9 +11,10 @@
 // call.
 
 #include <gtest/gtest.h>
-#include "flywheel/dag_aad.hpp"
+#include "flywheel/dag_aad_tape.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <numbers>
 #include <string>
@@ -21,7 +22,19 @@
 
 using dag::aad::Dual;
 
+// Declared here so that the test below can ask whether the header defined them.
+namespace dag::ts { class RollingStats; }
+namespace dag::aad { class TemporalTangentNode; }
+
 namespace {
+
+template<typename T>
+concept Defined = requires { sizeof(T); };
+
+// This unit includes dag_aad_tape.hpp alone. A compiler emits every time-series node and state store a unit's headers define, used or
+// not, and they cost several times what the tape does.
+static_assert(!Defined<dag::ts::RollingStats>, "dag_aad_tape.hpp must not include dag_timeseries.hpp");
+static_assert(!Defined<dag::aad::TemporalTangentNode>, "dag_aad_tape.hpp must not include dag_aad_temporal.hpp");
 
 // M_PI is POSIX, not standard C++; std::numbers::pi is.
 constexpr double kPi = std::numbers::pi;

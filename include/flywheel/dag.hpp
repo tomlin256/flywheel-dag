@@ -460,7 +460,7 @@ public:
 //
 // It also carries the two hooks a dag::Reduction asks a node through,
 // reduceStep() and reduceReads() (the reduction contract is the block above),
-// and partials(), which a tape asks (dag_aad.hpp).
+// and partials(), which a tape asks (dag_aad_tape.hpp).
 // ─────────────────────────────────────────────────────────────────────────────
 class NodeBase : public INode {
 public:

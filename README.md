@@ -147,10 +147,10 @@ cmake --build --preset relwithdebinfo-macos-arm64
 
 ### Derivatives
 
-`dag_aad.hpp` takes derivatives over the graph, at the values it holds, in either direction:
+`dag_aad_tape.hpp` takes derivatives over the graph, at the values it holds, in either direction:
 
 ```cpp
-#include <flywheel/dag_aad.hpp>
+#include <flywheel/dag_aad_tape.hpp>
 #include <flywheel/dag_ops.hpp>
 
 using namespace dag;
@@ -181,7 +181,7 @@ aad::tangents({f}, {{x, 1.0}});     // forward, one sweep: {eʸ}, the derivative
 - The other `dag::ts` nodes give the derivative of their last update with respect to the sample it
   took, the state it started from held fixed: an EWMA's is its α. That is the latest sample's
   share, and does not count what earlier samples put into the state.
-- `aad::TemporalTangentNode` is the distinct API for forward sensitivities through successive
+- `aad::TemporalTangentNode` (`dag_aad_temporal.hpp`) is the distinct API for forward sensitivities through successive
   samples. It tracks EWMANode, RollingStats, RollingSumNode, EWMATickRateNode, DeltaNode<double>,
   DelayNode<double>, ZScoreNode, OutlierGateNode and RateLimiterNode<double>, plus ordinary
   differentiable ops in the same chain. An opaque `ComputeNode` contribution raises
@@ -344,7 +344,9 @@ include of a unit, so none needs another to come first (`test_headers_alone`).
 | `dag_compute_module.hpp` | `dag::async` | `IComputeModule` — self-contained subgraphs |
 | `dag_timeseries.hpp` | `dag::ts` | `RollingStats`, `RollingSumNode`, `RollingMinMaxNode`, `EWMANode`, `EWMATickRateNode`, `DeltaNode`, `DelayNode`, `makeTimeDelayNode`, `ThresholdNode`, `ZScoreNode`, `OutlierGateNode`, `RateLimiterNode`, `DebounceCountNode`, `LatchedDebounceNode`, `WindowNode` |
 | `dag_ops.hpp` | `dag::ops` | `SumNode`, `ProductNode`, `DiffNode`, `DivideNode`, `NegateNode`, `ExpNode`, `LnNode`, `PowerNode`, `SqrtNode`, `SinNode`, `CosNode`, `TanNode`, `AsinNode`, `AcosNode`, `AtanNode`, `Atan2Node`, `Derivative` |
-| `dag_aad.hpp` | `dag::aad` | `Tape`, `adjoints`, `tangents`, `DifferentiableNode`, `Dual`, `GradientNode`, `TangentNode`, `TemporalTangentNode` |
+| `dag_aad_tape.hpp` | `dag::aad` | `Tape`, `adjoints`, `tangents`, `DifferentiableNode`, `Dual`, `GradientNode`, `TangentNode` |
+| `dag_aad_temporal.hpp` | `dag::aad` | `TemporalTangentNode`; includes `dag_timeseries.hpp` |
+| `dag_aad.hpp` | `dag::aad` | Both of the above. A unit that needs no `TemporalTangentNode` compiles much faster with `dag_aad_tape.hpp` |
 | `dag_reduce.hpp` | `dag` | `reduce`, `Reduction`, `ReductionNode` — a subgraph as a function, with a gradient or a Jacobian, and a node that solves on it |
 | `dag_state_store.hpp` | `dag` | `IStatefulNode`, `IStateStore`, `InMemoryStateStore`, `JsonFileStateStore` |
 | `dag_memoize.hpp` | `dag` | `MemoizedComputeNode` |

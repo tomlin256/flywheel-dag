@@ -19,7 +19,7 @@
 // which matches that line.
 
 #include <flywheel/dag.hpp>
-#include <flywheel/dag_aad.hpp>
+#include <flywheel/dag_aad_tape.hpp>
 #include <flywheel/dag_ops.hpp>
 
 #include <algorithm>

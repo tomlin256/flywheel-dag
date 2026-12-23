@@ -1,6 +1,6 @@
 # Engine rules — for code that builds nodes and drives an engine
 
-The contract is written beside the code, in the comment blocks of the headers (`dag.hpp`, `dag_async.hpp`, `dag_engine.hpp`, `dag_state_store.hpp`, `dag_ops.hpp`, `dag_timeseries.hpp`, `dag_aad.hpp`, `dag_reduce.hpp`): read the block before editing the code under it. This file holds only what the code cannot say in one place.
+The contract is written beside the code, in the comment blocks of the headers (`dag.hpp`, `dag_async.hpp`, `dag_engine.hpp`, `dag_state_store.hpp`, `dag_ops.hpp`, `dag_timeseries.hpp`, `dag_aad_tape.hpp`, `dag_aad_temporal.hpp`, `dag_reduce.hpp`): read the block before editing the code under it. This file holds only what the code cannot say in one place.
 
 ## Writing nodes
 

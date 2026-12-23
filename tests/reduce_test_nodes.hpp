@@ -12,7 +12,7 @@
 // Black–Scholes call they share, and two helpers for the messages they read.
 
 #include "flywheel/dag.hpp"
-#include "flywheel/dag_aad.hpp"
+#include "flywheel/dag_aad_tape.hpp"
 #include "flywheel/dag_ops.hpp"
 #include "flywheel/dag_reduce.hpp"
 #include <cmath>

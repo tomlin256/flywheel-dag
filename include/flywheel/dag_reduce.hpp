@@ -162,7 +162,7 @@
 // ───────────────
 // gradient() and jacobian() run the call, ask the steps for their local
 // partials at the values the call left (IReduceStep::partials()), and sweep
-// them. The partials are the ones a tape uses (dag_aad.hpp), at values a tape
+// them. The partials are the ones a tape uses (dag_aad_tape.hpp), at values a tape
 // cannot reach: an op's from ops::Derivative<Op>, a DifferentiableNode's from
 // one run of its functor on duals, and 1 for the branch a ConditionNode
 // selects.

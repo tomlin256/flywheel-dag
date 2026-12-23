@@ -68,7 +68,7 @@
 // A node that takes a double and gives one says how its value moves with the
 // sample it took (NodeBase::partials()): the derivative of its last update
 // with respect to that sample, with the state the update started from held
-// fixed. So a tape (dag_aad.hpp) differentiates through the node at the state
+// fixed. So a tape (dag_aad_tape.hpp) differentiates through the node at the state
 // it holds, and an EWMA's partial is its α. That answers "had the latest
 // sample been higher, how much would the value move?". It does not count what
 // an input's earlier samples put into the state, so for an input that fed

@@ -7,7 +7,7 @@ Header-only C++23 reactive DAG engine, all in `include/flywheel/` (README.md has
 **Keeping this file short.** A plan's docs step updates the comment at the declaration it changes. Add a line to this file or to `docs/engine_rules.md` only for an invariant, a trap or a contract the code cannot carry; never a mechanism, a count or an issue narrative. `test_claude_md_budget` holds both files, and any `CLAUDE.md`, to a size (the budgets are in `tests/CMakeLists.txt`).
 
 - No `.cpp` in the engine. Template bodies live in the paired `.inl`, which its `.hpp` includes last. Include the `.hpp`, never the `.inl`. A non-template function in a header is `inline`.
-- Ops and AAD: the rules are in the comments at the top of `dag_aad.hpp`, in `dag_ops.hpp` (each op alias stays its own concrete type; they are unguarded, so IEEE inf and NaN propagate) and over the partials in `dag_ops.inl`. Do not "simplify" the cancellation-free partials (divide, asin/acos, atan2). Check a change to a partial locally with `-DCMAKE_CXX_FLAGS=-ffp-contract=off`: Apple Clang on arm64 fuses `1 − a·a`, which hides a regression that CI's Linux leg catches.
+- Ops and AAD: the rules are in the comments at the top of `dag_aad_tape.hpp`, in `dag_ops.hpp` (each op alias stays its own concrete type; they are unguarded, so IEEE inf and NaN propagate) and over the partials in `dag_ops.inl`. Do not "simplify" the cancellation-free partials (divide, asin/acos, atan2). Check a change to a partial locally with `-DCMAKE_CXX_FLAGS=-ffp-contract=off`: Apple Clang on arm64 fuses `1 − a·a`, which hides a regression that CI's Linux leg catches.
 - Releasing: `docs/releasing.md`.
 
 ## Build and test
