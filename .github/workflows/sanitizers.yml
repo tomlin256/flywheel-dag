@@ -60,8 +60,9 @@ jobs:
         # The kinds to run: asan alone, tsan alone, or both, which is also what a run with no input gets.
         kind: ${{ fromJSON(inputs.which == 'asan' && '["asan"]' || inputs.which == 'tsan' && '["tsan"]' || '["asan","tsan"]') }}
     runs-on: ubuntu-latest
-    # About twice what a cold run takes; the bound is for a hung test, which otherwise runs until GitHub's six-hour cap.
-    timeout-minutes: 15
+    # About twice what a cold run takes, 11 to 14 minutes by the speed of the runner; the bound is for a hung test, which otherwise
+    # runs until GitHub's six-hour cap.
+    timeout-minutes: 25
     env:
       # The preset names the tree, build/<preset>, the build type and the mode; the same commands build it on a laptop
       # (CMakePresets.json). The guard in CMakeLists.txt stops a runner of another architecture at Configure.

@@ -1,6 +1,6 @@
 # A tape header that does not compile the time-series nodes
 
-**Status: in progress.** Closes [flywheel-dag#136](https://github.com/tomlin256/flywheel-dag/issues/136).
+**Status: Done (2026-12-23).** Closes [flywheel-dag#136](https://github.com/tomlin256/flywheel-dag/issues/136).
 
 ## Problem
 
@@ -38,3 +38,21 @@ Done when the build and tests pass locally and a dispatched Sanitizers run is gr
 - A consumer that includes `dag_aad.hpp` keeps paying until it moves to `dag_aad_tape.hpp`; the header says so.
 - `dag_aad.hpp` cannot drop `TemporalTangentNode`: v1.6.0 shipped it there.
 - New headers need no install or test registration: both glob.
+
+## Outcome
+
+Steps 1 to 3 are e01ad85. The Mac build and all 153 tests passed, the clang-tidy and include-cleaner ones included. On GCC 15.2 in asan
+mode `test_aad_dual.cpp` went back to 5.8 CPU seconds, and `test_aad_node.cpp` went from 30.3 to 11.1.
+
+The dispatched run [51203824886](https://github.com/tomlin256/flywheel-dag/actions/runs/51203824886) is green in both modes, with every
+test run. Runners differ in speed, so the last column divides the Build step by the time of the 60 tests that all four runs finished:
+
+| asan job | Commit | Job | Build | The 60 tests | Build / tests |
+|---|---|---|---|---|---|
+| 50470464886 | 0e88b6b | 10:41 | 509 s | 105 s | 4.8 |
+| 50608027849 | 808ce8e | cancelled at 15 min | 765 s | 128 s | 6.0 |
+| 50784285504 | 808ce8e | cancelled at 15 min | 741 s | 139 s | 5.3 |
+| 51203824886 | e01ad85 | 13:33 | 631 s | 150 s | 4.2 |
+
+So the added cost is gone, and what is left is the runner: this one was the slowest of the four, and it came within 90 s of the limit.
+Step 4 therefore sets the limit to 25 minutes, twice a cold run as the workflow says it is. A hung test still fails by name at 120 s.
