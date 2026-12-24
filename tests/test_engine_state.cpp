@@ -24,6 +24,7 @@
 #include <barrier>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -228,6 +229,42 @@ TEST(EngineStateTests, ARestoredNodeTakesNoSampleAtAStepThatBringsItNone) {
     fresh.push(10.);
     EXPECT_EQ(fresh.sum->filled(), 4U);
     EXPECT_EQ(fresh.delivered, (std::vector<double>{6., 16.}));
+}
+
+// A Samples::Present window through an engine: a restored window delivers its
+// mean once, takes nothing at steps that bring no sample or an empty one, and
+// goes on from the restored samples at the next present one.
+TEST(EngineStateTests, ARestoredPresentWindowTakesNoSampleFromAnEmptyDelivery) {
+    using Sample = std::optional<double>;
+    struct PresentGraph {
+        Engine engine;
+        std::shared_ptr<AsyncInput<Sample>> input = AsyncInput<Sample>::make("x", std::nullopt);
+        RollingStatsPtr stats = RollingStats::make("stats", input, 8, nullptr, Samples::Present);
+        std::vector<double> delivered;
+        explicit PresentGraph(const std::shared_ptr<IStateStore>& store) {
+            engine.addSource(input);
+            engine.addOutput<double>(stats, [this](double v) { delivered.push_back(v); });
+            engine.setStateStore(store);
+        }
+        void push(const Sample& x) { input->post(x); engine.step(); }
+    };
+
+    auto store = std::make_shared<InMemoryStateStore>();
+    PresentGraph original(store);
+    for (const Sample& x : {Sample{}, Sample{1.}, Sample{}, Sample{3.}}) original.push(x);
+    EXPECT_EQ(original.delivered, (std::vector<double>{0., 1., 2.}));
+    original.engine.saveState();
+
+    PresentGraph fresh(store);
+    ASSERT_TRUE(fresh.engine.restoreState());
+    fresh.engine.step();
+    fresh.push(std::nullopt);
+    fresh.push(std::nullopt);
+    EXPECT_EQ(fresh.stats->filled(), 2U);
+    EXPECT_EQ(fresh.delivered, (std::vector<double>{2.}));
+    fresh.push(8.);
+    EXPECT_EQ(fresh.stats->filled(), 3U);
+    EXPECT_EQ(fresh.delivered, (std::vector<double>{2., 4.}));
 }
 
 TEST(EngineStateTests, AGraphGivenAnEarlierSnapshotDeliversItsValueAtTheNextStep) {

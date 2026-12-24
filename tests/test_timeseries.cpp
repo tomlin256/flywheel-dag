@@ -1981,6 +1981,143 @@ TEST(PresentSamples, TheStatusFollowsThePresentSamples) {
     EXPECT_TRUE(statusNow().full());
 }
 
+// ── State ───────────────────────────────────────────────────────────────────
+
+namespace {
+
+RollingStatsPtr presentWindow(const NodePtr& in, std::size_t window) {
+    return RollingStats::make("stats", in, window, nullptr, Samples::Present);
+}
+
+void feedPresent(const std::shared_ptr<Input<Sample>>& in, const RollingStatsPtr& stats,
+                 const std::vector<Sample>& samples, EvalContext& ctx) {
+    for (const Sample& x : samples) {
+        in->set(x);
+        stats->eval(ctx);
+    }
+}
+
+void expectSameStats(const RollingStatsPtr& a, const RollingStatsPtr& b) {
+    EXPECT_EQ(a->mean(),       b->mean());
+    EXPECT_EQ(a->variance(),   b->variance());
+    EXPECT_EQ(a->prevMean(),   b->prevMean());
+    EXPECT_EQ(a->prevStddev(), b->prevStddev());
+    EXPECT_EQ(a->count(),      b->count());
+}
+
+}  // namespace
+
+// A window saved between samples and empties, and restored into a new node,
+// goes on as the one that was never saved does: the same stats, to the bit, at
+// every later step, across the eviction and the flip.
+TEST(PresentSamples, ARestoredWindowContinuesAsTheOneNeverSaved) {
+    constexpr std::size_t kWindow = 4;
+    const std::vector<Sample> before{std::nullopt, 0.25, std::nullopt, 0.5, 0.125, std::nullopt};
+    const std::vector<Sample> after{std::nullopt, 2.0, 0.75, std::nullopt, 1.5, 3.0, 0.0625};
+    EvalContext ctx;
+
+    auto in    = alwaysChangedInput<Sample>(std::nullopt);
+    auto saved = presentWindow(in, kWindow);
+    feedPresent(in, saved, before, ctx);
+    InMemoryStateStore store;
+    store.save({saved});
+
+    auto freshIn  = alwaysChangedInput<Sample>(std::nullopt);
+    auto restored = presentWindow(freshIn, kWindow);
+    ASSERT_TRUE(store.restore({restored}));
+    expectSameStats(restored, saved);
+
+    for (std::size_t i = 0; i < after.size(); ++i) {
+        SCOPED_TRACE(i);
+        feedPresent(in, saved, {after[i]}, ctx);
+        feedPresent(freshIn, restored, {after[i]}, ctx);
+        expectSameStats(restored, saved);
+        const ValuePtr a = saved->eval(ctx);
+        const ValuePtr b = restored->eval(ctx);
+        EXPECT_EQ(get_value<double>(b), get_value<double>(a));
+    }
+}
+
+// A snapshot does not say which form saved it: the samples in a window are
+// samples. One saved by an Every window restores into a Present one, and the
+// reverse.
+TEST(PresentSamples, ASnapshotOfEitherFormRestoresIntoTheOther) {
+    EvalContext ctx;
+    InMemoryStateStore fromEvery;
+    {
+        auto in    = alwaysChangedInput(0.0);
+        auto every = RollingStats::make("stats", in, 4);
+        for (const double x : {1.0, 2.0, 3.0}) pushSample(in, every, x, ctx);
+        fromEvery.save({every});
+    }
+    auto optIn   = alwaysChangedInput<Sample>(std::nullopt);
+    auto present = presentWindow(optIn, 4);
+    ASSERT_TRUE(fromEvery.restore({present}));
+    feedPresent(optIn, present, {std::nullopt}, ctx);
+    EXPECT_EQ(present->count(), 3u);
+    EXPECT_EQ(present->mean(), 2.0);
+    feedPresent(optIn, present, {6.0}, ctx);
+    EXPECT_EQ(present->count(), 4u);
+    EXPECT_EQ(present->mean(), 3.0);
+
+    InMemoryStateStore fromPresent;
+    fromPresent.save({present});
+    auto in    = alwaysChangedInput(0.0);
+    auto every = RollingStats::make("stats", in, 4);
+    ASSERT_TRUE(fromPresent.restore({every}));
+    pushSample(in, every, 9.0, ctx);   // evicts the 1
+    EXPECT_EQ(every->count(), 4u);
+    EXPECT_EQ(every->mean(), 5.0);     // 2, 3, 6, 9
+}
+
+// A restored window whose first evaluations find no sample goes on holding the
+// restored mean and count, and publishes that mean.
+TEST(PresentSamples, ARestoredWindowThatFindsNoSampleHoldsItsRestoredStats) {
+    EvalContext ctx;
+    auto in    = alwaysChangedInput<Sample>(std::nullopt);
+    auto saved = presentWindow(in, 4);
+    feedPresent(in, saved, {3.0, std::nullopt, 5.0}, ctx);
+    InMemoryStateStore store;
+    store.save({saved});
+
+    auto freshIn  = alwaysChangedInput<Sample>(std::nullopt);
+    auto restored = presentWindow(freshIn, 4);
+    ASSERT_TRUE(store.restore({restored}));
+    for (int i = 0; i < 3; ++i) {
+        freshIn->set(std::nullopt);
+        const ValuePtr value = restored->eval(ctx);
+        ASSERT_TRUE(value);
+        EXPECT_EQ(get_value<double>(value), 4.0);
+        EXPECT_EQ(restored->count(), 2u);
+    }
+    feedPresent(freshIn, restored, {10.0}, ctx);
+    EXPECT_EQ(restored->count(), 3u);
+    EXPECT_EQ(restored->mean(), 6.0);
+}
+
+// A window saved before any sample restores as a new one: 0.0 over an empty
+// evaluation, and its first present sample is its first.
+TEST(PresentSamples, AWindowRestoredEmptyIsANewWindow) {
+    EvalContext ctx;
+    auto in    = alwaysChangedInput<Sample>(std::nullopt);
+    auto saved = presentWindow(in, 4);
+    feedPresent(in, saved, {std::nullopt, std::nullopt}, ctx);
+    InMemoryStateStore store;
+    store.save({saved});
+
+    auto freshIn  = alwaysChangedInput<Sample>(std::nullopt);
+    auto restored = presentWindow(freshIn, 4);
+    ASSERT_TRUE(store.restore({restored}));
+    freshIn->set(std::nullopt);
+    const ValuePtr empty = restored->eval(ctx);
+    ASSERT_TRUE(empty);
+    EXPECT_EQ(get_value<double>(empty), 0.0);
+    EXPECT_EQ(restored->count(), 0u);
+    feedPresent(freshIn, restored, {7.0}, ctx);
+    EXPECT_EQ(restored->count(), 1u);
+    EXPECT_EQ(restored->mean(), 7.0);
+}
+
 TEST(PresentSamples, AnEveryWindowReadsADoubleAsBefore) {
     auto in    = alwaysChangedInput(0.0);
     auto stats = RollingStats::make("stats", in, 4);
