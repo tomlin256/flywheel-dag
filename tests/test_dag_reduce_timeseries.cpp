@@ -34,6 +34,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -575,6 +576,32 @@ TEST(ReductionTimeseries, ANodeThatGivesNoStepIsABarrier) {
     EXPECT_TRUE(mentions(whyDelta, "arg.x reaches root root.differenced through node.delta"))
         << whyDelta;
     EXPECT_TRUE(mentions(whyDelta, "is a time-series node that gives no step")) << whyDelta;
+}
+
+// A Samples::Present window takes a std::optional<double>, not a double, so it
+// gives no step, and is a barrier with the argument above it. The window built
+// Samples::Every over the same argument gives one.
+TEST(ReductionTimeseries, APresentWindowGivesNoStep) {
+    auto x = Input<double>::make("arg.x", 2.0, std::make_shared<AlwaysChangedPolicy>());
+    auto lift = ComputeNode<std::optional<double>, double>::make(
+        "node.lift", {x}, [](const double& v) { return std::optional<double>{v}; },
+        InvalidationMode::Lazy);
+    auto present = ts::RollingStats::make("node.present", lift, 4, nullptr, ts::Samples::Present);
+    auto root    = ops::NegateNode<>::make("root.present", present);
+    EvalContext ctx;
+    x->set(2.0);
+    root->eval(ctx);
+    x->set(3.0);
+    root->eval(ctx);
+    EXPECT_EQ(present->reduceStep(), nullptr);
+    Reduction f(root, {x});
+    const std::string why = messageOf<std::domain_error>([&] { f.bind(); });
+    EXPECT_TRUE(mentions(why, "arg.x reaches root root.present through node.present")) << why;
+    EXPECT_TRUE(mentions(why, "is a time-series node that gives no step")) << why;
+
+    auto every = ts::RollingStats::make("node.every", x, 4);
+    every->eval(ctx);
+    EXPECT_NE(every->reduceStep(), nullptr);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

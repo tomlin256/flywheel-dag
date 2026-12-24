@@ -12,6 +12,9 @@
 
 #include <gtest/gtest.h>
 
+#include <optional>
+#include <stdexcept>
+
 using namespace dag;
 
 namespace {
@@ -60,6 +63,31 @@ TEST(AadTemporalTangent, TracksRollingMeanAndWindowedSum) {
     auto third = get_value<std::vector<double>>(temporal->eval(ctx));
     EXPECT_DOUBLE_EQ(third[0], 1.0);
     EXPECT_DOUBLE_EQ(third[1], 2.0);
+}
+
+// A Samples::Present window takes a std::optional<double> and gives no
+// partials. A direction that reaches it stops there; one that does not passes
+// it by, and its input is never read as a double.
+TEST(AadTemporalTangent, APresentWindowIsABarrierToADirectionThatReachesIt) {
+    auto x    = Input<double>::make("x", 1.0);
+    auto some = ComputeNode<std::optional<double>, double>::make(
+        "some", {x}, [](const double& v) { return std::optional<double>{v}; });
+    auto present = ts::RollingStats::make("present", some, 3, nullptr, ts::Samples::Present);
+    auto reached = aad::TemporalTangentNode::make("reached", {present}, {{x, 1.0}});
+    EvalContext ctx;
+    EXPECT_THROW(reached->eval(ctx), std::domain_error);
+
+    auto y       = Input<double>::make("y", 1.0);
+    auto apart   = Input<std::optional<double>>::make("apart", std::optional<double>{2.0});
+    auto window  = ts::RollingStats::make("window", apart, 3, nullptr, ts::Samples::Present);
+    auto ewma    = ts::EWMANode::make("ewma", y, 0.5);
+    auto root    = ops::SumNode<>::make("root", {window, ewma});
+    auto passing = aad::TemporalTangentNode::make("passing", {root}, {{y, 1.0}});
+    EXPECT_DOUBLE_EQ(tangent(passing, ctx), 1.0);
+    apart->set(std::nullopt);
+    y->set(3.0);
+    EXPECT_DOUBLE_EQ(tangent(passing, ctx), 1.0);   // 0.5·1 + 0.5·1: the EWMA's own
+    EXPECT_EQ(window->count(), 1u);
 }
 
 TEST(AadTemporalTangent, TracksDeltaDelayAndTickRate) {

@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -206,6 +207,43 @@ TEST(AadTimeseries, ANodeThatHoldsNoDoubleGivesNone) {
     EXPECT_FALSE(ts::DebounceCountNode::make("debounce", b, 2)->partials(ctx, out));
     EXPECT_FALSE(ts::LatchedDebounceNode::make("latched", b, 2)->partials(ctx, out));
     EXPECT_TRUE(out.entries().empty());
+}
+
+// A Samples::Present window takes a std::optional<double>, not a double: no
+// partials, before a sample, after one and after an evaluation that found none.
+// The same window built Samples::Every gives 1/count.
+TEST(AadTimeseries, APresentWindowGivesNone) {
+    auto in = Input<std::optional<double>>::make(
+        "in", std::nullopt, std::make_shared<AlwaysChangedPolicy>());
+    auto present = ts::RollingStats::make("present", in, 4, nullptr, ts::Samples::Present);
+    EvalContext ctx;
+    aad::Partials out;
+    for (const std::optional<double>& sample :
+         {std::optional<double>{}, std::optional<double>{2.0}, std::optional<double>{}}) {
+        in->set(sample);
+        present->eval(ctx);
+        EXPECT_FALSE(present->partials(ctx, out));
+    }
+    EXPECT_TRUE(out.entries().empty());
+
+    auto x     = Input<double>::make("x", 2.0);
+    auto every = ts::RollingStats::make("every", x, 4);
+    every->eval(ctx);
+    ASSERT_TRUE(every->partials(ctx, out));
+    ASSERT_EQ(out.entries().size(), 1u);
+    EXPECT_EQ(out.entries().front().d, 1.0);
+}
+
+// On a tape the window is where a pass stops.
+TEST(AadTimeseries, APresentWindowIsABarrierOnATape) {
+    auto x    = Input<double>::make("x", 1.0);
+    auto lift = ComputeNode<std::optional<double>, double>::make(
+        "lift", {x}, [](const double& v) { return std::optional<double>{v}; });
+    auto present = ts::RollingStats::make("present", lift, 4, nullptr, ts::Samples::Present);
+    auto root    = ops::SumNode<>::make("root", {present, x});
+    EvalContext ctx;
+    root->eval(ctx);
+    EXPECT_THROW(aad::adjoints(root, {x}), std::domain_error);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
