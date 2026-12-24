@@ -114,6 +114,12 @@ template<typename T>
 std::shared_ptr<AsyncQueue<T>> AsyncQueue<T>::make(
     std::string name, std::size_t maxQueueSize)
 {
+    // post() makes room by dropping the oldest value, which a queue that may hold
+    // none does not have.
+    if (maxQueueSize == 0) {
+        throw std::invalid_argument(
+            "AsyncQueue '" + name + "': maxQueueSize must be at least 1");
+    }
     return std::shared_ptr<AsyncQueue<T>>(
         new AsyncQueue<T>(std::move(name), maxQueueSize));
 }

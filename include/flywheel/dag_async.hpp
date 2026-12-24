@@ -32,6 +32,7 @@
 #include <cstddef>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -187,7 +188,8 @@ using InputPtr = std::shared_ptr<AsyncInput<T>>;
 // flush, or [] when there were none. Downstream ComputeNodes declare their input
 // type as std::vector<T> and receive the whole batch each cycle. A queue holds at
 // most maxQueueSize values: a post to a full queue drops the oldest, which
-// droppedCount() counts.
+// droppedCount() counts. maxQueueSize must be at least 1: make() throws
+// std::invalid_argument for 0.
 //
 // An idle flush reads a flag and takes no lock
 // ────────────────────────────────────────────

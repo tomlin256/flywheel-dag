@@ -392,6 +392,31 @@ TEST(AsyncQueue, DroppedCountTracksOverflow) {
     EXPECT_EQ(q->droppedCount(), 2u);
 }
 
+TEST(AsyncQueue, AQueueSizeOfZeroIsRejected) {
+    try {
+        static_cast<void>(AsyncQueue<int>::make("rejected", /*maxQueueSize=*/0));
+        FAIL() << "AsyncQueue::make() accepted a queue size of 0";
+    } catch (const std::invalid_argument& e) {
+        EXPECT_STREQ(e.what(), "AsyncQueue 'rejected': maxQueueSize must be at least 1");
+    }
+}
+
+TEST(AsyncQueue, AQueueSizeOfOneHoldsTheLatestValue) {
+    auto q = AsyncQueue<int>::make("q", /*maxQueueSize=*/1);
+    q->post(1);
+    q->post(2);  // drops 1
+    q->post(3);  // drops 2
+    EXPECT_EQ(q->pendingCount(), 1u);
+    EXPECT_EQ(q->droppedCount(), 2u);
+    EXPECT_EQ(q->flush(), 1u);
+
+    EvalContext ctx;
+    const ValuePtr held = q->eval(ctx);
+    const auto& batch = get_value<std::vector<int>>(held);
+    ASSERT_EQ(batch.size(), 1u);
+    EXPECT_EQ(batch[0], 3);
+}
+
 TEST(AsyncQueue, WakeHookFiredOnPost) {
     std::atomic<int> hookCount{0};
     auto q = AsyncQueue<int>::make("q");
