@@ -47,7 +47,9 @@
 // ──────────────
 //  WindowNode<T>       — keeps the last N values as a std::deque<T>
 //  RollingStats        — mean + stddev of the last N values, from them alone
-//                        exposes mean(), stddev(), variance() directly
+//                        exposes mean(), stddev(), variance() directly;
+//                        with Samples::Present, of the last N values an
+//                        optional upstream held
 //  RollingSumNode      — sum of the last N values, from them alone
 //  RollingMinMaxNode   — sliding min/max via monotonic deque, O(1) amort.
 //                        output: std::pair<double,double> {min, max}
@@ -80,8 +82,9 @@
 // a first difference's first update, and a rate limiter that held its sample
 // back. A node that does not take and give
 // a double gives no partials, and is a barrier: WindowNode, RollingMinMaxNode,
-// ThresholdNode, the two debounce nodes, and the templates at any type but
-// double. makeTimeDelayNode builds an Eager ComputeNode, a barrier too.
+// ThresholdNode, the two debounce nodes, a RollingStats built with
+// Samples::Present (it takes a std::optional<double>), and the templates at any
+// type but double. makeTimeDelayNode builds an Eager ComputeNode, a barrier too.
 //
 // Reductions
 // ──────────
@@ -103,7 +106,8 @@
 // or more, a tick rate, and a z-score with no spread. Every other node gives
 // no step, and is a barrier: DeltaNode and RateLimiterNode, whose state keeps
 // nothing their last update started from,
-// WindowNode, RollingMinMaxNode, ThresholdNode and the two debounce nodes.
+// WindowNode, RollingMinMaxNode, ThresholdNode, the two debounce nodes, and a
+// RollingStats built with Samples::Present.
 
 #include "dag.hpp"
 #include "dag_ring_buffer.hpp"

@@ -184,7 +184,8 @@ aad::tangents({f}, {{x, 1.0}});     // forward, one sweep: {eʸ}, the derivative
 - `aad::TemporalTangentNode` (`dag_aad_temporal.hpp`) is the distinct API for forward sensitivities through successive
   samples. It tracks EWMANode, RollingStats, RollingSumNode, EWMATickRateNode, DeltaNode<double>,
   DelayNode<double>, ZScoreNode, OutlierGateNode and RateLimiterNode<double>, plus ordinary
-  differentiable ops in the same chain. An opaque `ComputeNode` contribution raises
+  differentiable ops in the same chain (a `RollingStats` built with `Samples::Present` is not tracked: it is opaque,
+  as a `ComputeNode` is). An opaque `ComputeNode` contribution raises
   `std::domain_error` when it reaches a root, including through retained samples;
   `ConditionNode` follows only its selected branch. Structured and discrete outputs are barriers.
   Create and evaluate it before the graph consumes its first sample, and make it the first pull of
@@ -262,7 +263,7 @@ f.bind();                                       // so read it again
   | `ComputeNode`, `InPlaceComputeNode`, `TweakableComputeNode` | When `Lazy`, which says that the functor is a pure function of its inputs |
   | `EWMANode`, `RollingStats`, `RollingSumNode`, `ZScoreNode`, `OutlierGateNode`, a `DelayNode` of no ticks | Always: the step applies the node's last update to another sample, and advances nothing |
   | A `DelayNode` of a tick or more, `EWMATickRateNode`, a `ZScoreNode` with no spread | Never, and not needed: none reads its sample, so each is a constant |
-  | Every other `dag::ts` node, an `Eager` compute node, any node that does not override `reduceStep()` | Never: a barrier |
+  | Every other `dag::ts` node, a `RollingStats` built with `Samples::Present`, an `Eager` compute node, any node that does not override `reduceStep()` | Never: a barrier |
 
   A barrier that an argument moves makes `bind()` throw `std::domain_error`, naming the argument and the node. A node
   of your own joins by overriding `NodeBase::reduceStep()`, and no node is larger for it.
@@ -342,7 +343,7 @@ include of a unit, so none needs another to come first (`test_headers_alone`).
 | `dag_async.hpp` | `dag::async` | `AsyncInput`, `AsyncQueue`, `FeedRegistry`, `TickLoop` |
 | `dag_engine.hpp` | `dag::async` | `Engine`, `CycleSeqLock` |
 | `dag_compute_module.hpp` | `dag::async` | `IComputeModule` — self-contained subgraphs |
-| `dag_timeseries.hpp` | `dag::ts` | `RollingStats`, `RollingSumNode`, `RollingMinMaxNode`, `EWMANode`, `EWMATickRateNode`, `DeltaNode`, `DelayNode`, `makeTimeDelayNode`, `ThresholdNode`, `ZScoreNode`, `OutlierGateNode`, `RateLimiterNode`, `DebounceCountNode`, `LatchedDebounceNode`, `WindowNode` |
+| `dag_timeseries.hpp` | `dag::ts` | `RollingStats` (over every sample, or with `Samples::Present` over the ones an optional upstream holds), `RollingSumNode`, `RollingMinMaxNode`, `EWMANode`, `EWMATickRateNode`, `DeltaNode`, `DelayNode`, `makeTimeDelayNode`, `ThresholdNode`, `ZScoreNode`, `OutlierGateNode`, `RateLimiterNode`, `DebounceCountNode`, `LatchedDebounceNode`, `WindowNode` |
 | `dag_ops.hpp` | `dag::ops` | `SumNode`, `ProductNode`, `DiffNode`, `DivideNode`, `NegateNode`, `ExpNode`, `LnNode`, `PowerNode`, `SqrtNode`, `SinNode`, `CosNode`, `TanNode`, `AsinNode`, `AcosNode`, `AtanNode`, `Atan2Node`, `Derivative` |
 | `dag_aad_tape.hpp` | `dag::aad` | `Tape`, `adjoints`, `tangents`, `DifferentiableNode`, `Dual`, `GradientNode`, `TangentNode` |
 | `dag_aad_temporal.hpp` | `dag::aad` | `TemporalTangentNode`; includes `dag_timeseries.hpp` |
