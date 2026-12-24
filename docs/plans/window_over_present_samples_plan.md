@@ -1,8 +1,6 @@
 # A RollingStats Over the Samples That Are Present
 
-**Status: In progress.** Approved 2026-12-24, the release included. The maintainer asked for the
-release (step 5) to come after the whole change has been proven locally, so steps 1 to 4 are
-pushed as they land and the tag follows.
+**Status: Done.** Released in v1.7.0 on 2026-12-24. Outcome at the end.
 
 Closes [flywheel-dag#137](https://github.com/tomlin256/flywheel-dag/issues/137).
 
@@ -212,3 +210,39 @@ once the release commit's CI has finished.
 
 - Partials, a reduction step and temporal tangents through a `Present` window.
 - `Samples::Present` on any node but `RollingStats`.
+
+## Outcome
+
+Released as v1.7.0 (`build: release v1.7.0`), with flywheel-dag#136's two headers, which had not
+been released.
+
+**What was built.** `ts::Samples {Every, Present}`, the fifth parameter of `RollingStats::make()`
+and `RollingStats::samples()`. The base's `eval()` asks a derived class for `doSample()` where it
+declares one (`if constexpr (requires …)`), so every other stateful node compiles to what it did.
+An empty evaluation of a `Present` window ends with `endEval()`; before the first sample it
+publishes 0.0 once.
+
+**Deviations from the plan.**
+
+- The allocation test is in `tests/test_value_slot.cpp`, the suite that counts allocations;
+  `test_timeseries` does not.
+- Clean inputs are covered by two rows in `test_clean_inputs`'s table (a window that takes a
+  sample, and one that takes none), not a test of their own.
+- No row was added to `tests/stateful_node_rows.hpp`: its rows build each node from a `double`
+  upstream, and the `Present` form's restore is tested in `test_timeseries` and
+  `test_engine_state`.
+- The temporal tangents treat a `Present` window through the generic path, as they do a
+  `ComputeNode`: a direction that does not reach the window is unaffected, and one that does
+  raises `std::domain_error` at the root.
+
+**Measured.**
+
+- 1,021 test definitions, 21 more than v1.6.0.
+- The gate on the release commit: Apple clang 21 on macOS arm64 and GCC 13.3 on Linux arm64 with
+  clang-tidy, 153 of 153 on each; GCC 15.2 on Linux arm64, 97 of 97 without clang-tidy;
+  `bench_hot_path --invariants` equal to `benchmarks/expected_invariants.txt` on all three.
+- `bench_hot_path` on an Apple M4 Pro, eight runs before and eight after, alternated: `chain`
+  285.3 and 286.0 ns a cycle at the median, `gradient` 480.6 and 472.5, `tangent` 484.9 and 484.8.
+  No row moves beyond the spread between runs.
+
+**Left for later.** The other `dag::ts` nodes have no `Present` form: flywheel-dag#138.
