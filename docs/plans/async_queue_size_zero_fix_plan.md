@@ -1,6 +1,7 @@
 # `AsyncQueue::make()` Rejects a Queue Size of 0
 
-**Status: Proposed (2026-12-24).**
+**Status: Done (2026-12-24), released in v1.7.1.** Approved as written, so D1 stood. The release was asked for with the
+approval and is Step 2; the Outcome at the end records what the steps found.
 
 Closes [flywheel-dag#133](https://github.com/tomlin256/flywheel-dag/issues/133).
 
@@ -88,7 +89,18 @@ hand-made change fails exactly the tests in the table, and the control none; `be
 
 Commit: `fix: AsyncQueue::make() rejects a queue size of 0`.
 
-### Step 2 — Outcome
+### Step 2 — Release v1.7.1
+
+Added at approval: a patch release, by `docs/releasing.md` (a fix, no new public name). The version moves in its
+three places, the gate runs on that tree on the Mac and in `ubuntu-dev`, and the fix and the release commit are
+pushed together, then the tag and the release page.
+
+**Done when:** the gate is green on the release commit on both, `v1.7.1` is on the remote and the release page is
+the latest.
+
+Commit: `build: release v1.7.1`.
+
+### Step 3 — Outcome
 
 The plan's status and Outcome are written, flywheel-dag#133 gets a closing comment and is closed by hand.
 
@@ -105,4 +117,43 @@ Commit: `docs: plan Outcome`.
 - **Risk: GCC.** A header change is built with GCC 13.3 in `ubuntu-dev` before the push.
 - **Not in scope:** an upper bound on `maxQueueSize`. A huge size allocates nothing up front (`std::deque` grows
   as values arrive), so it has no failure of its own to name.
-- **Release:** not part of this plan; the fix rides the next release.
+- **Release:** not part of the plan as proposed; Step 2 was added when it was approved.
+
+## Outcome
+
+**Done and released in v1.7.1 on 2026-12-24.** `AsyncQueue<T>::make()` throws `std::invalid_argument` for a
+`maxQueueSize` of 0, with `AsyncQueue '<name>': maxQueueSize must be at least 1`. `post()`, `flush()` and
+`deliverArrivals()` are the same source. The fix is `b662979` and the release commit `6953067`.
+
+**Step 1.** Against the unfixed header `AQueueSizeOfZeroIsRejected` failed ("AsyncQueue::make() accepted a queue
+size of 0") and `AQueueSizeOfOneHoldsTheLatestValue` passed; with the check both pass. The hand-made changes, each
+on a scratch copy of `include/` with the repo's `test_dag_async.cpp` compiled against it, over the 19 `AsyncQueue`
+tests:
+
+| Change | Failed |
+|---|---|
+| none (control) | none |
+| the check removed | `AQueueSizeOfZeroIsRejected` |
+| a check that refuses 1 too | `AQueueSizeOfOneHoldsTheLatestValue` |
+| a message that names no queue | `AQueueSizeOfZeroIsRejected` |
+
+`dag_async.hpp` includes `<stdexcept>` itself, for the throw in its `.inl`.
+
+**The gates**, after Step 1 and again on the release commit's tree: Apple clang 21 on macOS arm64 and GCC 13.3 on
+Linux arm64 (`ubuntu-dev`, built before the push), with `-Werror`, `-Werror=author -Werror=deprecated` and
+clang-tidy, 153 of 153 `ctest` tests on each, and `bench_hot_path --invariants` equal to
+`benchmarks/expected_invariants.txt` on both.
+
+**Step 2.** v1.7.1, a patch: the scope since v1.7.0 is this fix and two plan documents. The tag is on `6953067`, and
+the release page is the latest.
+
+**Where the work differs from the approved plan.** The release is Step 2, added at approval. The fix and the
+release commit were pushed together, in one push, and not the fix at its own checkpoint.
+
+**CI.** Not waited for, on Rob's instruction. The macOS leg of the two runs before the fix (`0d7ebad`, `a60c833`)
+was cancelled after 15 minutes without a runner ("The job was not acquired by Runner of type hosted"): GitHub's
+macOS arm64 capacity, and no step ran. Both Linux legs of those runs were green. The run on `6953067` was still in
+progress when this was written, and this commit's push cancels it and starts one on the same sources.
+
+**Left for later.** GCC 15.2 (`ubuntu:26.04`) and the sanitizers were not run locally for this change: both
+optional. The last nightly `Sanitizers` run on `main`, on `0d7ebad`, was green.
