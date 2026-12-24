@@ -274,8 +274,20 @@ ValuePtr StatefulNodeBase<Derived, Out, In, State>::eval(EvalContext& ctx) {
     // refers into it. A reference bound straight to get_value() of the temporary
     // would stay valid only through the producer's own cached_.
     const ValuePtr uv = upstream_->eval(ctx);
-    const In& inp = get_value<In>(uv);
-    Out result = static_cast<Derived*>(this)->doCompute(inp, state_);
+    const In* inp = nullptr;
+    if constexpr (requires(Derived& node) { node.doSample(uv); }) {
+        inp = static_cast<Derived*>(this)->doSample(uv);
+        if (inp == nullptr) {
+            // No sample: the state and the value stay. A node that has no value
+            // yet publishes Out{}, because whoever pulled must be handed one.
+            if (this->cached_) this->endEval();
+            else this->notifyDownstream(slot_.emit(Out{}), eq_);
+            return this->cached_;
+        }
+    } else {
+        inp = &get_value<In>(uv);
+    }
+    Out result = static_cast<Derived*>(this)->doCompute(*inp, state_);
     // notifyDownstream() owns cached_: it rebinds it only when the policy says
     // the value changed. Rebinding it here as well would give cached_ a new
     // identity on every evaluation, so Engine::cycle, which detects change by
@@ -504,7 +516,7 @@ void WindowNode<T>::doRestoreState(const INodeState& s, State& st) {
 
 inline std::shared_ptr<RollingStats> RollingStats::make(
     std::string name, NodePtr upstream, std::size_t window,
-    EqualityPolicyPtr eq)
+    EqualityPolicyPtr eq, Samples samples)
 {
     // Throw, not assert: the default build type defines NDEBUG. A window of 0
     // holds nothing to take a mean or a spread of, and is refused here, by name,
@@ -520,16 +532,17 @@ inline std::shared_ptr<RollingStats> RollingStats::make(
         throw std::invalid_argument(
             "RollingStats '" + name + "': window must be less than SIZE_MAX");
     auto self = std::shared_ptr<RollingStats>(
-        new RollingStats(std::move(name), std::move(upstream), window, std::move(eq)));
+        new RollingStats(std::move(name), std::move(upstream), window, std::move(eq), samples));
     wire(self, self->inputs());
     return self;
 }
 
 inline RollingStats::RollingStats(std::string n, NodePtr up, std::size_t w,
-                                   EqualityPolicyPtr eq)
+                                   EqualityPolicyPtr eq, Samples samples)
     : StatefulNodeBase<RollingStats, double, double, RollingStatsState>(
         std::move(n), std::move(up), std::move(eq))
     , window_(w)
+    , samples_(samples)
 {
     // One spare slot above the window, so no push can ever hit a full buffer, and
     // one suffix for each slot of the window. Storage is allocated here alone.
@@ -557,7 +570,14 @@ inline std::optional<double> RollingStats::doRestoredValue(const State& st) cons
     return st.mean;
 }
 
+inline const double* RollingStats::doSample(const ValuePtr& pulled) const {
+    if (samples_ == Samples::Every) return &get_value<double>(pulled);
+    const std::optional<double>& sample = get_value<std::optional<double>>(pulled);
+    return sample.has_value() ? &*sample : nullptr;
+}
+
 inline bool RollingStats::partials(EvalContext&, aad::Partials& out) {
+    if (samples_ == Samples::Present) return false;
     if (restoredUnsampled()) return true;
     out.add(0, 1.0 / static_cast<double>(state_.count));
     return true;
@@ -604,6 +624,7 @@ private:
 };
 
 inline std::unique_ptr<IReduceStep> RollingStats::reduceStep() {
+    if (samples_ == Samples::Present) return nullptr;
     return std::make_unique<Step>(shared_from_this());
 }
 

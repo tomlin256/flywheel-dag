@@ -21,6 +21,7 @@
 //
 // Allocations are counted by allocation_counter.cpp, which this suite links.
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -113,6 +114,33 @@ TEST(ValueSlot, WindowedNodesAllocateNothingInSteadyState) {
         << "windowed nodes allocated " << allocs << " times over 2000 cycles; "
            "RingBuffer allocates only at construction";
     EXPECT_NE(sink, 0.0);
+}
+
+// A Samples::Present window allocates nothing either, on an evaluation that
+// takes a sample and on one that finds none.
+TEST(ValueSlot, APresentWindowAllocatesNothingInSteadyState) {
+    using Sample = std::optional<double>;
+    auto src   = async::AsyncInput<Sample>::make("src", std::nullopt);
+    auto stats = ts::RollingStats::make("stats", src, 16, nullptr, ts::Samples::Present);
+
+    async::Engine engine;
+    engine.addSource(src);
+    double sink = 0.0;
+    engine.addOutput<double>(stats, [&](const double& v) { sink += v; });
+
+    const auto feed = [&](int i) {
+        src->post(i % 3 == 0 ? Sample{} : Sample{1.0 + (i % 17) * 0.5});
+        engine.step();
+    };
+    for (int i = 0; i < 200; ++i) feed(i);
+
+    const long allocs = allocations_during([&] {
+        for (int i = 0; i < 2000; ++i) feed(i);
+    });
+
+    EXPECT_EQ(allocs, 0) << "a Present window allocated " << allocs << " times over 2000 cycles";
+    EXPECT_NE(sink, 0.0);
+    EXPECT_EQ(stats->count(), 16u);
 }
 
 // Input<T>::set() currently allocates a fresh value for every call.

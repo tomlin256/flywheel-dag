@@ -38,6 +38,7 @@
 #include <functional>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -323,6 +324,18 @@ std::vector<TopCase> topCases() {
             same},
         {"ZScore", [](const NodePtr& c) -> NodePtr { return ts::ZScoreNode::make("top", c, 4); },
             nullptr},
+        // A window of one present sample: the latest value.
+        {"PresentWindow", [](const NodePtr& c) -> NodePtr {
+            return ts::RollingStats::make("top", ComputeNode<std::optional<double>, double>::make(
+                "some", {c}, [](const double& v) { return std::optional<double>{v}; }),
+                1, nullptr, ts::Samples::Present); },
+            same},
+        // A window that finds no sample: it ends its evaluation on the skip path.
+        {"PresentWindowNoSample", [](const NodePtr& c) -> NodePtr {
+            return ts::RollingStats::make("top", ComputeNode<std::optional<double>, double>::make(
+                "none", {c}, [](const double&) { return std::optional<double>{}; }),
+                1, nullptr, ts::Samples::Present); },
+            [](double) { return 0.0; }},
         // A threshold no z-score reaches, so it passes c through.
         {"OutlierGate", [](const NodePtr& c) -> NodePtr {
             return ts::OutlierGateNode::make("top", c, 4, 1e9); },
@@ -330,8 +343,8 @@ std::vector<TopCase> topCases() {
     };
 }
 
-// The top kinds that can skip. The other three are time-series nodes, which
-// are Eager.
+// The top kinds that can skip. The others are time-series nodes, which are
+// Eager.
 std::vector<TopCase> lazyTopCases() {
     std::vector<TopCase> cases;
     for (const TopCase& c : topCases())

@@ -14,10 +14,12 @@
 #include <deque>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 #include "flywheel/dag.hpp"
 #include "flywheel/dag_engine.hpp"
 #include "flywheel/dag_state_store.hpp"
@@ -1803,6 +1805,197 @@ TEST(UnchangedStatefulOutput, WindowNodeStillFiresUnderAlwaysChangedPolicy) {
     EXPECT_EQ(n.first, 1);
     EXPECT_EQ(n.steady, kSteadyCycles)
         << "AlwaysChangedPolicy publishes on every evaluation";
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PresentSamples — a RollingStats built with Samples::Present
+//
+// The upstream gives a std::optional<double>, and an evaluation that finds it
+// empty is not a sample: the window, the stats and the published value stay as
+// they were. The input takes AlwaysChangedPolicy, so every set() reaches the
+// window, an empty one and a repeated value included.
+// ─────────────────────────────────────────────────────────────────────────────
+namespace {
+
+using Sample = std::optional<double>;
+
+/// A Present window beside an Every one that is fed the present samples alone.
+struct PresentAndEvery {
+    explicit PresentAndEvery(std::size_t window)
+        : in(alwaysChangedInput<Sample>(std::nullopt)),
+          present(RollingStats::make("present", in, window, nullptr, Samples::Present)),
+          plainIn(alwaysChangedInput(0.0)),
+          every(RollingStats::make("every", plainIn, window)) {}
+
+    void take(const Sample& x) {
+        in->set(x);
+        present->eval(ctx);
+        if (!x.has_value()) return;
+        plainIn->set(*x);
+        every->eval(ctx);
+    }
+
+    std::shared_ptr<Input<Sample>> in;
+    RollingStatsPtr                present;
+    InputPtr<double>               plainIn;
+    RollingStatsPtr                every;
+    EvalContext                    ctx;
+};
+
+}  // namespace
+
+TEST(PresentSamples, AnEmptyEvaluationTakesNoSample) {
+    auto in    = alwaysChangedInput<Sample>(std::nullopt);
+    auto stats = RollingStats::make("stats", in, 4, nullptr, Samples::Present);
+    EvalContext ctx;
+
+    const std::vector<Sample>      feed{std::nullopt, 2.0, std::nullopt, 4.0};
+    const std::vector<std::size_t> counts{0, 1, 1, 2};
+    const std::vector<double>      means{0.0, 2.0, 2.0, 3.0};
+    for (std::size_t i = 0; i < feed.size(); ++i) {
+        SCOPED_TRACE(i);
+        in->set(feed[i]);
+        const ValuePtr value = stats->eval(ctx);
+        EXPECT_EQ(get_value<double>(value), means[i]);
+        EXPECT_EQ(stats->mean(), means[i]);
+        EXPECT_EQ(stats->count(), counts[i]);
+        EXPECT_EQ(stats->filled(), counts[i]);
+        EXPECT_FALSE(stats->dirty());
+    }
+    const std::optional<double> newest = stats->newestSample();
+    if (!newest.has_value()) FAIL() << "the window holds two samples";
+    else { EXPECT_EQ(*newest, 4.0); }
+}
+
+// With empties before, between and after them, the present samples give the
+// stats an Every window gives the same samples, to the bit, at every step.
+TEST(PresentSamples, TheStatsAreOfThePresentSamplesAlone) {
+    constexpr std::size_t kWindow = 5;
+    PresentAndEvery both(kWindow);
+    for (int i = 0; i < 3; ++i) both.take(std::nullopt);
+    std::uint64_t rng = 2024;
+    for (std::size_t push = 1; push <= kWindow + 3; ++push) {
+        SCOPED_TRACE(push);
+        both.take(uniform01(rng));
+        if (push % 2 == 0) both.take(std::nullopt);
+        EXPECT_EQ(both.present->mean(),       both.every->mean());
+        EXPECT_EQ(both.present->variance(),   both.every->variance());
+        EXPECT_EQ(both.present->prevMean(),   both.every->prevMean());
+        EXPECT_EQ(both.present->prevStddev(), both.every->prevStddev());
+        EXPECT_EQ(both.present->count(),      both.every->count());
+    }
+}
+
+// The window evicts by present samples: two more than the window, with an
+// empty evaluation after each, leave the newest `window` of them.
+TEST(PresentSamples, EvictionCountsPresentSamplesOnly) {
+    constexpr std::size_t kWindow = 3;
+    auto in    = alwaysChangedInput<Sample>(std::nullopt);
+    auto stats = RollingStats::make("stats", in, kWindow, nullptr, Samples::Present);
+    EvalContext ctx;
+    for (const double x : {1.0, 2.0, 3.0, 4.0, 5.0}) {
+        in->set(x);
+        stats->eval(ctx);
+        in->set(std::nullopt);
+        stats->eval(ctx);
+    }
+    EXPECT_EQ(stats->count(), kWindow);
+    EXPECT_EQ(stats->mean(), 4.0);   // 3, 4, 5
+}
+
+TEST(PresentSamples, AnEqualPresentSampleIsStillASample) {
+    auto in    = alwaysChangedInput<Sample>(std::nullopt);
+    auto stats = RollingStats::make("stats", in, 4, nullptr, Samples::Present);
+    EvalContext ctx;
+    in->set(7.0);
+    stats->eval(ctx);
+    in->set(7.0);
+    stats->eval(ctx);
+    EXPECT_EQ(stats->count(), 2u);
+}
+
+TEST(PresentSamples, BeforeItsFirstSampleTheValueIsZeroAndTheCountIsZero) {
+    auto in     = alwaysChangedInput<Sample>(std::nullopt);
+    auto stats  = RollingStats::make("stats", in, 4, nullptr, Samples::Present);
+    auto status = stats->windowStatusNode();
+    EvalContext ctx;
+    const ValuePtr value = stats->eval(ctx);
+    ASSERT_TRUE(value);
+    EXPECT_EQ(get_value<double>(value), 0.0);
+    EXPECT_EQ(stats->count(), 0u);
+    const ValuePtr st = status->eval(ctx);
+    EXPECT_EQ(get_value<WindowStatus>(st).filled, 0u);
+    EXPECT_FALSE(stats->newestSample().has_value());
+}
+
+// An output callback fires for the first value, the 0.0 of no samples, and then
+// once for each present sample that moves the mean. A Lazy consumer's functor
+// runs as often.
+TEST(PresentSamples, AnEmptyEvaluationPublishesNothing) {
+    auto in    = alwaysChangedInput<Sample>(std::nullopt);
+    auto stats = RollingStats::make("stats", in, 8, nullptr, Samples::Present);
+    int lazyRuns = 0;
+    auto lazy = ComputeNode<double, double>::make(
+        "lazy", std::make_tuple(std::static_pointer_cast<INode>(stats)),
+        [&lazyRuns](const double& mean) { ++lazyRuns; return mean; },
+        InvalidationMode::Lazy);
+
+    async::Engine engine;
+    int statsCallbacks = 0;
+    engine.addOutput<double>(stats, [&](const double&) { ++statsCallbacks; });
+    engine.addOutput<double>(lazy, [](const double&) {});
+
+    const std::vector<Sample> feed{
+        std::nullopt, std::nullopt, 1.0, std::nullopt, 2.0, std::nullopt, std::nullopt, 4.0};
+    int present = 0;
+    for (const Sample& x : feed) {
+        in->set(x);
+        engine.step();
+        if (x.has_value()) ++present;
+        EXPECT_EQ(statsCallbacks, 1 + present);
+        EXPECT_EQ(lazyRuns, 1 + present);
+    }
+}
+
+// The companion's `filled` stands still over an empty evaluation, and reads
+// full after `window` present samples, however many empties came between.
+TEST(PresentSamples, TheStatusFollowsThePresentSamples) {
+    auto in     = alwaysChangedInput<Sample>(std::nullopt);
+    auto stats  = RollingStats::make("stats", in, kStatusWindow, nullptr, Samples::Present);
+    auto status = stats->windowStatusNode();
+    EvalContext ctx;
+    const auto statusNow = [&] {
+        const ValuePtr v = status->eval(ctx);
+        return get_value<WindowStatus>(v);
+    };
+    for (std::size_t sample = 1; sample <= kStatusWindow; ++sample) {
+        SCOPED_TRACE(sample);
+        for (int empty = 0; empty < 3; ++empty) {
+            in->set(std::nullopt);
+            EXPECT_EQ(statusNow().filled, sample - 1);
+            EXPECT_FALSE(statusNow().full());
+        }
+        in->set(0.0);   // a zero is a sample
+        EXPECT_EQ(statusNow().filled, sample);
+    }
+    EXPECT_TRUE(statusNow().full());
+}
+
+TEST(PresentSamples, AnEveryWindowReadsADoubleAsBefore) {
+    auto in    = alwaysChangedInput(0.0);
+    auto stats = RollingStats::make("stats", in, 4);
+    EXPECT_EQ(stats->samples(), Samples::Every);
+    EvalContext ctx;
+    in->set(3.0);
+    stats->eval(ctx);
+    in->set(5.0);
+    stats->eval(ctx);
+    EXPECT_EQ(stats->mean(), 4.0);
+    EXPECT_EQ(stats->count(), 2u);
+
+    auto optIn   = alwaysChangedInput<Sample>(std::nullopt);
+    auto present = RollingStats::make("present", optIn, 4, nullptr, Samples::Present);
+    EXPECT_EQ(present->samples(), Samples::Present);
 }
 
 int main(int argc, char **argv) {

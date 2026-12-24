@@ -1,6 +1,8 @@
 # A RollingStats Over the Samples That Are Present
 
-**Status: Proposed (2026-12-24).** Awaiting approval.
+**Status: In progress.** Approved 2026-12-24, the release included. The maintainer asked for the
+release (step 5) to come after the whole change has been proven locally, so steps 1 to 4 are
+pushed as they land and the tag follows.
 
 Closes [flywheel-dag#137](https://github.com/tomlin256/flywheel-dag/issues/137).
 

@@ -178,6 +178,14 @@ struct TemporalTangentNode::TrackingState {
             return;
         }
         if (auto* typed = dynamic_cast<ts::RollingStats*>(&node)) {
+            if (typed->samples() == ts::Samples::Present) {
+                // Its input is a std::optional<double>, which carries no
+                // tangent: unknown from here on.
+                Tangent out;
+                out.unknown = true;
+                put(node, out);
+                return;
+            }
             rollingStats(*typed, ctx);
             return;
         }

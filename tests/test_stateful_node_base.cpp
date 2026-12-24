@@ -225,6 +225,139 @@ TEST(StatefulNodeBase, AnIdleQueueFlushIsNotASampleEvenWhenItClearsAnOldBatch) {
     }
 }
 
+// doSample() — a node that can find no sample in the value it pulled
+// ─────────────────────────────────────────────────────────────────────────────
+namespace {
+
+/// A running sum that takes no sample below zero.
+class NonNegativeSum : public StatefulNodeBase<NonNegativeSum, double, double, SumNodeState> {
+public:
+    using State = SumNodeState;
+
+    static std::shared_ptr<NonNegativeSum> make(std::string name, NodePtr upstream) {
+        auto self = std::shared_ptr<NonNegativeSum>(
+            new NonNegativeSum(std::move(name), std::move(upstream)));
+        wire(self, self->inputs());
+        return self;
+    }
+
+    const double* doSample(const ValuePtr& pulled) const {
+        const double& x = get_value<double>(pulled);
+        return x < 0.0 ? nullptr : &x;
+    }
+    double doCompute(const double& x, State& s) {
+        ++computes;
+        s.sum += x;
+        return s.sum;
+    }
+    void doSaveState(INodeState& s, const State& st) const { s["sum"] = st.sum; }
+    void doRestoreState(const INodeState& s, State& st) { st.sum = s["sum"].as<double>(); }
+
+    int computes = 0;
+
+private:
+    NonNegativeSum(std::string n, NodePtr up)
+        : StatefulNodeBase<NonNegativeSum, double, double, SumNodeState>(
+              std::move(n), std::move(up)) {}
+};
+
+/// Counts the "changed" invalidations a node sends.
+class Listener : public NodeBase {
+public:
+    ValuePtr eval(EvalContext&) override { markClean(); return nullptr; }
+    std::string name() const override { return "listener"; }
+    std::vector<NodePtr> inputs() const override { return {}; }
+    NodeKind kind() const override { return NodeKind::Compute; }
+    int heard = 0;
+
+private:
+    void propagate(Dirtiness incoming) override {
+        if (incoming == Dirtiness::Dirty) ++heard;
+    }
+};
+
+}  // namespace
+
+// An evaluation that finds no sample calls no doCompute(), leaves the state and
+// the published value as they were, tells nobody and ends clean. The next
+// sample is taken as usual.
+TEST(StatefulNodeBase, AnEvaluationWithNoSampleKeepsStateAndValueAndEndsClean) {
+    auto inp  = Input<double>::make("inp", 0.0, std::make_shared<AlwaysChangedPolicy>());
+    auto node = NonNegativeSum::make("sum", inp);
+    auto listener = std::make_shared<Listener>();
+    node->addDownstream(listener);
+    EvalContext ctx;
+
+    inp->set(3.0);
+    const ValuePtr first = node->eval(ctx);
+    EXPECT_EQ(get_value<double>(first), 3.0);
+    EXPECT_EQ(listener->heard, 1);
+
+    inp->set(-1.0);
+    EXPECT_TRUE(node->dirty());
+    const ValuePtr held = node->eval(ctx);
+    EXPECT_EQ(held, first) << "the published value must be the same one";
+    EXPECT_EQ(node->computes, 1);
+    EXPECT_EQ(listener->heard, 1);
+    EXPECT_FALSE(node->dirty());
+
+    inp->set(2.0);
+    const ValuePtr next = node->eval(ctx);
+    EXPECT_EQ(get_value<double>(next), 5.0);
+    EXPECT_EQ(node->computes, 2);
+    EXPECT_EQ(listener->heard, 2);
+}
+
+// A node that has published nothing must still hand a value to whoever pulls
+// it: Out{}, published once. Its state has taken nothing.
+TEST(StatefulNodeBase, ANodeWithNoSampleYetPublishesTheEmptyValueOnce) {
+    auto inp  = Input<double>::make("inp", -1.0, std::make_shared<AlwaysChangedPolicy>());
+    auto node = NonNegativeSum::make("sum", inp);
+    auto listener = std::make_shared<Listener>();
+    node->addDownstream(listener);
+    EvalContext ctx;
+
+    const ValuePtr empty = node->eval(ctx);
+    ASSERT_TRUE(empty);
+    EXPECT_EQ(get_value<double>(empty), 0.0);
+    EXPECT_EQ(listener->heard, 1);
+    EXPECT_FALSE(node->dirty());
+
+    inp->set(-2.0);
+    EXPECT_EQ(node->eval(ctx), empty);
+    EXPECT_EQ(listener->heard, 1);
+    EXPECT_EQ(node->computes, 0);
+
+    inp->set(4.0);
+    const ValuePtr first = node->eval(ctx);
+    EXPECT_EQ(get_value<double>(first), 4.0);
+    EXPECT_EQ(node->computes, 1);
+}
+
+// A restored node whose first evaluation finds no sample goes on holding the
+// restored state.
+TEST(StatefulNodeBase, ARestoredNodeThatFindsNoSampleKeepsItsRestoredState) {
+    auto old   = Input<double>::make("old", 6.0);
+    auto saved = NonNegativeSum::make("sum", old);
+    EvalContext ctx;
+    saved->eval(ctx);
+    InMemoryStateStore store;
+    store.save({saved});
+
+    auto fresh = Input<double>::make("fresh", -1.0, std::make_shared<AlwaysChangedPolicy>());
+    auto node  = NonNegativeSum::make("sum", fresh);
+    ASSERT_TRUE(store.restore({node}));
+    node->eval(ctx);
+    EXPECT_EQ(node->computes, 0);
+    fresh->set(-3.0);
+    node->eval(ctx);
+    EXPECT_EQ(node->computes, 0);
+    fresh->set(2.0);
+    const ValuePtr value = node->eval(ctx);
+    EXPECT_EQ(get_value<double>(value), 8.0);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Test 1 — eval() accumulates correctly over N ticks
 // ─────────────────────────────────────────────────────────────────────────────
 TEST(StatefulNodeBase, AccumulatesCorrectly) {

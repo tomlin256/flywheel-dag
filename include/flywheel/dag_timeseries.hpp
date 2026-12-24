@@ -160,6 +160,16 @@ struct RestoreTrackDeleter {
 };
 }
 
+/// Which evaluations give a node a sample.
+enum class Samples : std::uint8_t {
+    /// The upstream gives an In. Each evaluation takes it.
+    Every,
+    /// The upstream gives a std::optional<In>. An evaluation that finds it
+    /// empty takes nothing: the node's state and value stay as they were, and
+    /// nothing is published.
+    Present,
+};
+
 // ─────────────────────────────────────────────────────────────────────────────
 // NodeImpl<Derived> — internal CRTP helper: reports NodeKind::TimeSeries and
 // holds cached_ with the publish helper below. A concrete node derives
@@ -213,6 +223,16 @@ protected:
 // (a pending sample counts), or a forced evaluation. A node overriding eval
 // checks restorePending() after the clean return and returns evalRestored(ctx)
 // before doing any work: that function re-enters eval to take a sample.
+//
+// The optional fifth method,
+//   const In* doSample(const ValuePtr& pulled)
+// gives the sample an evaluation takes out of the value it pulled, or null for
+// none. With null, eval() calls no doCompute(): the state and the published
+// value stay, nothing is told downstream, and the evaluation ends as a skip
+// does, without counting as a sample for an evaluation observer. A node that
+// has published nothing yet publishes Out{} then. A class without the method
+// reads the pulled value as an In on every evaluation. A class that saves a
+// `sampled` key must keep it false across evaluations that took nothing.
 //
 // The constructor is private and Derived is its friend, so `class Wrong :
 // public StatefulNodeBase<Other, ...>` does not compile (test_crtp_access).
@@ -463,6 +483,20 @@ private:
 //
 // `window` is at least 1 and less than SIZE_MAX: make() throws
 // std::invalid_argument for 0 and for SIZE_MAX.
+//
+// `samples` says what the upstream gives. With Samples::Every, the default, it
+// gives a double and each evaluation takes it. With Samples::Present it gives a
+// std::optional<double>, and the window holds the samples that were present:
+// an evaluation that finds none changes neither the window, the stats, count()
+// nor filled(), and publishes nothing. That is the form for a series that has
+// no value yet, such as one computed from a delay that is still warming up; a
+// number standing in for the missing value would be averaged in as a sample.
+// Before its first sample a Present window's value is 0.0, what mean() gives a
+// window of no samples; count() and the window status tell it from a mean of 0.
+// A snapshot is the same in both forms, and one restores into the other.
+//
+// A Present window takes a std::optional<double> and not a double, so it gives
+// no partials and no reduction step: a barrier to a tape and to a Reduction.
 // ─────────────────────────────────────────────────────────────────────────────
 class RollingStats
     : public StatefulNodeBase<RollingStats, double, double, RollingStatsState>,
@@ -472,7 +506,10 @@ public:
 
     static std::shared_ptr<RollingStats> make(
         std::string name, NodePtr upstream, std::size_t window,
-        EqualityPolicyPtr eq = nullptr);
+        EqualityPolicyPtr eq = nullptr, Samples samples = Samples::Every);
+
+    /// What the upstream gives, as make() was told.
+    Samples samples() const noexcept { return samples_; }
 
     // Accessors — valid after eval()
     double      mean()     const;
@@ -491,12 +528,16 @@ public:
     NodePtr windowStatusNode() const override;
 
     /// 1/count: the mean of count samples moves by 1/count of a move in one.
+    /// None from a Samples::Present window.
     bool partials(EvalContext& ctx, aad::Partials& out) override;
 
     /// A step that gives the mean, had the sample the node last took been
-    /// another one.
+    /// another one. Null from a Samples::Present window.
     std::unique_ptr<IReduceStep> reduceStep() override;
 
+    /// The double an evaluation takes out of the pulled value, or null when a
+    /// Samples::Present window finds the std::optional empty.
+    const double* doSample(const ValuePtr& pulled) const;
     double doCompute(const double& x, State& s);
     std::optional<double> doRestoredValue(const State& st) const;
     void doSaveState(INodeState& s, const State& st) const;
@@ -506,7 +547,7 @@ private:
     class Step;
 
     RollingStats(std::string n, NodePtr up, std::size_t w,
-                 EqualityPolicyPtr eq);
+                 EqualityPolicyPtr eq, Samples samples);
     void push(double x, State& s);
     /// Move every sample in the window to the front, and empty the back.
     static void flip(State& s);
@@ -514,6 +555,7 @@ private:
     static void pushBack(double x, State& s);
 
     std::size_t window_;
+    Samples     samples_;
     mutable std::weak_ptr<INode> windowStatusNode_;
 };
 
