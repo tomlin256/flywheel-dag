@@ -4,7 +4,7 @@
 #
 #   FetchContent_Declare(flywheel_dag
 #     GIT_REPOSITORY https://github.com/tomlin256/flywheel-dag.git
-#     GIT_TAG        v1.7.0)
+#     GIT_TAG        v1.7.1)
 #   FetchContent_MakeAvailable(flywheel_dag)
 #   target_link_libraries(my_app PRIVATE flywheel::dag)
 #
@@ -65,7 +65,7 @@ if(_flywheel_dag_top_level)
                            SANITIZE "${FLYWHEEL_DAG_SANITIZE}" SANITIZE_OPTION FLYWHEEL_DAG_SANITIZE)
 endif()
 
-project(FLYWHEEL_DAG VERSION 1.7.0 LANGUAGES CXX)
+project(FLYWHEEL_DAG VERSION 1.7.1 LANGUAGES CXX)
 
 # Export compile_commands.json for clangd and other tooling.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
