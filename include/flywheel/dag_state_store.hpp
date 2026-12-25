@@ -288,6 +288,11 @@ private:
 // In-process store for unit tests. Backed by an unordered_map of
 // detail::MapNodeState objects (each implementing INodeState with std::any values).
 // No filesystem access, no JSON.
+//
+// Logging (spdlog's default logger): a save and a restore that finds every
+// node log nothing. A restore that finds no saved state for some nodes logs
+// one `warn` with their count and the total, and each node's name at `debug`.
+// A restore that throws logs neither.
 // =============================================================================
 class InMemoryStateStore : public IStateStore {
 public:
@@ -323,7 +328,16 @@ private:
 //             as 1. A revision must be written as an integer in [1, 2^63).
 //             Without it, bags may lack keys introduced after the first format.
 //             The version must be the integer 1.
-//             Missing nodes are logged at warn level but do not abort restore.
+//             A node the snapshot does not hold starts cold and does not abort
+//             the restore.
+//
+// Logging (spdlog's default logger):
+//   save()    — one `debug` line with the node count and the file. A save
+//               that fails logs nothing: it throws.
+//   restore() — one `info` line, `restored M/N nodes from '<file>'`. When the
+//               snapshot does not hold some nodes, one `warn` before it with
+//               their count, the total and the file, and each node's name at
+//               `debug`. A restore that throws logs none of these.
 // =============================================================================
 class JsonFileStateStore : public IStateStore {
 public:

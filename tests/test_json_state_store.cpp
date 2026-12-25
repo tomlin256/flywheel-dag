@@ -12,6 +12,7 @@
 #include "flywheel/dag.hpp"
 #include "flywheel/dag_state_store.hpp"
 #include "flywheel/dag_timeseries.hpp"
+#include "log_capture.hpp"
 #include "stateful_node_rows.hpp"
 
 #include <nlohmann/json.hpp>
@@ -1631,6 +1632,105 @@ TEST(JsonStoreTests, ARestoreLeavesANodeTheSnapshotDoesNotHoldAsItWas) {
     EXPECT_TRUE(high->dirty());
     EvalContext ctx;
     EXPECT_TRUE(get_value<bool>(high->eval(ctx)));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// JsonFileStateStore — what it logs
+// ─────────────────────────────────────────────────────────────────────────────
+
+using Level = LogCapture::Level;
+
+std::vector<StatefulNodePtr> warmEwmas(const std::vector<std::string>& names) {
+    std::vector<StatefulNodePtr> nodes;
+    nodes.reserve(names.size());
+    for (const auto& name : names) nodes.push_back(makeWarmEwma(name, 0.5, {1., 2., 3.}).second);
+    return nodes;
+}
+
+std::shared_ptr<EWMANode> coldEwma(const std::string& name) {
+    return EWMANode::make(name, Input<double>::make(name + "_inp", 0.), 0.5);
+}
+
+TEST(JsonStoreLogTests, ASaveLogsOneDebugLineAndNothingAbove) {
+    TempDir tmp;
+    const auto file = tmp.file("snapshot.json");
+    JsonFileStateStore store(file);
+    const auto nodes = warmEwmas({"a", "b", "c"});
+    const LogCapture log;
+    store.save(nodes);
+
+    EXPECT_EQ(log.records().size(), 1U) << log.text();
+    EXPECT_EQ(log.countFrom(Level::info), 0U) << log.text();
+    EXPECT_EQ(log.count(Level::debug,
+                        "JsonFileStateStore: saved 3 nodes to '" + file.string() + "'"), 1U)
+        << log.text();
+}
+
+TEST(JsonStoreLogTests, AFullRestoreLogsOneInfoLine) {
+    TempDir tmp;
+    const auto file = tmp.file("snapshot.json");
+    JsonFileStateStore store(file);
+    store.save(warmEwmas({"a", "b", "c"}));
+    const auto a = coldEwma("a");
+    const auto b = coldEwma("b");
+    const auto c = coldEwma("c");
+    const LogCapture log;
+    ASSERT_TRUE(store.restore({a, b, c}));
+
+    EXPECT_EQ(log.records().size(), 1U) << log.text();
+    EXPECT_EQ(log.count(Level::info,
+                        "JsonFileStateStore: restored 3/3 nodes from '" + file.string() + "'"), 1U)
+        << log.text();
+    EXPECT_TRUE(c->isInitialized());
+}
+
+TEST(JsonStoreLogTests, ARestoreWithNodesMissingWarnsOnceAndNamesEachAtDebug) {
+    TempDir tmp;
+    const auto file = tmp.file("snapshot.json");
+    JsonFileStateStore store(file);
+    store.save(warmEwmas({"c"}));
+    const auto a = coldEwma("a");
+    const auto b = coldEwma("b");
+    const auto c = coldEwma("c");
+    const LogCapture log;
+    ASSERT_TRUE(store.restore({a, b, c}));
+
+    EXPECT_EQ(log.records().size(), 4U) << log.text();
+    EXPECT_EQ(log.countFrom(Level::warn), 1U) << log.text();
+    EXPECT_EQ(log.count(Level::warn, "JsonFileStateStore: 2 of 3 nodes have no saved state in '"
+                                         + file.string() + "' — starting cold"), 1U)
+        << log.text();
+    EXPECT_EQ(log.count(Level::debug), 2U) << log.text();
+    EXPECT_EQ(log.count(Level::debug, "JsonFileStateStore: no saved state for node 'a'"), 1U) << log.text();
+    EXPECT_EQ(log.count(Level::debug, "JsonFileStateStore: no saved state for node 'b'"), 1U) << log.text();
+    EXPECT_EQ(log.count(Level::info), 1U) << log.text();
+    EXPECT_EQ(log.count(Level::info,
+                        "JsonFileStateStore: restored 1/3 nodes from '" + file.string() + "'"), 1U)
+        << log.text();
+    EXPECT_FALSE(a->isInitialized());
+    EXPECT_FALSE(b->isInitialized());
+    EXPECT_TRUE(c->isInitialized());
+}
+
+TEST(JsonStoreLogTests, ARestoreThatANodeRefusesLogsNoMissingNode) {
+    TempDir tmp;
+    JsonFileStateStore store(tmp.file("snapshot.json"));
+    const auto refusing = Writer::make("w", [](INodeState& s) { s["v"] = 1.; });
+    store.save({refusing});
+    // Refuses the snapshot's bag, then takes back its own when the store puts it back.
+    refusing->read = [calls = 0](const INodeState&) mutable {
+        if (++calls == 1) throw std::runtime_error("refused");
+    };
+    const auto missing = coldEwma("missing");
+    const LogCapture log;
+    try {
+        store.restore({missing, refusing});
+        FAIL() << "the restore did not throw";
+    } catch (const std::runtime_error& e) {
+        EXPECT_STREQ(e.what(), "refused");
+    }
+    EXPECT_TRUE(log.records().empty()) << log.text();
+    EXPECT_FALSE(missing->isInitialized());
 }
 
 } // namespace

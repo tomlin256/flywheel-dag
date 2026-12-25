@@ -12,6 +12,7 @@
 #include "flywheel/dag.hpp"
 #include "flywheel/dag_state_store.hpp"
 #include "flywheel/dag_timeseries.hpp"
+#include "log_capture.hpp"
 #include "stateful_node_rows.hpp"
 
 #include <algorithm>
@@ -1177,6 +1178,65 @@ TEST(NodeStateTests, OutlierGateRefusesASnapshotOfALargerWindow) {
         [](const auto& n, EvalContext& ctx) {
             return std::pair{n->lastWasOutlier(), get_value<double>(n->eval(ctx))};
         }, "RollingStats 'gate.stats'", "window");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// InMemoryStateStore — what it logs
+// ─────────────────────────────────────────────────────────────────────────────
+
+TEST(InMemoryStoreLogTests, ASaveLogsNothing) {
+    InMemoryStateStore store;
+    const LogCapture log;
+    store.save({LevelNode::make("a", 1), LevelNode::make("b", 2), LevelNode::make("c", 3)});
+    EXPECT_TRUE(log.records().empty()) << log.text();
+}
+
+TEST(InMemoryStoreLogTests, AFullRestoreLogsNothing) {
+    InMemoryStateStore store;
+    store.save({LevelNode::make("a", 1), LevelNode::make("b", 2), LevelNode::make("c", 3)});
+    const auto a = LevelNode::make("a", 0);
+    const auto b = LevelNode::make("b", 0);
+    const auto c = LevelNode::make("c", 0);
+    const LogCapture log;
+    ASSERT_TRUE(store.restore({a, b, c}));
+    EXPECT_TRUE(log.records().empty()) << log.text();
+    EXPECT_EQ(c->level, 3);
+}
+
+TEST(InMemoryStoreLogTests, ARestoreWithNodesMissingWarnsOnceAndNamesEachAtDebug) {
+    InMemoryStateStore store;
+    store.save({LevelNode::make("c", 3)});
+    const auto a = LevelNode::make("a", 0);
+    const auto b = LevelNode::make("b", 0);
+    const auto c = LevelNode::make("c", 0);
+    const LogCapture log;
+    ASSERT_TRUE(store.restore({a, b, c}));
+
+    using Level = LogCapture::Level;
+    EXPECT_EQ(log.records().size(), 3U) << log.text();
+    EXPECT_EQ(log.countFrom(Level::warn), 1U) << log.text();
+    EXPECT_EQ(log.count(Level::warn,
+                        "InMemoryStateStore: 2 of 3 nodes have no saved state — starting cold"), 1U)
+        << log.text();
+    EXPECT_EQ(log.count(Level::info), 0U) << log.text();
+    EXPECT_EQ(log.count(Level::debug), 2U) << log.text();
+    EXPECT_EQ(log.count(Level::debug, "InMemoryStateStore: no saved state for node 'a'"), 1U) << log.text();
+    EXPECT_EQ(log.count(Level::debug, "InMemoryStateStore: no saved state for node 'b'"), 1U) << log.text();
+    EXPECT_EQ(a->level, 0);
+    EXPECT_EQ(b->level, 0);
+    EXPECT_EQ(c->level, 3);
+}
+
+TEST(InMemoryStoreLogTests, ARestoreThatANodeRefusesLogsNoMissingNode) {
+    InMemoryStateStore store;
+    store.save({LevelNode::make("r", 9)});
+    const auto missing = LevelNode::make("missing", 0);
+    const auto r = LevelNode::make("r", 2);
+    r->refuseAt = 1;
+    const LogCapture log;
+    EXPECT_THROW(store.restore({missing, r}), std::runtime_error);
+    EXPECT_TRUE(log.records().empty()) << log.text();
+    EXPECT_EQ(r->level, 2);
 }
 
 int main(int argc, char** argv) {

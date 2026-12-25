@@ -316,6 +316,7 @@ inline bool InMemoryStateStore::restore(
     const std::vector<std::shared_ptr<IStatefulNode>>& nodes)
 {
     if (!hasSaved_) return false;
+    std::vector<std::string> missing;
     restoreEach(nodes, [&](const auto& sn) {
         auto* n = dynamic_cast<const INode*>(sn.get());
         if (!n)
@@ -323,12 +324,19 @@ inline bool InMemoryStateStore::restore(
                 "InMemoryStateStore::restore: IStatefulNode is not an INode");
         auto it = store_.find(n->name());
         if (it == store_.end()) {
-            spdlog::warn("InMemoryStateStore: no saved state for node '{}'", n->name());
+            missing.push_back(n->name());
             return false;
         }
         sn->restoreState(it->second);
         return true;
     });
+    // Reached only when no node refused: a restore that throws starts no node cold.
+    if (!missing.empty()) {
+        for (const auto& name : missing)
+            spdlog::debug("InMemoryStateStore: no saved state for node '{}'", name);
+        spdlog::warn("InMemoryStateStore: {} of {} nodes have no saved state — starting cold",
+                     missing.size(), nodes.size());
+    }
     return true;
 }
 
@@ -567,7 +575,7 @@ inline void JsonFileStateStore::save(
                 "JsonFileStateStore: write failed for '" + tmp.string() + "'");
     }
     std::filesystem::rename(tmp, file_);
-    spdlog::info("JsonFileStateStore: saved {} nodes to '{}'", nodes.size(), file_.string());
+    spdlog::debug("JsonFileStateStore: saved {} nodes to '{}'", nodes.size(), file_.string());
 }
 
 inline bool JsonFileStateStore::restore(
@@ -621,6 +629,7 @@ inline bool JsonFileStateStore::restore(
 
     // ── Restore ────────────────────────────────────────────────────────────────
     std::size_t restored = 0;
+    std::vector<std::string> missing;
     restoreEach(nodes, [&](const auto& sn) {
         auto* n = dynamic_cast<const INode*>(sn.get());
         if (!n)
@@ -629,8 +638,7 @@ inline bool JsonFileStateStore::restore(
         const auto name = n->name();
         auto it = nodesJson.find(name);
         if (it == nodesJson.end()) {
-            spdlog::warn("JsonFileStateStore: no saved state for node '{}' — starting cold",
-                         name);
+            missing.push_back(name);
             return false;
         }
         detail::JsonNodeState state(*it, "node '" + name + "'", complete);
@@ -638,6 +646,14 @@ inline bool JsonFileStateStore::restore(
         ++restored;
         return true;
     });
+
+    // Reached only when no node refused: a restore that throws starts no node cold.
+    if (!missing.empty()) {
+        for (const auto& name : missing)
+            spdlog::debug("JsonFileStateStore: no saved state for node '{}'", name);
+        spdlog::warn("JsonFileStateStore: {} of {} nodes have no saved state in '{}' — starting cold",
+                     missing.size(), nodes.size(), file_.string());
+    }
 
     spdlog::info("JsonFileStateStore: restored {}/{} nodes from '{}'",
                  restored, nodes.size(), file_.string());
