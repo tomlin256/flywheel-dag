@@ -1,6 +1,6 @@
 # State Stores Log a Routine Save at `debug` and Missing Nodes as One `warn`
 
-**Status: Proposed (2026-12-25).**
+**Status: Done (2026-12-25), released in v1.7.2.** Approved as written, so D1 to D4 stood. See Outcome.
 
 Closes [flywheel-dag#139](https://github.com/tomlin256/flywheel-dag/issues/139).
 
@@ -140,3 +140,31 @@ commit that is pushed.
   `tests/`; the Linux container run in Step 3 is the check that GCC accepts both.
 - **Assumption:** no other code in the repository reads these lines (checked: no test, example, benchmark, README
   or doc quotes them).
+
+## Outcome
+
+**Done and released in v1.7.2 on 2026-12-25.** `JsonFileStateStore::save()` logs its line at `debug`. Both stores'
+`restore()` log the nodes a snapshot does not hold as one `warn` with the count and the total, each name at `debug`,
+after `restoreEach()` returns, so a restore that throws logs none. The commits are `b0cdfee` (the capture),
+`c03f540` (the levels) and `efd2fc6` (the release).
+
+**Step 1.** `tests/log_capture.hpp` replaces both copies, and `test_log_capture` holds six tests. It also offers
+`countFrom(level)`, lines at a level or above, which the plan did not list: "nothing at `info` or above" needs it.
+
+**Step 2.** Against the unchanged `.inl`, five of the eight new tests failed and three passed, where the plan said
+each would fail. The three hold lines the change leaves alone: the in-memory store's silent save, its silent full
+restore, and the JSON store's one `info` line on a full restore. The JSON store's refusing node is a `Writer` whose
+`read` throws once, so the store can put it back.
+
+**Deviations.**
+
+- The Step 2 commit was not pushed on its own. It went up in one push with the release commit and this record,
+  after GCC had built the header change in the Linux container, to spend one CI run and not three.
+- This record was pushed with the release commit, not after its `CI` run: the maintainer asked not to wait for CI.
+
+**The gate**, on the release commit's tree: Apple clang 21 on macOS arm64 and GCC 13.3 on Linux arm64, with
+`-Werror`, `-Werror=author -Werror=deprecated` and clang-tidy, 155 of 155 `ctest` tests on each, and
+`bench_hot_path --invariants` equal to `benchmarks/expected_invariants.txt` on both.
+
+**Left for later.** The `CI` and `clang-tidy` runs on this push and the nightly `Sanitizers` run have not been read.
+A failure the release carries gets a patch release.
