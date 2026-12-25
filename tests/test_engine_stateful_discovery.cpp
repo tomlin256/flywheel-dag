@@ -16,17 +16,15 @@
 // not change.
 
 #include <gtest/gtest.h>
-#include <spdlog/sinks/ostream_sink.h>
-#include <spdlog/spdlog.h>
 
 #include "flywheel/dag.hpp"
 #include "flywheel/dag_engine.hpp"
 #include "flywheel/dag_state_store.hpp"
 #include "flywheel/dag_timeseries.hpp"
+#include "log_capture.hpp"
 
 #include <atomic>
 #include <memory>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -37,22 +35,6 @@ using namespace dag::async;
 using namespace dag::ts;
 
 namespace {
-
-class LogCapture {
-public:
-    LogCapture() : previous_(spdlog::default_logger()) {
-        spdlog::set_default_logger(std::make_shared<spdlog::logger>(
-            "capture", std::make_shared<spdlog::sinks::ostream_sink_mt>(out_)));
-    }
-    ~LogCapture() { spdlog::set_default_logger(previous_); }
-    LogCapture(const LogCapture&) = delete;
-    LogCapture& operator=(const LogCapture&) = delete;
-    std::string text() const { return out_.str(); }
-
-private:
-    std::ostringstream out_;
-    std::shared_ptr<spdlog::logger> previous_;
-};
 
 // Identify a node by name in the discovery result vector.
 bool contains_name(const std::vector<StatefulNodePtr>& nodes,

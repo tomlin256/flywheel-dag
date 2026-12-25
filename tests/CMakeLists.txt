@@ -30,6 +30,7 @@ set(FLYWHEEL_DAG_TESTS
   test_engine_stateful_discovery
   test_json_state_store
   test_lazy_invalidation
+  test_log_capture
   test_reduction_node
   test_ring_buffer
   test_stateful_node_base

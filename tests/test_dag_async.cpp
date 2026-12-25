@@ -34,11 +34,10 @@
 //                    step() or run() (a cycle begun inside a cycle)
 
 #include <gtest/gtest.h>
-#include <spdlog/sinks/ostream_sink.h>
-#include <spdlog/spdlog.h>
 #include "flywheel/dag.hpp"
 #include "flywheel/dag_async.hpp"
 #include "flywheel/dag_engine.hpp"
+#include "log_capture.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -49,7 +48,6 @@
 #include <initializer_list>
 #include <limits>
 #include <memory>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -1907,25 +1905,6 @@ void readThatIsAlwaysInterrupted(CycleSeqLock& lock, Args&&... args) {
         return v.read();
     }, std::forward<Args>(args)...);
 }
-
-/// Sends what the library logs to a string while it lives, then puts the default logger back.
-class LogCapture {
-public:
-    LogCapture() : previous_(spdlog::default_logger()) {
-        spdlog::set_default_logger(std::make_shared<spdlog::logger>(
-            "capture", std::make_shared<spdlog::sinks::ostream_sink_mt>(out_)));
-    }
-    ~LogCapture() { spdlog::set_default_logger(previous_); }
-
-    LogCapture(const LogCapture&)            = delete;
-    LogCapture& operator=(const LogCapture&) = delete;
-
-    std::string text() const { return out_.str(); }
-
-private:
-    std::ostringstream              out_;
-    std::shared_ptr<spdlog::logger> previous_;
-};
 
 }  // namespace
 
