@@ -90,13 +90,24 @@ inline void protocol::beginFrame(WireWriter& out, const std::uint64_t number, co
 // RemoteInput<T>
 // ─────────────────────────────────────────────────────────────────────────────
 
+namespace detail {
+
 template<typename T>
-RemoteInput<T>::RemoteInput(std::string nodeName, protocol::Want want, T absent, EqualityPolicyPtr eq)
+inline constexpr bool kIsOptional = false;
+template<typename U>
+inline constexpr bool kIsOptional<std::optional<U>> = true;
+
+} // namespace detail
+
+template<typename T>
+RemoteInput<T>::RemoteInput(std::string nodeName, protocol::Want want, T absent, EqualityPolicyPtr eq,
+                            const bool bare)
     : detail::ImportEdge(std::move(want))
     , name_(std::move(nodeName))
     , value_(make_value(absent))
     , eq_(std::move(eq))
-    , absent_(std::move(absent)) {}
+    , absent_(std::move(absent))
+    , bare_(bare) {}
 
 template<typename T>
 const T& RemoteInput<T>::current() const { return get_value<T>(value_); }
@@ -118,7 +129,17 @@ std::vector<NodePtr> RemoteInput<T>::inputs() const { return {}; }
 template<typename T>
 detail::ImportEdge::Staged RemoteInput<T>::stage(WireReader& in) {
     // Decoded into storage the node keeps, so a T that owns heap reuses it.
-    remote::decode<T>(in, pending_);
+    if constexpr (detail::kIsOptional<T>) {
+        if (bare_) {
+            // The edge carries the optional's value alone.
+            if (!pending_) pending_.emplace();
+            remote::decode<typename T::value_type>(in, *pending_);
+        } else {
+            remote::decode<T>(in, pending_);
+        }
+    } else {
+        remote::decode<T>(in, pending_);
+    }
     hasPending_ = true;
     toAbsent_ = false;
     return Staged::Ok;
@@ -275,7 +296,19 @@ RemoteInputPtr<T> Link::input(std::string edge, T absent, EqualityPolicyPtr eq) 
     std::string nodeName = std::string(name_).append(".").append(edge);
     protocol::Want want{std::move(edge), wireName<T>(), EdgeMode::Input, 0, Overflow::DropOldest};
     RemoteInputPtr<T> node(
-        new RemoteInput<T>(std::move(nodeName), std::move(want), std::move(absent), std::move(eq)));
+        new RemoteInput<T>(std::move(nodeName), std::move(want), std::move(absent), std::move(eq), false));
+    imports_.push_back(node);
+    return node;
+}
+
+template<Wire T>
+RemoteInputPtr<std::optional<T>> Link::optionalInput(std::string edge, EqualityPolicyPtr eq) {
+    checkDeclaration("optionalInput", edge, false);
+    if (!eq) eq = std::make_shared<TypedEqualityPolicy<std::optional<T>>>();
+    std::string nodeName = std::string(name_).append(".").append(edge);
+    protocol::Want want{std::move(edge), wireName<T>(), EdgeMode::Input, 0, Overflow::DropOldest};
+    RemoteInputPtr<std::optional<T>> node(new RemoteInput<std::optional<T>>(
+        std::move(nodeName), std::move(want), std::nullopt, std::move(eq), true));
     imports_.push_back(node);
     return node;
 }

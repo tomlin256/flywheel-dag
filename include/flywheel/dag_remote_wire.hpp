@@ -31,8 +31,8 @@
 //
 // Shipped here: bool ("bool"), the integers by width and sign ("i8" to "i64",
 // "u8" to "u64": long and long long are both "i64"), float ("f32"), double
-// ("f64"), std::string ("str") and std::vector of any type that crosses
-// ("vec<f64>").
+// ("f64"), std::string ("str"), and std::vector and std::optional of any type
+// that crosses ("vec<f64>", "opt<f64>").
 //
 // A type of your own specialises WireType in namespace dag::remote. With a name
 // alone it travels as CBOR through its nlohmann::json conversion, which
@@ -70,6 +70,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -323,6 +324,15 @@ struct WireType<std::vector<T>> {
     static std::string name();
     static void encode(WireWriter& out, const std::vector<T>& value);
     static void decode(WireReader& in, std::vector<T>& value);
+};
+
+/// One byte, 0 or 1, and then the value when it is 1. T is default-constructible:
+/// an empty optional that receives a value is given one to decode into.
+template<Wire T>
+struct WireType<std::optional<T>> {
+    static std::string name();
+    static void encode(WireWriter& out, const std::optional<T>& value);
+    static void decode(WireReader& in, std::optional<T>& value);
 };
 
 } // namespace dag::remote

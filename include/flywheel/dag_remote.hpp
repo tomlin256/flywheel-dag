@@ -15,6 +15,7 @@
 //   auto child    = endpoint->link("child-3");               // the name both ends configure
 //
 //   auto summary = child->input<Summary>("summary", Summary{});   // latest wins; the value while absent
+//   auto load    = child->optionalInput<double>("load");          // the same, and nullopt while absent
 //   auto fills   = child->queue<Fill>("fills", 1024);             // every value, as std::vector<Fill>
 //   child->output<bool>("enabled", enabledNode);                  // this engine's node, sent to the peer
 //   auto status  = child->statusNode();                           // LinkStatus, beside the values
@@ -64,8 +65,9 @@
 // absent value in the same flush that turns the status, so a graph never reads a
 // value from a peer that has gone as if it were live. The absent value is a
 // value like any other: a stateful node downstream takes it as a sample. Where
-// that would mislead, declare the input as std::optional<T> and give it nullopt,
-// or hold the last value with a node of your own over the value and the status.
+// no value of T can stand for "nobody there", optionalInput<T>() imports the
+// peer's T as std::optional<T> and holds nullopt while absent. To hold the last
+// value instead, write a node of your own over the value and the status.
 //
 // An attach begins with the peer's whole current state: the first frame after
 // it carries every input, changed or not. The status turns Attached in the flush
@@ -139,6 +141,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -352,7 +355,8 @@ public:
 
 private:
     friend class Link;
-    RemoteInput(std::string nodeName, protocol::Want want, T absent, EqualityPolicyPtr eq);
+    /// `bare`: T is std::optional<U> and the edge carries a U (Link::optionalInput()).
+    RemoteInput(std::string nodeName, protocol::Want want, T absent, EqualityPolicyPtr eq, bool bare);
 
     Staged stage(WireReader& in) override;
     void stageAbsent() override;
@@ -367,6 +371,7 @@ private:
     ValuePtr value_;
     EqualityPolicyPtr eq_;
     T absent_;
+    bool bare_;
     T pending_{};                  // staging; the link's lock
     bool hasPending_ = false;      // the link's lock
     bool toAbsent_ = false;        // the link's lock
@@ -444,6 +449,12 @@ public:
     /// and type.
     template<Wire T>
     RemoteInputPtr<T> input(std::string edge, T absent, EqualityPolicyPtr eq = nullptr);
+
+    /// A source that holds the peer's latest value of the edge as
+    /// std::optional<T>, and nullopt while the link is not attached. The peer
+    /// exports the edge as a T, not as an optional.
+    template<Wire T>
+    RemoteInputPtr<std::optional<T>> optionalInput(std::string edge, EqualityPolicyPtr eq = nullptr);
 
     /// A source that delivers every value the peer publishes on the edge, as
     /// std::vector<T>. It holds at most maxQueueSize values between two flushes,

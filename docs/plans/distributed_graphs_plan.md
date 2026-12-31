@@ -376,3 +376,18 @@ Open the two transport issues (D1), labelled `enhancement` and `engine`, in the 
   - A peer that imports an edge as a queue of 0 is refused.
   - `ubuntu-dev` held the Step 3 copies of three files for seven minutes after the Mac rewrote them in place.
     Replacing each by a copy of itself (`cp` then `mv`) and waiting 20 s brought the container's view back.
+- [x] Step 5 — two engines (2026-12-31): `test_remote_engines` (10 tests), a parent with three child slots and
+  three child engines on one transport. Mac and `ubuntu-dev`: 163 of 163.
+  - **A gap the test found, closed here: `Link::optionalInput<T>()`.** The plan told a consumer to declare
+    `input<std::optional<T>>` where no `T` can stand for "nobody there", but that imports the wire type of the
+    optional, and a peer that exports a plain `T` is refused. `optionalInput<T>()` imports the peer's `T` and
+    holds `nullopt` while absent. `std::optional<T>` is also a shipped wire type (`opt<f64>`), for a node whose
+    own value is one. `test_remote_wire` is 18 tests.
+  - A loop parent → child → parent is one cycle of each engine: the child's cycle that reads the input also
+    computes and sends (`ALoopThroughTwoEnginesIsOneCycleOfEach`).
+  - An edge imported as a queue carries every value from the sender's first cycle after the attach, the value
+    its node first computes included.
+  - `ALinkIsReleasedWithItsEngine` holds the ownership (engine → link → frame node, transport → link weakly) by
+    `weak_ptr::expired()`, since the Mac's sanitizer finds no leak.
+  - `AnImmediateTransportNeedsNoPump` steps two engines on one thread through an `Immediate` transport. No test
+    runs two engines under `run()`: that needs a thread.

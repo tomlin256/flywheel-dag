@@ -32,6 +32,7 @@ set(FLYWHEEL_DAG_TESTS
   test_lazy_invalidation
   test_log_capture
   test_reduction_node
+  test_remote_engines
   test_remote_link
   test_remote_transport
   test_remote_wire

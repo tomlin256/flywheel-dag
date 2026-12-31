@@ -103,6 +103,32 @@ void WireType<std::vector<T>>::decode(WireReader& in, std::vector<T>& value) {
     }
 }
 
+// ── Optionals ────────────────────────────────────────────────────────────────
+
+template<Wire T>
+std::string WireType<std::optional<T>>::name() {
+    return std::string("opt<").append(wireName<T>()).append(">");
+}
+
+template<Wire T>
+void WireType<std::optional<T>>::encode(WireWriter& out, const std::optional<T>& value) {
+    remote::encode<bool>(out, value.has_value());
+    if (value) remote::encode<T>(out, *value);
+}
+
+template<Wire T>
+void WireType<std::optional<T>>::decode(WireReader& in, std::optional<T>& value) {
+    bool has = false;
+    remote::decode<bool>(in, has);
+    if (!has) {
+        value.reset();
+        return;
+    }
+    // Into the value it holds, which keeps its storage, or into a new one.
+    if (!value) value.emplace();
+    remote::decode<T>(in, *value);
+}
+
 // ── The entry points ─────────────────────────────────────────────────────────
 
 template<typename T>

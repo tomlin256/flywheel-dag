@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -142,6 +143,8 @@ static_assert(dag::remote::Wire<double>);
 static_assert(dag::remote::Wire<std::string>);
 static_assert(dag::remote::Wire<std::vector<double>>);
 static_assert(dag::remote::Wire<std::vector<std::vector<std::string>>>);
+static_assert(dag::remote::Wire<std::optional<double>>);
+static_assert(!dag::remote::Wire<std::optional<Unnamed>>);
 static_assert(dag::remote::Wire<Reading>);
 static_assert(dag::remote::Wire<Pair>);
 static_assert(dag::remote::Wire<std::vector<Reading>>);
@@ -161,6 +164,8 @@ TEST(RemoteWire, NamesAreFixedStrings) {
     EXPECT_EQ(dag::remote::wireName<std::string>(), "str");
     EXPECT_EQ(dag::remote::wireName<std::vector<double>>(), "vec<f64>");
     EXPECT_EQ(dag::remote::wireName<std::vector<std::vector<bool>>>(), "vec<vec<bool>>");
+    EXPECT_EQ(dag::remote::wireName<std::optional<double>>(), "opt<f64>");
+    EXPECT_EQ(dag::remote::wireName<std::vector<std::optional<std::string>>>(), "vec<opt<str>>");
     EXPECT_EQ(dag::remote::wireName<Reading>(), "test.reading/1");
     EXPECT_EQ(dag::remote::wireName<std::vector<Pair>>(), "vec<test.pair/1>");
 }
@@ -189,6 +194,8 @@ TEST(RemoteWire, TheBytesOfEachShippedTypeAreFixed) {
     EXPECT_EQ(encoded(std::string("hi")), bytesOf({2, 0, 0, 0, 'h', 'i'}));
     EXPECT_EQ(encoded(std::vector<double>{1.0}), bytesOf({1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xF0, 0x3F}));
     EXPECT_EQ(encoded(std::vector<bool>{true, false}), bytesOf({2, 0, 0, 0, 1, 0}));
+    EXPECT_EQ(encoded(std::optional<double>{}), bytesOf({0}));
+    EXPECT_EQ(encoded(std::optional<std::uint16_t>{0x0102}), bytesOf({1, 0x02, 0x01}));
     EXPECT_EQ(encoded(Pair{0x0102, 1.0}), bytesOf({0x02, 0x01, 0, 0, 0, 0, 0, 0, 0xF0, 0x3F}));
 }
 
@@ -227,6 +234,23 @@ TEST(RemoteWire, StringsAndVectorsRoundTrip) {
     EXPECT_EQ(roundTrip(std::vector<bool>{true, false, true}), (std::vector<bool>{true, false, true}));
     const std::vector<std::vector<std::string>> nested{{"a", "bc"}, {}, {"def"}};
     EXPECT_EQ(roundTrip(nested), nested);
+}
+
+TEST(RemoteWire, OptionalsRoundTripEmptyAndFull) {
+    EXPECT_EQ(roundTrip(std::optional<double>{}), std::nullopt);
+    EXPECT_EQ(roundTrip(std::optional<double>{2.5}), 2.5);
+    EXPECT_EQ(roundTrip(std::optional<std::string>{"x"}), "x");
+    const std::vector<std::optional<double>> several{1.0, std::nullopt, 3.0};
+    EXPECT_EQ(roundTrip(several), several);
+
+    // Into an optional that held something, either way.
+    std::optional<double> value = 9.0;
+    dag::remote::decodeWhole<std::optional<double>>(encoded(std::optional<double>{}), value);
+    EXPECT_EQ(value, std::nullopt);
+    dag::remote::decodeWhole<std::optional<double>>(encoded(std::optional<double>{4.0}), value);
+    EXPECT_EQ(value, 4.0);
+    EXPECT_EQ(decodeError<std::optional<double>>(bytesOf({2})),
+              "dag::remote: opt<f64> holds 2 where a bool is 0 or 1");
 }
 
 TEST(RemoteWire, ADecodeOverwritesWhatTheValueHeld) {
