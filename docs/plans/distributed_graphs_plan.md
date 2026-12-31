@@ -1,0 +1,330 @@
+# Distributed Graphs: One Engine's Outputs Drive Another Engine's Sources
+
+**Status: proposed (2026-12-31).** Nothing is built and nothing was prototyped: this is a design read off the code
+at `34e874e`, for you to edit before any code is written. Each claim about cost is a bar a step must meet, with
+the measurement named there, not a figure.
+
+Closes [flywheel-dag#140](https://github.com/tomlin256/flywheel-dag/issues/140), the first issue of the
+[Distributed graphs milestone](https://github.com/tomlin256/flywheel-dag/milestone/7).
+
+## Problem
+
+A value crosses a process boundary only through code an application writes on both sides: an output callback that
+serialises and sends, and a thread that receives, parses and calls `post()`. The engine knows nothing of the
+link, so nothing checks that the ends agree on a type, nothing says what a lost peer means downstream, and a graph
+export shows two unrelated graphs.
+
+## What I read (at `34e874e`)
+
+- **The engine needs no change to carry a link.** A link's receiving half is an `IFlushable` (`addSource()` gives
+  it the wake hook and one flush per cycle), its sending half is one registered output, and
+  `Engine::install()` already wires a module that owns both. `Engine::cycle()`, `NodeBase` and `AsyncInput` stay
+  byte for byte as they are, which is how a graph with no link pays nothing.
+- **There is no end-of-cycle hook**, and output callbacks fire one by one. So "the values of one cycle travel
+  together" cannot come from N callbacks. It comes from one node per link that has every exported node as an
+  input and whose value is the frame: the graph already evaluates it once per cycle, after all of them.
+- **A retained `ValuePtr` pins a `ValueSlot` buffer** (the resolve-step comment in `dag.hpp`). The engine's own
+  `OutputEntry::lastSeen` retains one per output and the slot's second buffer absorbs it. A frame node that
+  remembers what it last sent retains one too: Step 4 holds that to 0 allocations with a test.
+- **The state stores' value set is four types** (`double`, `bool`, `size_t`, `vector<double>`), not enough for a
+  wire. `Engine::FeedbackTarget` already carries any type that round-trips through `nlohmann::json`, as CBOR:
+  that is enough to begin with, for a type with no encoder of its own.
+- **The engine records nothing for replay.** An application records what its sources delivered, keyed by a seq of
+  its own, and plays it back through `ReplayInput` and `ReplayQueue`. A link must fit that, not replace it.
+- **A graph is not rewired once built** (`INode::inputs()`, the stateful-discovery cache). So a peer that attaches
+  cannot add nodes to a running graph.
+
+## The design
+
+New code only, in namespace `dag::remote`, in three header pairs: `dag_remote_wire` (encoding),
+`dag_remote_transport` (the transport interface and the in-process transport) and `dag_remote` (links, their
+nodes, the endpoint). No new dependency.
+
+### A link
+
+A **link** joins two engines and is named by a string both configure. It holds edges in both directions, so
+"parent" and "child" are an application's words: a parent with five children has five links, and each child has
+one. An **endpoint** owns an engine's links and its transport, and is an `IComputeModule`.
+
+```cpp
+auto endpoint = dag::remote::Endpoint::make("parent", transport);
+auto child    = endpoint->link("child-3");                          // the name both ends configure
+
+auto summary = child->input<Summary>("summary", Summary{});         // latest wins; the value while absent
+auto fills   = child->queue<Fill>("fills", 1024);                   // every value, as std::vector<Fill>
+child->output<bool>("enabled", enabledNode);                        // this engine's node, sent to the peer
+auto status  = child->statusNode();                                 // LinkStatus, beside the values
+
+engine.install(endpoint);       // one source and one output per link
+```
+
+- `input<T>` and `queue<T>` are sources: flushed once per cycle with their link, they wake the engine and mark
+  their consumers dirty as `AsyncInput<T>` and `AsyncQueue<T>` do, and are named `<link>.<edge>`.
+- Links and edges are declared before `install()`. A link that no peer has opened is absent, which is how "a
+  parent starts with no children" reads: every slot is declared, none is attached. A peer whose link name the
+  endpoint does not hold is refused at attach (D10).
+
+### Cycles, ordering, conflation
+
+- **A remote edge is always a cycle boundary**, as feedback is inside one engine. What a sender publishes in its
+  cycle `n` reaches some later cycle of the receiver. A loop through two engines is two boundaries, and no cycle
+  spans two processes.
+- **A frame is one sender cycle.** The link's frame node pulls every exported node and encodes those whose value
+  changed into one frame, numbered by the link. A receiver applies frames in order, and applies a frame whole or
+  not at all, in one flush.
+- **The receiver declares the mode**, as the consumer inside a process chooses `AsyncInput` or `AsyncQueue`. An
+  `input` conflates: frames that arrive between two cycles merge, the newer value winning, so what a receiver
+  reads over a link's inputs is always the sender's state at the end of one of its cycles, never a mix of two. A
+  `queue` gets every value in order; one batch may hold several sender cycles.
+- **A slow peer never blocks a cycle.** The frame goes to the link's outbox, under a lock held only to copy
+  bytes; the transport drains it from its own thread. While the transport cannot take more, the outbox conflates
+  as the receiver would: one value per input edge, a bounded FIFO per queue edge.
+- **A full queue drops the oldest and counts it**, on both ends, as `AsyncQueue` does: the next frame carries the
+  count, and `droppedCount()` on the receiving queue includes it. An edge may be declared `Overflow::Detach`
+  instead: the link goes down, and the receiver reads absent rather than a batch with a hole (D5).
+
+### Types on the wire
+
+- A type crosses a link if `dag::remote::WireType<T>` names it: a stable string (`"f64"`, `"bool"`,
+  `"vec<f64>"`, `"myapp.summary/2"`). The engine ships the arithmetic types, `bool`, `std::string` and
+  `std::vector` of those, encoded little-endian and IEEE 754, with no allocation once warm. A type of your own
+  gives a name and either its own `encode`/`decode` or nothing more, in which case it travels as CBOR through its
+  `nlohmann::json` conversion. A type with no `WireType` does not compile, and the message says what to write.
+- **A mismatch is found at attach.** Each end sends a hello: the protocol version, the link name, and each edge
+  with its wire type name, and for an import its mode and bound. An end refuses when the versions differ, or
+  when one of its imports has no export of that name and type opposite. The refusal names the edge and both
+  types, is logged once at `warn`, and shows as `LinkState::Refused`. An export nobody imports is allowed and
+  never sent, so a newer peer may offer more than an older one reads (D8).
+
+### Liveness, and what an absent peer reads as
+
+- `statusNode()` is a source in the link's flush: `LinkStatus{ state, attaches }`, with `state` one of `Absent`,
+  `Attached`, `Refused`.
+- **An input takes its absent value** in the same flush that turns the status to `Absent`, and holds it before
+  the first attach. It is a required argument of `input<T>()`: an on/off input declares `false`, a summary
+  declares `std::optional<Summary>{}` or a zero. A queue delivers `[]`, as it does on any idle cycle. So nothing
+  stale is ever presented as live, and a consumer that wants to hold the last value says so with a node of its
+  own over the value and the status (D6).
+- **An absent value is a sample** to a stateful node downstream, as any value of a source is. That is the reason
+  to pick `std::optional<T>` where a zero would mislead an average.
+- **Attach always sends the full state**: the first frame after an attach carries every imported input, changed
+  or not. Queues start empty: values published while detached are not kept.
+- **How soon is the transport's answer.** The contract is two events, up and down, and the engine runs no timer:
+  it reads no clock. The in-process transport and a local socket report a closed peer at once; a network
+  transport decides by a heartbeat it sends from its own thread, with an interval its configuration must give.
+  The status says the link is up, not that the peer's engine is cycling: an application that needs that exports
+  a counter (D9).
+
+### The transport
+
+```cpp
+class ITransport {            // pairs the two ends that open the same link name
+    virtual IChannelPtr open(std::string_view link, IChannelHandlerPtr handler) = 0;
+};
+class IChannel {
+    virtual bool send(std::span<const std::byte> message) = 0;   // never blocks; false: not now
+    virtual void close() = 0;
+};
+class IChannelHandler {       // called by the transport, from one thread at a time
+    virtual void onUp() = 0;
+    virtual void onMessage(std::span<const std::byte> message) = 0;
+    virtual void onWritable() = 0;
+    virtual void onDown() = 0;
+};
+```
+
+A transport delivers whole messages, in order, without loss or repeat, between an up and a down, and says
+nothing else: no shared memory, no shared clock, and authentication and encryption are its own. The link checks
+the frame numbers and treats a gap as a down.
+
+`InProcessTransport` comes with it, in two modes. `Held` keeps every message until the test calls `pump()`, so
+two engines are driven by `a.step(); transport->pump(); b.step();` on one thread, and `sever(link)` and
+`setCapacity(n)` make a lost peer and a slow one. `Immediate` calls the peer's handler inside `send()`, for two
+engines that `run()` on two threads of one process.
+
+### Threads
+
+Eval stays single-threaded. `onMessage()` decodes on the transport's thread into the link's staging area, under
+the link's lock, and calls the wake hook; `flush()` swaps the staged values in. Up, down and refusal are staged
+the same way, so every change a graph sees happens on the eval thread, in a flush. An idle link's flush is a
+flag read, as an idle `AsyncQueue`'s is.
+
+### Replay
+
+A link takes a tap: a function called in `flush()`, on the eval thread, once for each thing the flush applied
+(an attach with the peer's hello, a frame, a down), with its bytes. An application records them with the seq it
+gives its other sources. `ReplayTransport` is the counterpart of `ReplayInput`: it takes those records and a
+`ReplayCoordinator`, and hands each to the link on the cycle whose seq matches. The link, its nodes and the
+graph are unmodified, what the link sends is discarded, and one process replays alone. A link carries no
+timestamp: a sender's time crosses as an exported node.
+
+### State
+
+Remote sources are not persisted, as `AsyncInput` is not. A restored engine holds each input's absent value
+until its peer attaches, and then reads the peer's current values from the first frame, which is a delivery
+under the restored-sample rule (`heldValue()` and `givenSince()` as `AsyncInput` has them). A frame in flight at
+a detach or a restart is lost, and a queue says so only through the status (D12).
+
+### Export
+
+A remote source and a link's frame node each draw a stub named `remote:<link>/<edge>`, the same on both ends.
+`toDot()` over the outputs of two engines in one process then shows the edge, and two processes' DOT files join
+on the stub.
+
+### More than one host
+
+Settled here: the encoding is fixed and independent of the host; versions and types are checked at attach; the
+contract has no shared memory or clock; a link fails on its own and the graph sees it. Left room for, as their
+own issues: the local socket transport, the network transport with its heartbeat, authentication and
+encryption inside a transport, and a protocol version range in place of equality.
+
+## Decisions to confirm
+
+My defaults, each a place to edit before approving.
+
+- **D1. This plan is the contract and the in-process transport, released as v1.8.0.** The local socket and the
+  network transport are one issue each in the milestone, opened in Step 10.
+- **D2. `Engine` is not edited.** An endpoint is a module, a link is a source and one output.
+- **D3. A frame is one sender cycle, applied whole; inputs conflate frame-wise.**
+- **D4. The receiving end declares input or queue.**
+- **D5. A full queue drops the oldest and both ends count it; `Overflow::Detach` is the other choice, per edge.**
+- **D6. `input<T>()` requires the absent value; there is no default.** The alternative is a node of type
+  `std::optional<T>` always, which costs every consumer an unwrap.
+- **D7. `WireType<T>` names a type; CBOR through `nlohmann::json` is the fallback encoding; protocol versions
+  must be equal.**
+- **D8. An unmatched import refuses the attach; an unmatched export does not.**
+- **D9. Liveness is the transport's verdict. The engine has no timer and no heartbeat of its own.**
+- **D10. Links are declared before `install()`. A peer does not add nodes to a running graph.** A parent
+  declares a slot per child it may have. Peers unknown at start need nodes added between cycles and an
+  aggregation whose inputs grow, which `inputs()` forbids today: its own issue if you want it.
+- **D11. Replay through a tap in `flush()` and a `ReplayTransport`.**
+- **D12. Remote sources are not persisted, and attach always sends full state.**
+- **D13. The new rows go in a new `bench_remote`, and `bench_hot_path` is not edited**, so its rows cannot move
+  by layout. Its `--invariants` file gains nothing.
+
+## Steps
+
+One commit each, pushed, after a full build and `ctest` on `relwithdebinfo-macos-arm64` with
+`-Werror=author -Werror=deprecated`; each header change is also built with GCC in `ubuntu-dev`. Tests first.
+Every test drives engines with `step()` and the transport with `pump()`: no thread, sleep or clock.
+
+### Step 0 — Approval
+
+Your answers to D1 to D13 go into this file in a second commit.
+
+### Step 1 — The wire encoding
+
+`dag_remote_wire.hpp/.inl`: a byte writer and reader over a caller's buffer, `WireType<T>`, the shipped types,
+the CBOR fallback.
+
+- `test_remote_wire.cpp`: each shipped type round-trips, with NaN, infinities, the integer limits and an empty
+  vector; the bytes of a known value are a fixed literal (the format cannot drift); a truncated or overlong
+  message throws naming the type; a json-convertible struct round-trips; a warm encode and decode of
+  `double` and `vector<double>` allocate 0 (`allocation_counter`).
+- Done: the suite passes; `test_headers_alone` covers the new header.
+
+### Step 2 — The transport interface and `InProcessTransport`
+
+- `test_remote_transport.cpp`: two ends that open one name get `onUp()`; messages arrive whole and in order on
+  `pump()`, none before it; `sever()` gives both `onDown()` and a later open gives `onUp()` again; `send()`
+  returns false at capacity and `onWritable()` follows the drain; a name opened once stays down; a third open of
+  a name throws; `Immediate` delivers inside `send()`.
+
+### Step 3 — A link's receiving half
+
+`dag_remote.hpp/.inl`: `Endpoint`, `Link`, the hello, `input<T>`, `queue<T>`, `statusNode()`.
+
+- `test_remote_link.cpp`, against a hand-written peer on the transport: absent value and `Absent` before attach;
+  attach turns the status and delivers the first frame in one cycle; a frame is applied whole (two inputs of one
+  frame change in the same cycle, across a `pump()` between two `step()`s); two frames between cycles conflate
+  for an input and both arrive for a queue; down gives the absent value, `[]` and `Absent` in one cycle;
+  reattach counts in `attaches`; each refusal (version, missing export, type, unknown link) names its edge and
+  gives `Refused`; a frame-number gap is a down; a message on the wake hook's thread wakes a `run()` (driven by
+  the test's own hook, no thread); an idle flush allocates 0 and takes no lock (a counting mutex); a downstream
+  EWMA restored from a snapshot keeps its value until the first frame.
+
+### Step 4 — A link's sending half
+
+The frame node, the outbox, `output<T>()`.
+
+- `test_remote_link.cpp`: one frame per cycle that changed an exported value and none otherwise; the frame
+  holds only the edges that changed; the first frame after an attach holds every imported edge; an export nobody
+  imports is never encoded; a held transport conflates inputs and queues queue edges up to the bound;
+  `DropOldest` counts on both ends and `Detach` downs the link; a node that throws under the frame node sends
+  nothing and the next cycle sends it all; 0 allocations per warm cycle for a `double` and for a
+  `vector<double>` export, with the node also a registered output (the pinned-buffer risk above).
+
+### Step 5 — Two engines
+
+- `test_remote_engines.cpp`: a parent with three child slots and three child engines on one transport. Parent
+  sets `enabled` on each and reads each summary; a loop parent → child → parent takes the cycles the boundary
+  rule says, counted; a child detaches and reattaches while the others run, and the parent's aggregate reads it
+  as absent in between; a child restored from a state store reads the parent's current values at attach; two
+  engines under `run()` on `Immediate` are not tested here (a thread), and `tsan` in CI builds the suite.
+
+### Step 6 — Replay
+
+The tap and `ReplayTransport` in `dag_remote`.
+
+- `test_remote_replay.cpp`: run parent and children, recording the parent's tap and its other source; replay the
+  parent alone from the records and compare every output callback's value and cycle number, attach and detach
+  included; the same for one child; a record whose hello no longer matches the graph is refused as a live peer
+  would be.
+
+### Step 7 — Export
+
+- `test_dag_graph.cpp`: the stub's name and shape on each end; `toDot()` over two engines holds a path from the
+  sender's node to the receiver's consumer; a graph with no link gives the text it gives today, to the byte.
+
+### Step 8 — Benchmark
+
+`benchmarks/bench_remote.cpp`, `EXCLUDE_FROM_ALL` like `bench_hot_path`, with its own expected-invariants file
+and CI diff. Rows: `no-link` (a chain), `idle-link` (the same chain with an attached link that carries nothing)
+and `loopback` (two engines, one `double` each way per cycle on a held transport). Bars: `allocs/cycle=0` on
+all three; `idle-link` within noise of `no-link`, timed in rotation; `bench_hot_path`'s nine rows timed before
+and after the whole plan on this machine, and its `--invariants` output unchanged. Recorded in the Outcome.
+
+### Step 9 — Docs
+
+The comment blocks of the three headers carry the contract. README: a feature line, a "Two engines" quick
+start, the header map. `docs/engine_rules.md` gains only what the code cannot say in one place (the absent value
+is a sample; declare links before `install()`; the status is the link's, not the peer's cycle), inside
+`test_claude_md_budget`.
+
+### Step 10 — Follow-ups, release, close
+
+Open the two transport issues (D1), labelled `enhancement` and `engine`, in the milestone. Release v1.8.0 by
+`docs/releasing.md`. Closing comment on flywheel-dag#140, then close it by hand.
+
+## Designs I rejected
+
+- **An end-of-cycle hook on `Engine`** to frame a cycle: a branch in `cycle()` for every graph, where a node
+  does the same with none.
+- **One `AsyncInput` per remote edge, posted to one by one**: a cycle can run between two posts and split a
+  frame.
+- **Encoding on the transport's thread from a shared `ValuePtr`**: it pins `ValueSlot` buffers and the producer
+  allocates.
+- **Deriving the type name from `typeid`**: it differs between compilers, so two builds of one program would
+  refuse each other.
+- **Holding the last value when a peer goes**: that is the stale value presented as live.
+
+## Self-review — risks and assumptions
+
+- **Nothing is measured.** The 0-allocation bars of Steps 1, 3, 4 and 8 and the idle flush are designs, and the
+  pinned-buffer question in Step 4 has a fallback (a listener per exported edge, as `ConditionNode` has per
+  branch) that costs a small object per edge. If a bar cannot be met I stop and bring you the figure.
+- **The API is on paper.** Step 5 is the first time it is used as an application would; a shape that reads badly
+  there changes Steps 3 and 4, and this file records it.
+- **D10 is the narrowest reading of "children come and go".** It fits "a name both configure", but a parent that
+  cannot list its children in advance is not served.
+- **The absent value as a sample** will surprise someone with an average downstream. It is stated in three
+  places; the alternative (D6) moves the cost to every consumer.
+- **A frame node pulls every exported node each cycle one is dirty**, and an exported node that throws holds
+  back the whole link's frame for that cycle.
+- **Liveness does not see a hung peer engine** (D9).
+- **Size.** Ten steps and three headers in one plan; Steps 1 to 4 each stand alone and leave `main` releasable.
+- **Public repo.** Examples use invented names (`summary`, `enabled`, `fills`) and no application's.
+
+## Progress
+
+- [ ] Step 0 — approval
