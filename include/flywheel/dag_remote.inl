@@ -178,6 +178,36 @@ std::size_t RemoteInput<T>::publish() {
     return 1;
 }
 
+template<typename T>
+bool RemoteInput<T>::record(WireWriter& out) const {
+    if (took_ == Took::Nothing) return false;
+    // A 1 and the value as the edge carries it, so that replay() reads it with
+    // stage(); or a 0 for the absent value.
+    if constexpr (detail::kIsOptional<T>) {
+        if (bare_) {
+            // The edge carries the optional's value alone, and the absent value is nullopt.
+            if (took_ == Took::Value && staged_.has_value()) {
+                out.u8(1);
+                remote::encode<typename T::value_type>(out, *staged_);
+            } else {
+                out.u8(0);
+            }
+            return true;
+        }
+    }
+    out.u8(took_ == Took::Value ? 1 : 0);
+    if (took_ == Took::Value) remote::encode<T>(out, staged_);
+    return true;
+}
+
+template<typename T>
+void RemoteInput<T>::replay(WireReader& in) {
+    const std::uint8_t held = in.u8();
+    if (held > 1) in.fail("holds " + std::to_string(held) + " where an input's record is 0 or 1");
+    if (held == 1) stage(in);
+    else stageAbsent();
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // RemoteQueue<T>
 // ─────────────────────────────────────────────────────────────────────────────
@@ -244,6 +274,22 @@ std::size_t RemoteQueue<T>::publish() {
 }
 
 template<typename T>
+bool RemoteQueue<T>::record(WireWriter& out) const {
+    if (drain_.empty()) return false;
+    // As a queue's part of a frame, so that replay() reads it with stage().
+    out.u32(0);
+    out.count(drain_.size());
+    for (const T& value : drain_) remote::encode<T>(out, value);
+    return true;
+}
+
+template<typename T>
+void RemoteQueue<T>::replay(WireReader& in) {
+    // A recorded batch was within the bound when it was taken.
+    stage(in);
+}
+
+template<typename T>
 void RemoteQueue<T>::settle() {
     // A node dirtied by another input still pulls this queue, and must read []
     // and not the batch it has already had.
@@ -257,6 +303,7 @@ void RemoteQueue<T>::settle() {
 inline Link::Link(std::string name, TransportPtr transport)
     : name_(std::move(name))
     , what_("a message")
+    , recordWhat_(std::string("link '").append(name_).append("': a replay record"))
     , transport_(std::move(transport))
     , status_(dag::Input<LinkStatus>::make(name_ + ".@status")) {}
 
@@ -393,6 +440,24 @@ inline std::size_t Link::applyArrivals() {
     }
     // The peer has just joined: this cycle's frame is this end's whole state.
     if (resend) frame_->requestResend(session);
+    if (tap_) {
+        // After take() and before publish(), which uses up what take() moved.
+        record_.clear();
+        WireWriter out(record_);
+        out.u8(static_cast<std::uint8_t>(status.state));
+        out.u64(status.attaches);
+        const std::size_t countAt = out.size();
+        out.u32(0);
+        std::uint32_t edges = 0;
+        for (std::size_t place = 0; place < imports_.size(); ++place) {
+            const std::size_t edgeAt = record_.size();
+            out.u32(static_cast<std::uint32_t>(place));
+            if (imports_[place]->record(out)) ++edges;
+            else record_.resize(edgeAt);
+        }
+        out.patchU32(countAt, edges);
+        if (edges != 0 || status != status_->get()) tap_(record_);
+    }
     std::size_t fired = 0;
     for (const ImportPtr& edge : imports_) fired += edge->publish();
     queuesHold_ = true;
@@ -403,6 +468,38 @@ inline std::size_t Link::applyArrivals() {
         ++fired;
     }
     return fired;
+}
+
+inline void Link::setTap(std::function<void(ByteSpan record)> tap) { tap_ = std::move(tap); }
+
+inline void Link::replay(const ByteSpan record) {
+    const std::lock_guard lock(mu_);
+    WireReader in(record, recordWhat_);
+    const std::uint8_t state = in.u8();
+    if (state > static_cast<std::uint8_t>(LinkState::Refused))
+        in.fail("holds " + std::to_string(state) + " where a link's state is 0, 1 or 2");
+    const std::uint64_t attaches = in.u64();
+    const std::size_t edges = in.count(5);
+    for (std::size_t i = 0; i < edges; ++i) {
+        const std::size_t place = in.u32();
+        if (place >= imports_.size())
+            in.fail("names import " + std::to_string(place) + " of " + std::to_string(imports_.size()));
+        imports_[place]->replay(in);
+    }
+    in.expectDone();
+    staged_ = LinkStatus{static_cast<LinkState>(state), attaches};
+    arrivals_.store(true, std::memory_order_relaxed);
+}
+
+inline std::string Link::replaySignature() const {
+    std::string signature;
+    for (const ImportPtr& edge : imports_) {
+        const protocol::Want& want = edge->want();
+        if (!signature.empty()) signature += ';';
+        signature.append(want.name).append(":").append(want.type);
+        signature.append(want.mode == EdgeMode::Input ? ":input" : ":queue");
+    }
+    return signature;
 }
 
 inline std::size_t Link::pendingCount() const { return arrivals_.load(std::memory_order_relaxed) ? 1 : 0; }
@@ -911,5 +1008,35 @@ inline void Endpoint::wire(async::Engine& engine) {
         link->open();
     }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LinkReplay
+// ─────────────────────────────────────────────────────────────────────────────
+
+inline LinkReplay::LinkReplay(LinkPtr link, std::vector<Record> records, async::ReplayCoordinatorPtr coordinator)
+    : link_(std::move(link)), records_(std::move(records)), coordinator_(std::move(coordinator)) {}
+
+inline std::shared_ptr<LinkReplay> LinkReplay::make(LinkPtr link, const std::string_view signature,
+                                                    std::vector<Record> records,
+                                                    async::ReplayCoordinatorPtr coordinator) {
+    if (!link || !coordinator) throw std::invalid_argument("dag::remote: LinkReplay::make: null link or coordinator");
+    const std::string now = link->replaySignature();
+    if (signature != now)
+        throw std::invalid_argument(std::string("dag::remote: link '").append(link->linkName())
+            .append("': these records were taken from a link that imported '").append(signature)
+            .append("', and this one imports '").append(now).append("'"));
+    return std::shared_ptr<LinkReplay>(new LinkReplay(std::move(link), std::move(records), std::move(coordinator)));
+}
+
+inline std::size_t LinkReplay::flush() {
+    if (cursor_ >= records_.size() || records_[cursor_].seq != coordinator_->currentSeq()) return 0;
+    link_->replay(records_[cursor_].value);
+    ++cursor_;
+    return 1;
+}
+
+inline std::size_t LinkReplay::pendingCount() const { return records_.size() - cursor_; }
+inline std::string LinkReplay::name() const { return link_->linkName() + ".@replay"; }
+inline void LinkReplay::setWakeHook(std::function<void()> hook) { wakeHook_ = std::move(hook); }
 
 } // namespace dag::remote

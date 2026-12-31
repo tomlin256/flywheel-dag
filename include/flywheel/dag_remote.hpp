@@ -113,6 +113,29 @@
 // A value is encoded on the eval thread, in the cycle that published it. For the
 // shipped wire types a warm cycle allocates nothing.
 //
+// Replay
+// ──────
+// A recorded run of one process is played back alone, with what its peers gave
+// it as recorded input. What a graph saw of a link is what each flush applied,
+// which is not what the transport delivered: frames conflate in between. So the
+// record is taken there. setTap() gives the link a function that a flush calls,
+// on the eval thread, with one record of what it applied: the status, each
+// input that moved or went absent, each queue's batch. An application stores
+// the record with the seq it gives that cycle, as it does for its other
+// sources (dag_replay.hpp).
+//
+// For the replay, the same graph is built with the same links on a transport
+// nobody else opens, and each link is given a LinkReplay, registered with the
+// engine before the endpoint is installed, so that it is flushed before its
+// link. On the cycle whose seq a record carries it stages the record, and the
+// link's own flush applies it as it applied the original. What the replayed
+// engine would send goes nowhere. A link carries no time: a sender's clock
+// crosses as an exported node, and is replayed as its values.
+//
+// replaySignature() names what a link imports. Store it once beside the records:
+// LinkReplay::make() refuses records taken from a link that imported otherwise,
+// where a changed graph would otherwise misread them.
+//
 // State
 // ─────
 // A remote source is not persisted, as an AsyncInput is not. A restored engine
@@ -126,6 +149,7 @@
 //  RemoteQueue<T>          — a source that delivers every value, in batches
 //  Link                    — one peer, its edges and its status
 //  Endpoint                — an engine's links; an IComputeModule
+//  LinkReplay              — plays a link's recorded flushes back into it
 //  protocol::              — the messages, for a transport's tests and tools
 
 #include "dag.hpp"
@@ -134,6 +158,7 @@
 #include "dag_engine.hpp"
 #include "dag_remote_transport.hpp"
 #include "dag_remote_wire.hpp"
+#include "dag_replay.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -260,6 +285,11 @@ public:
     virtual std::size_t publish() = 0;
     /// Eval thread, a flush with nothing staged: a queue goes back to [].
     virtual void settle() = 0;
+    /// Eval thread, between take() and publish(): write what take() moved, for a
+    /// replay. False, with nothing written, when it moved nothing.
+    virtual bool record(WireWriter& out) const = 0;
+    /// Stage what record() wrote.
+    virtual void replay(WireReader& in) = 0;
 
     const protocol::Want& want() const noexcept { return want_; }
 
@@ -364,6 +394,8 @@ private:
     void take() override;
     std::size_t publish() override;
     void settle() override {}
+    bool record(WireWriter& out) const override;
+    void replay(WireReader& in) override;
 
     enum class Took : std::uint8_t { Nothing, Value, Absent };
 
@@ -418,6 +450,8 @@ private:
     void take() override;
     std::size_t publish() override;
     void settle() override;
+    bool record(WireWriter& out) const override;
+    void replay(WireReader& in) override;
 
     std::string name_;
     ValuePtr value_;                 // holds std::vector<T>
@@ -481,6 +515,20 @@ public:
     std::string refusal() const;
 
     const std::string& linkName() const noexcept { return name_; }
+
+    // ── Replay ───────────────────────────────────────────────────────────────
+    /// `tap` is called by each flush that applied something, on the eval thread,
+    /// with one record of it. The record is good only until the call returns.
+    /// Set it between cycles, on the thread that runs them.
+    void setTap(std::function<void(ByteSpan record)> tap);
+
+    /// Stage a record a tap was given, for the next flush to apply. Throws
+    /// WireError for a record that this link's imports cannot read.
+    void replay(ByteSpan record);
+
+    /// What this link imports, as one line: each edge's name, wire type and
+    /// mode. Two links whose signatures are equal read each other's records.
+    std::string replaySignature() const;
 
     // ── IFlushable ───────────────────────────────────────────────────────────
     std::size_t flush() override;
@@ -579,6 +627,9 @@ private:
 
     const std::string name_;
     const std::string what_;                // what a WireError calls one of this link's messages
+    const std::string recordWhat_;          // and one of its replay records
+    std::function<void(ByteSpan)> tap_;     // eval thread
+    Bytes record_;                          // eval thread: the record being given to tap_
     const TransportPtr transport_;
     std::vector<ImportPtr> imports_;        // fixed once wired_
     std::vector<ExportPtr> exports_;        // fixed once wired_
@@ -653,6 +704,46 @@ private:
 };
 
 using EndpointPtr = std::shared_ptr<Endpoint>;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LinkReplay — plays a link's recorded flushes back into it.
+//
+// The counterpart of ReplayInput for a link: it holds the records a tap was
+// given, each with the seq of the cycle that gave it, and on the cycle whose
+// ReplayCoordinator::currentSeq() matches it stages that record in the link.
+// Register it after the coordinator and before the endpoint is installed, so
+// that it is flushed after the one and before the link:
+//
+//   engine.addSource(coordinator);
+//   engine.addSource(LinkReplay::make(link, signature, records, coordinator));
+//   engine.install(endpoint);
+//
+// Records are in ascending seq, each seq at least 1 and used once.
+// ─────────────────────────────────────────────────────────────────────────────
+class LinkReplay final : public async::IFlushable {
+public:
+    using Record = async::ReplaySample<Bytes>;
+
+    /// `signature` is the replaySignature() of the link the records were taken
+    /// from. Throws std::invalid_argument when it is not this link's.
+    static std::shared_ptr<LinkReplay> make(LinkPtr link, std::string_view signature, std::vector<Record> records,
+                                            async::ReplayCoordinatorPtr coordinator);
+
+    std::size_t flush() override;
+    std::size_t pendingCount() const override;
+    std::string name() const override;
+    /// Stored and never called: the coordinator wakes the engine.
+    void setWakeHook(std::function<void()> hook) override;
+
+private:
+    LinkReplay(LinkPtr link, std::vector<Record> records, async::ReplayCoordinatorPtr coordinator);
+
+    LinkPtr link_;
+    std::vector<Record> records_;
+    std::size_t cursor_ = 0;
+    async::ReplayCoordinatorPtr coordinator_;
+    std::function<void()> wakeHook_;
+};
 
 } // namespace dag::remote
 

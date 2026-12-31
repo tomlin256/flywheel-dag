@@ -34,6 +34,7 @@ set(FLYWHEEL_DAG_TESTS
   test_reduction_node
   test_remote_engines
   test_remote_link
+  test_remote_replay
   test_remote_transport
   test_remote_wire
   test_ring_buffer

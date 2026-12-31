@@ -391,3 +391,15 @@ Open the two transport issues (D1), labelled `enhancement` and `engine`, in the 
     `weak_ptr::expired()`, since the Mac's sanitizer finds no leak.
   - `AnImmediateTransportNeedsNoPump` steps two engines on one thread through an `Immediate` transport. No test
     runs two engines under `run()`: that needs a thread.
+- [x] Step 6 — replay (2026-12-31): `Link::setTap()`, `Link::replay()`, `Link::replaySignature()` and
+  `LinkReplay`; `test_remote_replay` (6 tests). Mac and `ubuntu-dev`: 165 of 165.
+  - **Deviation from D11: no `ReplayTransport`.** Frames conflate between the transport and the flush, so the
+    peer's messages do not say what a graph saw in which cycle. The tap is given one record of what a flush
+    applied (the status, each input that moved or went absent, each queue's batch), and `LinkReplay`, an
+    `IFlushable` registered before the endpoint, stages the record in the link on the cycle whose
+    `ReplayCoordinator` seq it carries. The link's own flush then applies it as it applied the original. The
+    replayed link sits on a transport nobody else opens, so what it would send goes nowhere.
+  - The test runs a parent and a child live (absent, attached, a batch of three queued values, detached,
+    attached again), then replays each alone and compares every output callback's value and cycle number.
+  - `replaySignature()` names what a link imports; `LinkReplay::make()` refuses records taken under another.
+  - A flush that applied nothing records nothing: 5 records for the parent's 18 cycles.
