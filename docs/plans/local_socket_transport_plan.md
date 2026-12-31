@@ -1,8 +1,9 @@
 # A Local Socket Transport: Engines in Two Processes on One Host
 
-**Status: approved (2026-12-31), in progress.** Approved as written, so D1 to D10 stand at their defaults. One
+**Status: done (2026-12-31), released in v1.9.0.** Approved as written, so D1 to D10 stood at their defaults. One
 thing was measured before writing: a probe of a Unix domain stream socket on this Mac and in the Linux container
-(under "What I read"), because the test design rests on it. What each step finds is under Progress.
+(under "What I read"), because the test design rests on it. What each step found, and where it left the plan, is
+under Progress; the result is under Outcome.
 
 Closes [flywheel-dag#141](https://github.com/tomlin256/flywheel-dag/issues/141), in the
 [Distributed graphs milestone](https://github.com/tomlin256/flywheel-dag/milestone/7). The contract it implements
@@ -446,3 +447,58 @@ v1.9.0 by `docs/releasing.md` (D9). Closing comment on flywheel-dag#141, then cl
     two rows. The contract is the comment block of `dag_remote_local_socket.hpp`. `dag_graph.hpp`'s sentence
     on POSIX names the new header, and `dag_remote_transport.hpp` points at it.
   - `docs/engine_rules.md` and `CLAUDE.md` gained nothing: no rule turned up that the header does not carry.
+- [x] Step 8 — release (2026-12-31). v1.9.0, by `docs/releasing.md`: `build: release v1.9.0`, the tag and the
+  release page. Gate, with `-Werror=author -Werror=deprecated -DFLYWHEEL_DAG_CLANG_TIDY=clang-tidy`:
+  `relwithdebinfo-macos-arm64` 179 of 179, `relwithdebinfo-linux-arm64` (GCC 13.3) 179 of 179, and both
+  benchmarks' `--invariants` equal to their files on both.
+
+## Outcome
+
+Released as v1.9.0: a minor release, since everything a consumer can see is a new name, in a header nothing else
+includes.
+
+**What a consumer gets.** `dag_remote_local_socket.hpp`: `LocalSocketTransport::listen()` and `connect()` on a
+socket path, `LocalSocketOptions`, and the macro `FLYWHEEL_DAG_HAS_LOCAL_SOCKET`. An `Endpoint` and its links are
+declared as they are in one process; only the transport's line differs. `examples/two_processes.cpp` is two
+processes that do it.
+
+**The issue's list.**
+
+| Asked | Result |
+|---|---|
+| One side listens and the other connects, either first, each retrying | A listener and any number of connectors on a path; an end that is down tries again every `retryInterval` |
+| Several links: one socket or one each, with the cost | One connection for each link on one path (D2); what an idle one costs is measured, and is flywheel-dag#143 |
+| Whole messages in order, with a bound on the length | A `u32` length and the bytes; over `maxMessageBytes` the connection closes before the message is read |
+| `onUp` and `onDown` in pairs, from a closed socket and from a peer that stops reading | In pairs; a closed or killed peer at once, one that stops reading after `stallTimeout` |
+| `send()` false while the buffer is full, and `onWritable` | One non-blocking `sendmsg()`; a part the socket did not take is kept, and `onWritable` follows a refused send |
+| A thread of its own, one handler call at a time | `Drive::Thread`; handlers are called from the transport's passes and nowhere else |
+| In the headers or a library | The headers, opt-in (D1) |
+| A test without sleeps or timeouts | `Drive::Caller` and `step(elapsed)`: 33 tests on one thread; 6 with threads and one with two processes wait on what a callback does |
+| A stale path, a second listener, another version | A lock file owns the path: a stale file is replaced and a second listener throws. Another transport version reads `Absent` with a `warn`; another link protocol version reads `Refused` |
+| A `bench_remote` row for two processes | `two-process`, and `socket` beside `loopback` |
+| Windows | None yet, stated in the header and the README |
+
+**Figures** (macOS arm64, three runs, load average 15): `loopback` 486 to 519 ns a cycle, `socket` 1815 to 1879,
+`two-process` 15.5 to 16.5 µs a round trip. No row allocates.
+
+**Where the result differs from the plan as approved.** Each is under Progress with its reason.
+
+- Steps 1 to 3 were one commit.
+- No helper executable: the second process is the test, the benchmark or the example started again (D10's
+  substance holds).
+- Added, none of them asked for: a transport that is destroyed closes its sockets whoever holds a channel; a
+  listener closes a connection that does not name its link within `stallTimeout`; a listener that cannot accept
+  looks again after `retryInterval`; a listener reads a link's old connection to its end before it turns a new
+  one away; the thread reads only what `poll()` reported.
+- Not asserted: that no allocation of an announced length is made. The counter counts allocations and not sizes.
+
+**Not covered.** Windows. A transport between hosts (flywheel-dag#142). Authentication: whoever may open the path
+may attach. A peer that stops reading while this end has nothing to send. The stall and retry timers under a
+thread, which are the stepped code with `steady_clock` as the time. The cost of `poll()` with many idle links
+(flywheel-dag#143).
+
+**Left for later.** No CI run on these commits was seen before the tag: `CI` and `clang-tidy` on the release
+commit, and the next nightly `Sanitizers`, are to be read once they finish. CI's x86-64 leg and GCC 15 were not
+built locally. The full suite was not run under a sanitizer locally, only the two new suites. The two-process
+test, the example and `bench_remote`'s `two-process` row each start a process: this is the first time CI's
+runners are asked to do that.
