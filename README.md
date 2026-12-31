@@ -53,7 +53,7 @@ evaluates only the part of the graph they dirtied.
 include(FetchContent)
 FetchContent_Declare(flywheel_dag
   GIT_REPOSITORY https://github.com/tomlin256/flywheel-dag.git
-  GIT_TAG        v1.8.0)
+  GIT_TAG        v1.9.0)
 FetchContent_MakeAvailable(flywheel_dag)
 
 target_link_libraries(my_app PRIVATE flywheel::dag)
