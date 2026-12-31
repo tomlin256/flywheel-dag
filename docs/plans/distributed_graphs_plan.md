@@ -1,8 +1,9 @@
 # Distributed Graphs: One Engine's Outputs Drive Another Engine's Sources
 
-**Status: approved (2026-12-31), in progress.** Approved as written, so D1 to D13 stand at their defaults. Nothing
-was prototyped before approval: the design was read off the code at `34e874e`, and each claim about cost is a bar
-a step must meet, with the measurement named there, not a figure.
+**Status: done (2026-12-31), released in v1.8.0.** Approved as written, so D1 to D13 stood at their defaults.
+Nothing was prototyped before approval: the design was read off the code at `34e874e`, and each claim about cost
+was a bar a step had to meet. What each step found, and where it left the plan, is under Progress; the result is
+under Outcome.
 
 Closes [flywheel-dag#140](https://github.com/tomlin256/flywheel-dag/issues/140), the first issue of the
 [Distributed graphs milestone](https://github.com/tomlin256/flywheel-dag/milestone/7).
@@ -441,3 +442,65 @@ Open the two transport issues (D1), labelled `enhancement` and `engine`, in the 
     block of `dag_remote.hpp`, which the rules file now lists among the blocks to read first.
   - The example shows one thing the README states: at each attach a worker first reports the load of the rate
     it holds while it has no controller, then the load of the controller's rate.
+- [x] Step 10 — follow-ups, release (2026-12-31).
+  - `TwoEnginesThatRunOnTwoThreadsPassAValueBackAndForth` (`test_remote_engines`, 11 tests): two engines, each in
+    `run()` on a thread of its own, over an `Immediate` transport, pass 501 values back and forth and stop
+    themselves. It closes the gap Step 5 recorded. Nothing in it waits on a clock.
+  - Sanitizers, on the Mac: `test_remote_engines`, `test_remote_link`, `test_remote_transport`,
+    `test_remote_wire`, `test_remote_replay`, `test_dag_graph` and `two_engines` under `tsan-macos-arm64` and
+    under `asan-macos-arm64`: no finding. The threaded test ran five more times under ThreadSanitizer: none.
+  - Follow-ups opened, both `enhancement` and `engine`, in the Distributed graphs milestone:
+    [flywheel-dag#141](https://github.com/tomlin256/flywheel-dag/issues/141), a local socket transport, and
+    [flywheel-dag#142](https://github.com/tomlin256/flywheel-dag/issues/142), a network transport.
+  - **House style, corrected before the release (Rob, 2026-12-31).** `InProcessTransport` had every body in its
+    class, and `WireWriter`, `WireReader` and `WireType<bool>` had theirs in `dag_remote_wire.hpp`. A header
+    declares and its `.inl` defines: the bodies moved to a new `dag_remote_transport.inl` and to
+    `dag_remote_wire.inl`, with the two left in `dag_remote.hpp` moved to `dag_remote.inl`. One-line accessors
+    stay in the class, as in the older headers. No behaviour changed, and both benchmarks' exact columns are
+    as they were.
+  - Release gate (`docs/releasing.md`, step 4), with `-Werror=author -Werror=deprecated
+    -DFLYWHEEL_DAG_CLANG_TIDY=clang-tidy`: `relwithdebinfo-macos-arm64` 171 of 171, `relwithdebinfo-linux-arm64`
+    (GCC 13.3) 171 of 171, and both benchmarks' `--invariants` equal to their files on both.
+
+## Outcome
+
+Released as v1.8.0: a minor release, since everything a consumer can see is a new name.
+
+**What a consumer gets.** `dag_remote.hpp` (with `dag_remote_transport.hpp` and `dag_remote_wire.hpp`): an
+`Endpoint` installed in an engine, a `Link` per peer, `output<T>()` for a node that leaves, and `input<T>()`,
+`optionalInput<T>()` and `queue<T>()` for a source that arrives, a status node per link, `LinkReplay` for a
+process replayed alone, and `InProcessTransport`. `GraphExporter::toDot()` draws a remote edge. `Engine` was not
+edited.
+
+**The issue's bars.**
+
+| Bar | Result |
+|---|---|
+| A cycle's changes arrive together | One frame per sender cycle, applied in one flush (`test_remote_link`) |
+| A peer may be absent, leave and return | Absent value and status node; full state at each attach (`AChildGoesAndComesBackWhileTheOthersRun`) |
+| A parent and several children | A parent with three child engines (`test_remote_engines`) |
+| A loop through two engines | One cycle of each (`ALoopThroughTwoEnginesIsOneCycleOfEach`) |
+| Never blocks a cycle | The outbox conflates inputs and bounds queues while the transport has no room |
+| Allocation-free once warm | 0 allocations a cycle receiving, sending, and in all three `bench_remote` rows |
+| Deterministic tests | Every suite steps its engines and pumps the transport; one test uses two threads and no clock |
+| Replay of one process alone | Parent and child each replayed alone, same value in the same cycle (`test_remote_replay`) |
+| Restore | Absent is not a sample to a restored node; the first frame is (`ARestoredChildReadsItsParentsCurrentValueAtTheAttach`) |
+| Mismatched ends | Both ends `Refused`, each naming the edge and the two types |
+
+**Where the result differs from the plan as approved.**
+
+- No `ReplayTransport`: frames conflate before a graph sees them, so the tap records what each flush applied
+  and `LinkReplay` stages it (Step 6).
+- `optionalInput<T>()` and `std::optional<T>` as a wire type were added (Step 5).
+- An edge has one name on a link, whichever way it goes, and each end's status and frame node carry the
+  endpoint's name (Step 7). Both came from drawing two engines together.
+- A quiet link costs about 2 ns a cycle on this Mac, not "within noise" (Step 8).
+- `docs/engine_rules.md` gained the header's name and no rule: it had no room, and the header carries them
+  (Step 9).
+
+**Not covered.** Two processes: there is no transport between them yet (flywheel-dag#141, flywheel-dag#142). No
+test ran on a big-endian host. A link carries no authentication, which is a transport's to add.
+
+**Left for later.** No CI run on these commits was seen before the tag: `CI` and `clang-tidy` on the release
+commit, and the next nightly `Sanitizers`, are to be read once they finish. CI's x86-64 leg was not built
+locally. The full suite was not run under a sanitizer locally, only the seven programs above.
