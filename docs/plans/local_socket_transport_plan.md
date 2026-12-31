@@ -351,9 +351,6 @@ v1.9.0 by `docs/releasing.md` (D9). Closing comment on flywheel-dag#141, then cl
   - **`Drive` is not here yet.** The transport has `step(elapsed)` and no thread; Step 4 adds the option.
   - **A transport that is destroyed closes its sockets**, and a listener its hold on the path, whoever still
     holds a channel: a channel shares the transport's state, so that its `send()` has something to refuse.
-  - **A connection that is lost is tried again at once**, and then every `retryInterval`. An end that closes and
-    opens inside a message (`Link::bounce()`) joins again in the same round on the connector's side. A length
-    over the bound, and every refusal of the preamble, wait the interval.
   - **A listener closes a connection that has not named its link within `stallTimeout`**: without it a process
     that connects and says nothing holds a descriptor for as long as it likes.
   - **After a refused `send()` a smaller message may be taken**: the socket had no room for the first and has
@@ -371,3 +368,18 @@ v1.9.0 by `docs/releasing.md` (D9). Closing comment on flywheel-dag#141, then cl
     asks for the SDK's and glibc's internal headers (`sys/_types/_iovec_t.h`, `bits/types/struct_iovec.h`)
     where the code includes the POSIX ones.
   - A connector with no listener logs at `info`, once: either side may start first, so it is not a warning.
+- [x] Step 4 — a thread of its own (2026-12-31). `LocalSocketOptions::drive`: `Drive::Thread`, the default, and
+  `Drive::Caller`. `test_remote_local_socket` is 37 tests: five with threads, each waiting on a promise a
+  handler keeps, and one more stepped. 173 of 173 on both trees. Under `tsan-macos-arm64` and
+  `asan-macos-arm64` the suite and the five threaded tests 20 times more: no finding. The suite 30 times in a
+  row on each platform: 30 passes.
+  - **Every retry waits `retryInterval`, a lost connection's too.** Steps 1 to 3 tried a lost connection again
+    at once, which with a handler that throws, or a peer that closes as soon as it has joined, is a loop at
+    the speed of a handshake. A connector's end still connects at once when it is opened.
+  - **A listener that cannot accept** (no descriptor left) logs once and looks again after `retryInterval`,
+    and its thread stops waiting on the listening socket meanwhile, where it would otherwise spin. Found
+    while writing the thread's wait; `AListenerThatCannotAcceptSaysSoOnceAndLooksAgainAfterTheInterval`
+    lowers `RLIMIT_NOFILE` to make it happen. Linux keeps the connection queued and macOS drops it, and the
+    test holds for both.
+  - The stall and retry timers are tested stepped only: under a thread they are the same code with
+    `steady_clock` as the time, and a test of them would have to wait on a clock.

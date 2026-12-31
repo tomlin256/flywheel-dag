@@ -27,9 +27,10 @@
 //     auto controller = LocalSocketTransport::listen("/run/app/links.sock", options);
 //     auto worker     = LocalSocketTransport::connect("/run/app/links.sock", options);
 //
-// Either may start first. An end that is down tries again every retryInterval:
-// a connector with no listener to reach, or one the listener turned away. A
-// connection that is lost is tried again at once, and then every retryInterval.
+// Either may start first. A connector's end connects when it is opened, and
+// from then on an end that is down tries again every retryInterval, whatever
+// took it down: no listener to reach, a listener that turned it away, or a
+// connection that was lost.
 //
 // What is turned away, and what the ends read
 // ────────────────────────────────────────────
@@ -68,22 +69,34 @@
 //
 // Driving it
 // ──────────
-// A transport does its work in step(): it accepts and connects, reads what has
+// A transport does its work in passes: it accepts and connects, reads what has
 // arrived and tells the handlers, writes what was waiting, and closes what has
-// closed or stalled. Handlers are called from step() and from nowhere else.
-// step(elapsed) is also the transport's only clock: retryInterval and
-// stallTimeout are measured in the time step() has been handed.
+// closed or stalled. Handlers are called from a pass and from nowhere else, so
+// from one thread at a time.
+//
+//   Drive::Thread  a thread of the transport's own makes a pass whenever a
+//                  socket has something, an end was opened or closed, a send()
+//                  was refused, or a retry or a stall is due. It measures time
+//                  with std::chrono::steady_clock. An exception from a handler
+//                  has nobody to go to: it is logged at `error`, and the end's
+//                  connection is closed and tried again.
+//   Drive::Caller  no thread. step(elapsed) is one pass and the transport's only
+//                  clock: retryInterval and stallTimeout are measured in the
+//                  time step() has been handed. An exception from a handler
+//                  leaves through step(), and the call it was thrown from counts
+//                  as made.
 //
 // Every effect of one end's call on a local socket is visible to the other end's
-// next call, so two transports stepped in turn from one thread need no wait:
+// next call, so two transports stepped in turn from one thread need no wait,
+// which is how a test drives two engines:
 //
 //     a.step(); ta->step(); tb->step(); b.step();
 //
-// An exception from a handler leaves through step(). The call it was thrown from
-// counts as made.
-//
 // A handler that is destroyed while its channel lives is an end that closed, as
-// the contract says, and is found at the next step().
+// the contract says, and is found at the next pass.
+//
+// A transport may be destroyed from any thread, its own included (the last
+// reference let go inside a handler's call).
 //
 // A connection keeps one buffer for what it reads and one for what waits to be
 // written, each grown to the largest message it has carried: nothing allocates
@@ -104,6 +117,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -112,6 +126,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -146,6 +161,10 @@ struct LocalSocketOptions {
 
     /// SO_SNDBUF for each connection; 0 leaves the system's.
     std::size_t sendBufferBytes = 0;
+
+    /// Who makes the transport's passes: see "Driving it".
+    enum class Drive : std::uint8_t { Thread, Caller };
+    Drive drive = Drive::Thread;
 };
 
 class LocalSocketTransport final : public ITransport {
@@ -166,17 +185,18 @@ public:
     /// bytes, and std::logic_error when this transport already has `link` open.
     ChannelPtr open(std::string_view link, ChannelHandlerPtr handler) override;
 
-    /// Advance the transport's time by `elapsed` and do everything that is due.
-    /// Returns the calls made to handlers; 0 from inside a step(). Throws
-    /// std::invalid_argument for a negative `elapsed`.
+    /// For Drive::Caller: advance the transport's time by `elapsed` and make a
+    /// pass. Returns the calls made to handlers; 0 from inside a step(). Throws
+    /// std::invalid_argument for a negative `elapsed`, and std::logic_error on a
+    /// transport with a thread of its own.
     std::size_t step(Duration elapsed = Duration::zero());
 
     /// The longest path a socket may have on this platform.
     static std::size_t maxPathBytes() noexcept { return sizeof(sockaddr_un{}.sun_path) - 1; }
 
-    /// Closes every connection, and a listener's socket and its hold on the
-    /// path. The ends are told nothing more, and their channels refuse every
-    /// send().
+    /// Ends the transport's thread, and closes every connection and a
+    /// listener's socket and its hold on the path. The ends are told nothing
+    /// more, and their channels refuse every send().
     ~LocalSocketTransport() override;
     LocalSocketTransport(const LocalSocketTransport&) = delete;
     LocalSocketTransport& operator=(const LocalSocketTransport&) = delete;
@@ -224,6 +244,10 @@ private:
 
         /// The transport has gone: every socket is closed and every end with it.
         void shutdown() noexcept;
+
+        /// What the transport's thread runs, until stop().
+        void run();
+        void stop() noexcept;
 
     private:
         static constexpr std::size_t npos = std::numeric_limits<std::size_t>::max();
@@ -307,8 +331,21 @@ private:
 
         void bindAndListen(std::string_view call);
 
-        /// Non-blocking, closed on exec, no SIGPIPE, and the configured buffer.
+        /// Non-blocking and closed on exec.
+        static bool dontBlock(int fd);
+
+        /// The same, with no SIGPIPE and the configured buffer.
         bool prepare(int fd) const;
+
+        /// Passes until one leaves nothing to do.
+        void passes(std::unique_lock<std::mutex>& lock);
+
+        /// Have the transport's thread make a pass.
+        void wake() noexcept;
+
+        /// What the thread waits on, into pollSet_. Returns how long it may
+        /// wait, in poll()'s milliseconds: -1 is until a socket has something.
+        int fillPollSet();
 
         /// One round of everything: see "Driving it".
         void pass(std::unique_lock<std::mutex>& lock);
@@ -321,8 +358,8 @@ private:
         void shutEnd(std::size_t end) noexcept;
 
         /// Close the connection. Its end, if it has one, is told onDown if it was
-        /// up, and a connector's tries again after `delay`.
-        void drop(std::unique_lock<std::mutex>& lock, std::size_t connection, Duration delay);
+        /// up, and a connector's tries again after retryInterval.
+        void drop(std::unique_lock<std::mutex>& lock, std::size_t connection);
 
         void acceptAll();
         void connectDue(std::unique_lock<std::mutex>& lock);
@@ -347,6 +384,10 @@ private:
         bool tell(std::unique_lock<std::mutex>& lock, std::size_t end, std::uint64_t id, Tell what,
                   ByteSpan message = {});
 
+        /// A handler threw on the transport's thread: say so, and close the
+        /// end's connection.
+        void failed(std::size_t end, std::uint64_t id, const std::exception_ptr& thrown);
+
         /// Log why an end is down, unless that is what was last logged for it.
         void note(End& end, spdlog::level::level_enum level, std::string reason) const;
 
@@ -359,6 +400,7 @@ private:
         const Duration stall_;
         const std::size_t maxMessage_;
         const std::size_t sendBuffer_;
+        const LocalSocketOptions::Drive drive_;
 
         std::mutex mu_;
         FileDescriptor lock_;       // a listener's hold on "<path>.lock"
@@ -372,11 +414,21 @@ private:
         bool dirty_ = false;        // an end opened or closed: the pass has more to do
         std::size_t calls_ = 0;
         std::string stranger_;      // what noteStranger() last logged
+        Duration acceptAfter_{0};   // a listener that could not accept waits until then
+        FileDescriptor wakeRead_;   // a pipe: a byte in it ends the thread's wait
+        FileDescriptor wakeWrite_;
+        bool woken_ = false;        // a byte is in the pipe
+        bool stop_ = false;
+        std::vector<pollfd> pollSet_;   // the thread's alone
     };
 
     explicit LocalSocketTransport(std::shared_ptr<Core> core) : core_(std::move(core)) {}
 
+    static std::shared_ptr<LocalSocketTransport> make(Core::Role role, std::string_view path,
+                                                      const LocalSocketOptions& options, std::string_view call);
+
     std::shared_ptr<Core> core_;
+    std::thread thread_;   // Drive::Thread's; it shares core_
 };
 
 } // namespace dag::remote

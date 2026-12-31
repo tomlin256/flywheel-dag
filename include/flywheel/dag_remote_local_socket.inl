@@ -53,14 +53,24 @@ inline LocalSocketOptions::Duration requiredDuration(const std::optional<LocalSo
 
 inline std::shared_ptr<LocalSocketTransport> LocalSocketTransport::listen(const std::string_view path,
                                                                           const LocalSocketOptions& options) {
-    return std::shared_ptr<LocalSocketTransport>(
-        new LocalSocketTransport(std::make_shared<Core>(Core::Role::Listener, path, options, "listen")));
+    return make(Core::Role::Listener, path, options, "listen");
 }
 
 inline std::shared_ptr<LocalSocketTransport> LocalSocketTransport::connect(const std::string_view path,
                                                                            const LocalSocketOptions& options) {
-    return std::shared_ptr<LocalSocketTransport>(
-        new LocalSocketTransport(std::make_shared<Core>(Core::Role::Connector, path, options, "connect")));
+    return make(Core::Role::Connector, path, options, "connect");
+}
+
+inline std::shared_ptr<LocalSocketTransport> LocalSocketTransport::make(const Core::Role role,
+                                                                        const std::string_view path,
+                                                                        const LocalSocketOptions& options,
+                                                                        const std::string_view call) {
+    auto core = std::make_shared<Core>(role, path, options, call);
+    std::shared_ptr<LocalSocketTransport> transport(new LocalSocketTransport(core));
+    // The thread shares the core and not the transport, which it would keep alive.
+    if (options.drive == LocalSocketOptions::Drive::Thread)
+        transport->thread_ = std::thread([core = std::move(core)] { core->run(); });
+    return transport;
 }
 
 inline ChannelPtr LocalSocketTransport::open(const std::string_view link, ChannelHandlerPtr handler) {
@@ -69,7 +79,19 @@ inline ChannelPtr LocalSocketTransport::open(const std::string_view link, Channe
 
 inline std::size_t LocalSocketTransport::step(const Duration elapsed) { return core_->step(elapsed); }
 
-inline LocalSocketTransport::~LocalSocketTransport() { core_->shutdown(); }
+inline LocalSocketTransport::~LocalSocketTransport() {
+    core_->stop();
+    if (thread_.joinable()) {
+        // Destroyed inside a handler's call, this is the thread: it cannot wait
+        // for itself, and it ends once that call returns.
+        if (thread_.get_id() == std::this_thread::get_id()) {
+            thread_.detach();
+        } else {
+            thread_.join();
+        }
+    }
+    core_->shutdown();
+}
 
 inline LocalSocketTransport::FileDescriptor&
 LocalSocketTransport::FileDescriptor::operator=(FileDescriptor&& other) noexcept {
@@ -98,7 +120,8 @@ inline LocalSocketTransport::Core::Core(const Role role, const std::string_view 
     , stall_(detail::requiredDuration(options.stallTimeout, "stallTimeout",
                                       "how long a peer may leave bytes waiting, or LocalSocketOptions::never", call))
     , maxMessage_(options.maxMessageBytes)
-    , sendBuffer_(options.sendBufferBytes) {
+    , sendBuffer_(options.sendBufferBytes)
+    , drive_(options.drive) {
     const std::string prefix = std::string("LocalSocketTransport::").append(call).append("('").append(path_)
                                    .append("'): ");
     if (maxMessage_ == 0 || maxMessage_ > std::numeric_limits<std::uint32_t>::max())
@@ -111,6 +134,14 @@ inline LocalSocketTransport::Core::Core(const Role role, const std::string_view 
         throw std::invalid_argument(prefix + "the path is " + std::to_string(path_.size())
                                     + " bytes, and a socket's path is at most " + std::to_string(maxPathBytes())
                                     + " on this platform");
+    if (drive_ == LocalSocketOptions::Drive::Thread) {
+        std::array<int, 2> ends{-1, -1};
+        if (::pipe(ends.data()) != 0) throw std::runtime_error(prefix + "cannot make a pipe: " + errorText(errno));
+        wakeRead_ = FileDescriptor(ends[0]);
+        wakeWrite_ = FileDescriptor(ends[1]);
+        if (!dontBlock(ends[0]) || !dontBlock(ends[1]))
+            throw std::runtime_error(prefix + "cannot make a pipe: " + errorText(errno));
+    }
     if (role_ == Role::Listener) bindAndListen(call);
 }
 
@@ -195,12 +226,15 @@ inline bool LocalSocketTransport::Core::hasMagic(const Connection& c) noexcept {
     return have == 0 || std::memcmp(c.in.data() + c.inHead, detail::kLocalSocketMagic.data(), have) == 0;
 }
 
-inline bool LocalSocketTransport::Core::prepare(const int fd) const {
+inline bool LocalSocketTransport::Core::dontBlock(const int fd) {
     const int flags = ::fcntl(fd, F_GETFL);
     if (flags < 0) return false;
     const unsigned nonBlocking = static_cast<unsigned>(flags) | static_cast<unsigned>(O_NONBLOCK);
-    if (::fcntl(fd, F_SETFL, static_cast<int>(nonBlocking)) != 0) return false;
-    if (::fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) return false;
+    return ::fcntl(fd, F_SETFL, static_cast<int>(nonBlocking)) == 0 && ::fcntl(fd, F_SETFD, FD_CLOEXEC) == 0;
+}
+
+inline bool LocalSocketTransport::Core::prepare(const int fd) const {
+    if (!dontBlock(fd)) return false;
 #ifdef SO_NOSIGPIPE
     const int on = 1;
     if (::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on)) != 0) return false;
@@ -247,12 +281,16 @@ inline ChannelPtr LocalSocketTransport::Core::open(const std::string_view link, 
     end.nextAttempt = now_;
     end.reason.clear();
     dirty_ = true;
+    wake();
     return channel;
 }
 
 inline void LocalSocketTransport::Core::close(const std::size_t end, const std::uint64_t id) noexcept {
     const std::lock_guard lock(mu_);
-    if (end < ends_.size() && ends_[end].open && ends_[end].id == id) shutEnd(end);
+    if (end < ends_.size() && ends_[end].open && ends_[end].id == id) {
+        shutEnd(end);
+        wake();
+    }
 }
 
 inline bool LocalSocketTransport::Core::send(const std::size_t end, const std::uint64_t id, const ByteSpan message) {
@@ -267,7 +305,7 @@ inline bool LocalSocketTransport::Core::send(const std::size_t end, const std::u
     Connection& c = *connections_[from.connection];
     if (c.state != Connection::State::Joined || c.closing) return false;
     if (c.outHead != c.out.size()) {
-        c.refused = true;
+        c.refused = true;   // the pass that writes the rest tells the end of room
         return false;
     }
     std::array<std::byte, kPrefixBytes> prefix{};
@@ -293,6 +331,7 @@ inline bool LocalSocketTransport::Core::send(const std::size_t end, const std::u
             c.closing = true;
             dirty_ = true;
         }
+        wake();
         return false;
     }
     const auto sent = static_cast<std::size_t>(taken);
@@ -306,12 +345,15 @@ inline bool LocalSocketTransport::Core::send(const std::size_t end, const std::u
     } else {
         c.out.insert(c.out.end(), message.begin() + static_cast<std::ptrdiff_t>(sent - prefix.size()), message.end());
     }
+    wake();
     return true;
 }
 
 inline std::size_t LocalSocketTransport::Core::step(const Duration elapsed) {
     if (elapsed < Duration::zero())
         throw std::invalid_argument("LocalSocketTransport::step: time does not go back");
+    if (drive_ == LocalSocketOptions::Drive::Thread)
+        throw std::logic_error("LocalSocketTransport::step: this transport has a thread of its own (Drive::Thread)");
     std::unique_lock lock(mu_);
     if (stepping_) return 0;
     now_ += elapsed;
@@ -322,11 +364,82 @@ inline std::size_t LocalSocketTransport::Core::step(const Duration elapsed) {
         ~Done() { stepping = false; }
     } const done{stepping_};
     calls_ = 0;
+    passes(lock);
+    return calls_;
+}
+
+inline void LocalSocketTransport::Core::passes(std::unique_lock<std::mutex>& lock) {
     do {
         dirty_ = false;
         pass(lock);
-    } while (dirty_);
-    return calls_;
+    } while (dirty_ && !stop_);
+}
+
+inline void LocalSocketTransport::Core::wake() noexcept {
+    if (drive_ != LocalSocketOptions::Drive::Thread || woken_) return;
+    const std::byte one{1};
+    woken_ = ::write(wakeWrite_.get(), &one, 1) == 1;
+}
+
+inline void LocalSocketTransport::Core::stop() noexcept {
+    const std::lock_guard lock(mu_);
+    stop_ = true;
+    wake();
+}
+
+inline void LocalSocketTransport::Core::run() {
+    std::unique_lock lock(mu_);
+    auto last = std::chrono::steady_clock::now();
+    while (!stop_) {
+        const auto present = std::chrono::steady_clock::now();
+        now_ += std::chrono::duration_cast<Duration>(present - last);
+        last = present;
+        passes(lock);
+        if (stop_) break;
+        const int wait = fillPollSet();
+        // Outside the lock: a send(), an open() or a close() on another thread
+        // writes to the pipe and this returns.
+        lock.unlock();
+        ::poll(pollSet_.data(), static_cast<nfds_t>(pollSet_.size()), wait);
+        lock.lock();
+        std::array<std::byte, 16> drained{};
+        while (::read(wakeRead_.get(), drained.data(), drained.size()) > 0) {
+        }
+        woken_ = false;
+    }
+}
+
+inline int LocalSocketTransport::Core::fillPollSet() {
+    const auto events = [](const bool alsoRoom) {
+        const unsigned wanted = static_cast<unsigned>(POLLIN) | (alsoRoom ? static_cast<unsigned>(POLLOUT) : 0U);
+        return static_cast<short>(wanted);
+    };
+    Duration due = Duration::max();
+    pollSet_.clear();
+    pollSet_.push_back(pollfd{wakeRead_.get(), events(false), 0});
+    if (listener_) {
+        if (now_ >= acceptAfter_) {
+            pollSet_.push_back(pollfd{listener_.get(), events(false), 0});
+        } else {
+            due = std::min(due, acceptAfter_);
+        }
+    }
+    const bool stalls = stall_ != LocalSocketOptions::never;
+    for (const std::unique_ptr<Connection>& held : connections_) {
+        const Connection& c = *held;
+        if (c.state == Connection::State::Free) continue;
+        pollSet_.push_back(pollfd{c.fd.get(), events(c.refused || c.outHead != c.out.size()), 0});
+        const bool timed = c.state == Connection::State::Joined ? c.timing : role_ == Role::Listener;
+        if (stalls && timed) due = std::min(due, c.since + stall_);
+    }
+    if (role_ == Role::Connector)
+        for (const End& end : ends_)
+            if (end.open && end.connection == npos) due = std::min(due, end.nextAttempt);
+    if (due == Duration::max()) return -1;
+    if (due <= now_) return 0;
+    // Rounded up: a wait that ends a fraction early would find nothing due.
+    const auto millis = std::chrono::ceil<std::chrono::milliseconds>(due - now_).count();
+    return static_cast<int>(std::min<std::chrono::milliseconds::rep>(millis, std::numeric_limits<int>::max()));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -337,7 +450,7 @@ inline void LocalSocketTransport::Core::pass(std::unique_lock<std::mutex>& lock)
     sweep();
     for (std::size_t i = 0; i < connections_.size(); ++i)
         if (connections_[i]->state != Connection::State::Free && connections_[i]->closing)
-            drop(lock, i, Duration::zero());
+            drop(lock, i);
     // Joined connections first: one that has closed frees its end for a
     // connection that is waiting to take it.
     for (std::size_t i = 0; i < connections_.size(); ++i)
@@ -367,8 +480,7 @@ inline void LocalSocketTransport::Core::shutEnd(const std::size_t end) noexcept 
     dirty_ = true;
 }
 
-inline void LocalSocketTransport::Core::drop(std::unique_lock<std::mutex>& lock, const std::size_t connection,
-                                             const Duration delay) {
+inline void LocalSocketTransport::Core::drop(std::unique_lock<std::mutex>& lock, const std::size_t connection) {
     Connection& c = *connections_[connection];
     const std::size_t end = c.end;
     const std::uint64_t id = c.endId;
@@ -385,8 +497,7 @@ inline void LocalSocketTransport::Core::drop(std::unique_lock<std::mutex>& lock,
     if (end == npos || !ends_[end].open || ends_[end].id != id) return;
     End& owner = ends_[end];
     owner.connection = npos;
-    owner.nextAttempt = now_ + delay;
-    if (role_ == Role::Connector && delay == Duration::zero()) dirty_ = true;   // due in this step
+    owner.nextAttempt = now_ + retry_;
     tell(lock, end, id, Tell::Down);
 }
 
@@ -398,11 +509,18 @@ inline std::size_t LocalSocketTransport::Core::freeConnection() {
 }
 
 inline void LocalSocketTransport::Core::acceptAll() {
+    if (now_ < acceptAfter_ || !listener_) return;
     for (;;) {
         FileDescriptor fd(::accept(listener_.get(), nullptr, nullptr));
         if (!fd) {
-            if (errno == EINTR || errno == ECONNABORTED) continue;
-            return;   // nobody is waiting
+            const int error = errno;
+            if (error == EINTR || error == ECONNABORTED) continue;
+            if (detail::wouldBlock(error)) return;   // nobody is waiting
+            // Out of descriptors, most likely. Whoever is waiting stays in the
+            // queue, and the listener looks again after the interval.
+            noteStranger("the listener at '" + path_ + "' cannot accept a connection: " + errorText(error));
+            acceptAfter_ = now_ + retry_;
+            return;
         }
         if (!prepare(fd.get())) continue;
         Connection& c = *connections_[freeConnection()];
@@ -442,7 +560,7 @@ inline void LocalSocketTransport::Core::connectDue(std::unique_lock<std::mutex>&
         putLe16(c.out.data() + 6, static_cast<std::uint16_t>(end.name.size()));
         std::memcpy(c.out.data() + kAskBytes, end.name.data(), end.name.size());
         c.outHead = 0;
-        if (!flush(c)) drop(lock, place, retry_);
+        if (!flush(c)) drop(lock, place);
     }
 }
 
@@ -501,7 +619,7 @@ inline void LocalSocketTransport::Core::servicePreamble(std::unique_lock<std::mu
     Connection& c = *connections_[connection];
     if (c.closing) return;   // the next pass closes it
     if (!flush(c)) {
-        drop(lock, connection, retry_);
+        drop(lock, connection);
         return;
     }
     if (role_ == Role::Listener) {
@@ -516,7 +634,7 @@ inline void LocalSocketTransport::Core::readAsk(std::unique_lock<std::mutex>& lo
     for (;;) {
         if (!hasMagic(c)) {
             noteStranger("a peer at '" + path_ + "' sent bytes that are not this transport's, and was closed");
-            drop(lock, connection, Duration::zero());
+            drop(lock, connection);
             return;
         }
         const std::size_t have = c.inSize - c.inHead;
@@ -529,7 +647,7 @@ inline void LocalSocketTransport::Core::readAsk(std::unique_lock<std::mutex>& lo
                 answer(c, Verdict::Version);
                 noteStranger("a peer at '" + path_ + "' speaks transport version " + std::to_string(version)
                              + ", this end speaks " + std::to_string(kVersion) + ", and the peer was closed");
-                drop(lock, connection, Duration::zero());
+                drop(lock, connection);
                 return;
             }
             want = kAskBytes + nameBytes;
@@ -542,14 +660,14 @@ inline void LocalSocketTransport::Core::readAsk(std::unique_lock<std::mutex>& lo
                     spdlog::debug("dag::remote: a peer at '{}' asked for link '{}', which no end has opened here",
                                   path_, name);
                     answer(c, Verdict::NoSuchLink);
-                    drop(lock, connection, Duration::zero());
+                    drop(lock, connection);
                     return;
                 }
                 End& end = ends_[found];
                 if (end.connection != npos) {
                     answer(c, Verdict::Busy);
                     note(end, spdlog::level::warn, "a second peer asked for the link, and was turned away");
-                    drop(lock, connection, Duration::zero());
+                    drop(lock, connection);
                     return;
                 }
                 c.inHead += want;
@@ -567,14 +685,14 @@ inline void LocalSocketTransport::Core::readAsk(std::unique_lock<std::mutex>& lo
         }
         const Read read = receive(c, want);
         if (read == Read::Closed) {
-            drop(lock, connection, Duration::zero());
+            drop(lock, connection);
             return;
         }
         if (read == Read::Blocked) break;
     }
     if (stall_ != LocalSocketOptions::never && now_ - c.since >= stall_) {
         noteStranger("a peer at '" + path_ + "' did not name its link within stallTimeout, and was closed");
-        drop(lock, connection, Duration::zero());
+        drop(lock, connection);
     }
 }
 
@@ -585,7 +703,7 @@ inline void LocalSocketTransport::Core::readAnswer(std::unique_lock<std::mutex>&
     for (;;) {
         if (!hasMagic(c)) {
             note(end, spdlog::level::warn, "what listens at '" + path_ + "' is not this transport");
-            drop(lock, connection, retry_);
+            drop(lock, connection);
             return;
         }
         if (c.inSize - c.inHead >= kAnswerBytes) {
@@ -616,13 +734,13 @@ inline void LocalSocketTransport::Core::readAnswer(std::unique_lock<std::mutex>&
                 note(end, spdlog::level::warn,
                      "the listener at '" + path_ + "' answered " + std::to_string(verdict) + ", which is no answer");
             }
-            drop(lock, connection, retry_);
+            drop(lock, connection);
             return;
         }
         const Read read = receive(c, kAnswerBytes);
         if (read == Read::Closed) {
             note(end, spdlog::level::warn, "the listener at '" + path_ + "' closed the connection without an answer");
-            drop(lock, connection, retry_);
+            drop(lock, connection);
             return;
         }
         if (read == Read::Blocked) return;
@@ -638,7 +756,7 @@ inline void LocalSocketTransport::Core::serviceJoined(std::unique_lock<std::mute
     const auto live = [&c] { return c.state == Connection::State::Joined && !c.closing; };
     if (!live()) return;
     if (!flush(c)) {
-        drop(lock, connection, Duration::zero());
+        drop(lock, connection);
         return;
     }
     if (c.refused && c.outHead == c.out.size()) {
@@ -659,7 +777,7 @@ inline void LocalSocketTransport::Core::serviceJoined(std::unique_lock<std::mute
         if (c.end != npos)
             spdlog::warn("dag::remote: link '{}': the peer at '{}' took no bytes for stallTimeout, and was closed",
                          ends_[c.end].name, path_);
-        drop(lock, connection, Duration::zero());
+        drop(lock, connection);
         return;
     }
     for (;;) {
@@ -671,7 +789,7 @@ inline void LocalSocketTransport::Core::serviceJoined(std::unique_lock<std::mute
                     spdlog::warn("dag::remote: link '{}': the peer at '{}' announced a message of {} bytes, over "
                                  "LocalSocketOptions::maxMessageBytes, {}, and was closed",
                                  ends_[c.end].name, path_, length, maxMessage_);
-                drop(lock, connection, retry_);
+                drop(lock, connection);
                 return;
             }
             want = kPrefixBytes + length;
@@ -684,7 +802,7 @@ inline void LocalSocketTransport::Core::serviceJoined(std::unique_lock<std::mute
         }
         const Read read = receive(c, want);
         if (read == Read::Closed) {
-            drop(lock, connection, Duration::zero());
+            drop(lock, connection);
             return;
         }
         if (read == Read::Blocked) return;
@@ -717,12 +835,37 @@ inline bool LocalSocketTransport::Core::tell(std::unique_lock<std::mutex>& lock,
         handler.reset();
         channel.reset();
         lock.lock();
-        throw;
+        if (drive_ == LocalSocketOptions::Drive::Caller) throw;
+        failed(end, id, std::current_exception());
+        return true;
     }
     handler.reset();
     channel.reset();
     lock.lock();
     return true;
+}
+
+inline void LocalSocketTransport::Core::failed(const std::size_t end, const std::uint64_t id,
+                                               const std::exception_ptr& thrown) {
+    std::string what = "something that is no std::exception";
+    try {
+        std::rethrow_exception(thrown);
+    } catch (const std::exception& e) {
+        what = e.what();
+    } catch (...) {   // NOLINT(bugprone-empty-catch): `what` already says so
+    }
+    if (end >= ends_.size() || !ends_[end].open || ends_[end].id != id) {
+        spdlog::error("dag::remote: a handler threw on the transport's thread: {}", what);
+        return;
+    }
+    End& owner = ends_[end];
+    spdlog::error("dag::remote: link '{}': its handler threw on the transport's thread, and its connection is "
+                  "closed and tried again: {}",
+                  owner.name, what);
+    if (owner.connection != npos) {
+        connections_[owner.connection]->closing = true;
+        dirty_ = true;
+    }
 }
 
 inline void LocalSocketTransport::Core::note(End& end, const spdlog::level::level_enum level,

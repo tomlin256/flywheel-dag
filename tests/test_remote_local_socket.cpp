@@ -22,14 +22,18 @@
 #ifdef FLYWHEEL_DAG_HAS_LOCAL_SOCKET
 
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <future>
 #include <initializer_list>
 #include <memory>
+#include <optional>
+#include <semaphore>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -37,6 +41,7 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -257,6 +262,7 @@ protected:
         LocalSocketOptions o;
         o.retryInterval = kRetry;
         o.stallTimeout = kStall;
+        o.drive = LocalSocketOptions::Drive::Caller;
         return o;
     }
 
@@ -1055,6 +1061,286 @@ TEST_F(LocalSocket, AConnectorWithNoListenerSaysSoOnceAndNotAsAWarning) {
     for (int i = 0; i < 10; ++i) c->step(kRetry);
     EXPECT_EQ(log.count(LogCapture::Level::info, "link 'link': cannot connect to '" + path_ + "'"), 1U) << log.text();
     EXPECT_EQ(log.countFrom(LogCapture::Level::warn), 0U) << log.text();
+}
+
+TEST_F(LocalSocket, AListenerThatCannotAcceptSaysSoOnceAndLooksAgainAfterTheInterval) {
+    const LogCapture log;
+    const TransportPtr l = listener();
+    const TransportPtr c = connector();
+    const auto atL = std::make_shared<Recorder>();
+    const auto atC = std::make_shared<Recorder>();
+    const ChannelPtr lc = l->open("link", atL);
+    const ChannelPtr cc = c->open("link", atC);
+    c->step();   // connected, and waiting in the listener's queue
+
+    // No descriptor is left for the listener: the lowest free one is the limit.
+    rlimit before{};
+    ASSERT_EQ(::getrlimit(RLIMIT_NOFILE, &before), 0);
+    const int lowestFree = ::dup(0);
+    ASSERT_GE(lowestFree, 0);
+    ::close(lowestFree);
+    rlimit none = before;
+    none.rlim_cur = static_cast<rlim_t>(lowestFree);
+    ASSERT_EQ(::setrlimit(RLIMIT_NOFILE, &none), 0);
+    l->step();
+    l->step();
+    ASSERT_EQ(::setrlimit(RLIMIT_NOFILE, &before), 0);
+    EXPECT_EQ(atL->told, Told{});
+    EXPECT_EQ(log.count(LogCapture::Level::warn, "cannot accept a connection"), 1U) << log.text();
+
+    // The listener does not look again before the interval. Whether the
+    // connection it could not take is still in its queue is the kernel's choice
+    // (Linux keeps it, macOS drops it), so the connector is given its interval
+    // too: either way the two join.
+    l->step(kRetry - 1ns);
+    c->step();
+    EXPECT_EQ(atL->told, Told{});
+    EXPECT_EQ(atC->told, Told{});
+    l->step(1ns);
+    c->step(kRetry);
+    l->step();
+    c->step();
+    EXPECT_EQ(atL->take(), Told{"up"});
+    EXPECT_EQ(atC->take(), Told{"up"});
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// A thread of its own
+//
+// No test below reads a clock or sleeps. Each waits on a promise that a handler
+// keeps on its transport's thread, so a test ends when the thing has happened
+// and hangs if it never does. retryInterval is short only so that a test whose
+// two ends start in the unlucky order is not slow: nothing asserts on it.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class LocalSocketThread : public LocalSocket {
+protected:
+    static LocalSocketOptions threaded() {
+        LocalSocketOptions o;
+        o.retryInterval = 1ms;
+        o.stallTimeout = LocalSocketOptions::never;
+        return o;
+    }
+};
+
+Bytes numberAsBytes(const std::uint32_t value) {
+    return bytesOf({static_cast<int>(value & 0xFFU), static_cast<int>((value >> 8U) & 0xFFU),
+                    static_cast<int>((value >> 16U) & 0xFFU), static_cast<int>((value >> 24U) & 0xFFU)});
+}
+
+std::uint32_t numberOf(const ByteSpan bytes) {
+    std::uint32_t value = 0;
+    for (std::size_t i = 0; i < bytes.size() && i < 4; ++i) value |= std::to_integer<std::uint32_t>(bytes[i]) << (8U * i);
+    return value;
+}
+
+/// Answers each number with the next, until one reaches `last`.
+class Player : public dag::remote::IChannelHandler {
+public:
+    Player(const std::uint32_t last, const bool serves) : last_(last), serves_(serves) {}
+
+    void onUp(IChannel& channel) override {
+        if (serves_) offer(channel, 0);
+    }
+    void onMessage(IChannel& channel, const ByteSpan message) override {
+        ++received;
+        const std::uint32_t value = numberOf(message);
+        if (value >= last_) {
+            done.set_value(value);
+            return;
+        }
+        offer(channel, value + 1);
+    }
+    void onWritable(IChannel& channel) override {
+        if (waiting_) offer(channel, *waiting_);
+    }
+    void onDown() override { ++downs; }
+
+    std::atomic<int> received{0};
+    std::atomic<int> downs{0};
+    std::promise<std::uint32_t> done;
+
+private:
+    void offer(IChannel& channel, const std::uint32_t value) {
+        waiting_ = channel.send(numberAsBytes(value)) ? std::nullopt : std::optional<std::uint32_t>(value);
+    }
+
+    std::uint32_t last_;
+    bool serves_;
+    std::optional<std::uint32_t> waiting_;
+};
+
+TEST_F(LocalSocketThread, TwoTransportsWithThreadsPassAValueBackAndForth) {
+    const TransportPtr l = listener(threaded());
+    const TransportPtr c = connector(threaded());
+    const auto atL = std::make_shared<Player>(501, false);
+    const auto atC = std::make_shared<Player>(501, true);
+    const ChannelPtr lc = l->open("link", atL);
+    const ChannelPtr cc = c->open("link", atC);
+
+    EXPECT_EQ(atC->done.get_future().get(), 501U);
+    EXPECT_EQ(atC->received.load(), 251);
+    EXPECT_EQ(atL->received.load(), 251);
+    EXPECT_EQ(atL->downs.load() + atC->downs.load(), 0);
+    EXPECT_THROW(l->step(), std::logic_error);
+}
+
+/// Says when it is up, when it is down and when it has room.
+class Signals : public dag::remote::IChannelHandler {
+public:
+    void onUp(IChannel&) override {
+        if (ups++ == 0) up.set_value();
+    }
+    void onMessage(IChannel&, ByteSpan) override {}
+    void onWritable(IChannel&) override { room.release(); }
+    void onDown() override {
+        if (downs++ == 0) down.set_value();
+    }
+
+    std::atomic<int> ups{0};
+    std::atomic<int> downs{0};
+    std::promise<void> up;
+    std::promise<void> down;
+    std::counting_semaphore<> room{0};
+};
+
+/// Checks that message `i` is pattern(size, i), and says when `expected` have come.
+class Sink : public dag::remote::IChannelHandler {
+public:
+    Sink(const std::size_t size, const unsigned expected) : size_(size), expected_(expected) {}
+
+    void onUp(IChannel&) override {}
+    void onMessage(IChannel&, const ByteSpan message) override {
+        const Bytes wanted = pattern(size_, count_);
+        if (message.size() != wanted.size() || !std::equal(message.begin(), message.end(), wanted.begin())) ++wrong;
+        if (++count_ == expected_) all.set_value();
+    }
+    void onWritable(IChannel&) override {}
+    void onDown() override {}
+
+    std::atomic<int> wrong{0};
+    std::promise<void> all;
+
+private:
+    std::size_t size_;
+    unsigned expected_;
+    unsigned count_ = 0;
+};
+
+TEST_F(LocalSocketThread, SendsFromAnotherThreadAreRefusedForRoomAndGoOnWhenToldOfIt) {
+    // Each message is several times the socket's buffer, so every send() leaves
+    // a rest with the transport and the next is refused until its thread has
+    // written it: the pipe that wakes the thread and onWritable are both on the path.
+    constexpr std::size_t kSize = 20000;
+    constexpr unsigned kMessages = 200;
+    LocalSocketOptions small = threaded();
+    small.sendBufferBytes = 4096;
+    const TransportPtr l = listener(threaded());
+    const TransportPtr c = connector(small);
+    const auto sink = std::make_shared<Sink>(kSize, kMessages);
+    const auto source = std::make_shared<Signals>();
+    const ChannelPtr lc = l->open("link", sink);
+    const ChannelPtr cc = c->open("link", source);
+    source->up.get_future().get();
+
+    long refused = 0;
+    for (unsigned i = 0; i < kMessages; ++i) {
+        const Bytes message = pattern(kSize, i);
+        while (!cc->send(message)) {
+            ++refused;
+            source->room.acquire();
+        }
+    }
+    sink->all.get_future().get();
+    EXPECT_EQ(sink->wrong.load(), 0);
+    EXPECT_GT(refused, 0);
+    EXPECT_EQ(source->downs.load(), 0);
+}
+
+TEST_F(LocalSocketThread, ATransportThatIsDestroyedEndsItsThreadAndItsPeerIsToldDown) {
+    TransportPtr l = listener(threaded());
+    const TransportPtr c = connector(threaded());
+    const auto atL = std::make_shared<Signals>();
+    const auto atC = std::make_shared<Signals>();
+    const ChannelPtr lc = l->open("link", atL);
+    const ChannelPtr cc = c->open("link", atC);
+    atC->up.get_future().get();
+    atL->up.get_future().get();
+    for (unsigned i = 0; i < 50; ++i) cc->send(pattern(1000, i));   // some of it still on its way
+
+    l.reset();   // joins the listener's thread
+    atC->down.get_future().get();
+    EXPECT_FALSE(lc->send(bytesOf({1})));
+    EXPECT_EQ(atL->downs.load(), 0);   // the ends of a transport that has gone are told nothing more
+}
+
+/// Holds the last reference to its transport, and lets go of it in onMessage().
+class Leaver : public Signals {
+public:
+    void onMessage(IChannel&, ByteSpan) override {
+        self.reset();
+        left.set_value();
+    }
+
+    TransportPtr self;
+    std::promise<void> left;
+};
+
+TEST_F(LocalSocketThread, ATransportLetGoOfInsideAHandlersCallDoesNotWaitForItself) {
+    const auto leaver = std::make_shared<Leaver>();
+    const TransportPtr c = connector(threaded());
+    const auto atC = std::make_shared<Signals>();
+    ChannelPtr lc;
+    {
+        TransportPtr l = listener(threaded());
+        lc = l->open("link", leaver);
+        leaver->self = std::move(l);
+    }
+    const ChannelPtr cc = c->open("link", atC);
+    atC->up.get_future().get();
+    EXPECT_TRUE(cc->send(bytesOf({1})));
+
+    leaver->left.get_future().get();
+    atC->down.get_future().get();   // the listener's sockets closed with it
+    EXPECT_EQ(leaver->self, nullptr);
+    EXPECT_FALSE(lc->send(bytesOf({1})));
+}
+
+TEST_F(LocalSocketThread, AHandlerThatThrowsIsLoggedAndItsEndIsToldDownAndJoinsAgain) {
+    struct Thrower : dag::remote::IChannelHandler {
+        void onUp(IChannel&) override {
+            if (++ups == 2) again.set_value();
+        }
+        void onMessage(IChannel&, ByteSpan) override { throw std::runtime_error("from the handler"); }
+        void onWritable(IChannel&) override {}
+        void onDown() override {
+            if (++downs == 1) down.set_value();
+        }
+        std::atomic<int> ups{0};
+        std::atomic<int> downs{0};
+        std::promise<void> down;
+        std::promise<void> again;
+    };
+    const LogCapture log;
+    {
+        const TransportPtr l = listener(threaded());
+        const TransportPtr c = connector(threaded());
+        const auto thrower = std::make_shared<Thrower>();
+        const auto atC = std::make_shared<Signals>();
+        const ChannelPtr lc = l->open("link", thrower);
+        const ChannelPtr cc = c->open("link", atC);
+        atC->up.get_future().get();
+        EXPECT_TRUE(cc->send(bytesOf({1})));
+
+        thrower->down.get_future().get();
+        atC->down.get_future().get();
+        thrower->again.get_future().get();   // the connector tried again, and the listener took it
+    }
+    EXPECT_EQ(log.count(LogCapture::Level::err,
+                        "link 'link': its handler threw on the transport's thread, and its connection is closed and "
+                        "tried again: from the handler"),
+              1U)
+        << log.text();
 }
 
 }  // namespace
