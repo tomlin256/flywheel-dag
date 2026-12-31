@@ -415,3 +415,20 @@ Open the two transport issues (D1), labelled `enhancement` and `engine`, in the 
     They are `<link>.@<endpoint>.out` and `<link>.@<endpoint>.status`. (2) A link could export and import the
     same edge name, which would give two edges one stub. An edge now has one name on a link, whichever way it
     goes, and the second declaration throws.
+- [x] Step 8 — benchmark (2026-12-31): `benchmarks/bench_remote.cpp`, `benchmarks/expected_remote_invariants.txt`,
+  a CI diff beside `bench_hot_path`'s, and `test_bench_remote_invariants` (with two tests that it refuses a bad
+  file), through `check_bench_invariants.cmake`, which takes the file, the quiet rows and the pair as parameters.
+  Mac and `ubuntu-dev`: 169 of 169; both benchmarks' `--invariants` match their files on both.
+  - `allocs/cycle=0` on all three rows. `no-link` and `idle-link` deliver the same callbacks and checksum.
+  - Timings, `relwithdebinfo-macos-arm64`, 200000 cycles, five runs, load average 2.0 (medians):
+    `no-link` 118.6 ns, `idle-link` 120.7 ns, `loopback` 464.3 ns for one cycle of each of two engines and a
+    `double` each way.
+  - **The bar "`idle-link` within noise of `no-link`" was not met as written: a quiet link costs about 2 ns a
+    cycle (1.8% of this chain), above `no-link` in all five runs.** It is one flush that finds nothing and one
+    frame node that is not dirty. For scale, an idle `AsyncQueue` costs 3.4 ns a cycle (`idle-queues`, 108 ns
+    for 32). On `relwithdebinfo-linux-arm64` (GCC 13.3, one run): 140.8, 141.1 and 465.1 ns.
+  - `bench_hot_path` is untouched, and so is its code: the program built against the headers at `34e874e` and
+    against these has a byte-identical `__text` section, so no row can have moved. One run each, for the
+    record, old then new: chain 290.3/289.2, idle-queues 108.1/110.9, ingest 137.2/136.3, solve 400.8/406.1,
+    ops-compute 295.0/299.4, ops-moving 300.7/296.1, ops-held 214.9/212.7, gradient 480.9/476.6, tangent
+    496.8/489.3 ns. The differences are run-to-run noise of one binary's code.

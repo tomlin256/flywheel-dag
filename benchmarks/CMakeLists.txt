@@ -15,6 +15,13 @@ add_executable(bench_hot_path EXCLUDE_FROM_ALL
 target_include_directories(bench_hot_path PRIVATE ${PROJECT_SOURCE_DIR}/tests)
 target_link_libraries(bench_hot_path PRIVATE flywheel::dag)
 
+# What a link to another engine costs a cycle (dag_remote.hpp). A program of its own, so that its rows cannot move
+# bench_hot_path's by layout. Same counter, same report, and its own file of exact columns.
+add_executable(bench_remote EXCLUDE_FROM_ALL
+  bench_remote.cpp bench_report.cpp ${PROJECT_SOURCE_DIR}/tests/allocation_counter.cpp)
+target_include_directories(bench_remote PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+target_link_libraries(bench_remote PRIVATE flywheel::dag)
+
 add_executable(bench_temporal_chain EXCLUDE_FROM_ALL bench_temporal_chain.cpp)
 target_link_libraries(bench_temporal_chain PRIVATE flywheel::dag)
 
@@ -23,6 +30,7 @@ target_link_libraries(bench_temporal_chain PRIVATE flywheel::dag)
 # The checksum is compared on both CI platforms, so it must not depend on that.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(bench_hot_path PRIVATE -ffp-contract=off)
+  target_compile_options(bench_remote PRIVATE -ffp-contract=off)
 endif()
 
 # The report format is tested, because CI compares the benchmark's output with

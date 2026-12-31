@@ -435,6 +435,34 @@ if(_flywheel_dag_top_level)
     COMMAND ${CMAKE_COMMAND}
       -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/check_bench_invariants.cmake)
+  # bench_remote's file, held the same way: no row allocates, and the chain delivers the same with a quiet link beside
+  # it as with none.
+  add_test(NAME test_bench_remote_invariants
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+      -DINVARIANTS=${PROJECT_SOURCE_DIR}/benchmarks/expected_remote_invariants.txt
+      -DQUIET_ROWS=
+      -DPAIR=no-link,idle-link
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_bench_invariants.cmake)
+  # A file whose link row delivers other than the chain's is refused, and so is one that allocates.
+  add_test(NAME test_bench_remote_invariants_rejects_a_pair_that_differs
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+      -DINVARIANTS=${CMAKE_CURRENT_SOURCE_DIR}/bench_invariants/remote_pair_differs.txt
+      -DQUIET_ROWS=
+      -DPAIR=no-link,idle-link
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_bench_invariants.cmake)
+  set_tests_properties(test_bench_remote_invariants_rejects_a_pair_that_differs PROPERTIES
+    PASS_REGULAR_EXPRESSION "no-link reads callbacks=200000 checksum=1 and idle-link reads callbacks=200001")
+  add_test(NAME test_bench_remote_invariants_rejects_an_allocation
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+      -DINVARIANTS=${CMAKE_CURRENT_SOURCE_DIR}/bench_invariants/remote_allocates.txt
+      -DQUIET_ROWS=
+      -DPAIR=no-link,idle-link
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_bench_invariants.cmake)
+  set_tests_properties(test_bench_remote_invariants_rejects_an_allocation PROPERTIES
+    PASS_REGULAR_EXPRESSION "loopback reads allocs/cycle=2")
 endif()
 
 # The engine issues its standalone fences through dag::threadFence(), which keeps GCC's -Wtsan quiet for a fence that

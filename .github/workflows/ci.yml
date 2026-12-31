@@ -92,3 +92,7 @@ jobs:
         ./build/${{ matrix.preset }}/bin/bench_hot_path
         ./build/${{ matrix.preset }}/bin/bench_hot_path --invariants > bench_invariants.txt
         diff -u benchmarks/expected_invariants.txt bench_invariants.txt
+        cmake --build --preset ${{ matrix.preset }} --target bench_remote
+        ./build/${{ matrix.preset }}/bin/bench_remote
+        ./build/${{ matrix.preset }}/bin/bench_remote --invariants > bench_remote_invariants.txt
+        diff -u benchmarks/expected_remote_invariants.txt bench_remote_invariants.txt

@@ -1,9 +1,15 @@
-# check_bench_invariants.cmake — test_bench_invariants: the committed file of the benchmark's exact columns says
-# what its rows promise by construction.
+# check_bench_invariants.cmake — test_bench_invariants and test_bench_remote_invariants: the committed file of a
+# benchmark's exact columns says what its rows promise by construction.
 #
 # Run by ctest as
 #
 #   cmake -DSOURCE_DIR=<source> -P check_bench_invariants.cmake
+#   cmake -DSOURCE_DIR=<source> -DINVARIANTS=<file> -DQUIET_ROWS=<a,b> -DPAIR=<a,b> -P check_bench_invariants.cmake
+#
+# The first form is bench_hot_path's, and the rest of this comment describes it. The second is for another
+# benchmark's file: QUIET_ROWS names the rows that deliver nothing (none when it is empty) and PAIR the two rows that
+# deliver the same, and the cycle count and the allocations are held as below. bench_remote's pair is no-link and
+# idle-link, which compute one chain, with a quiet link beside it in the second.
 #
 # CI diffs `bench_hot_path --invariants` against benchmarks/expected_invariants.txt, so that file is where a change
 # in what the rows did is read. The diff holds the benchmark to the file, and nothing holds the file: one that is
@@ -40,6 +46,16 @@ endif()
 set(default_cycles 200000)
 set(quiet_rows idle-queues ops-held)
 set(pair ops-compute ops-moving)
+if(DEFINED QUIET_ROWS)
+    string(REPLACE "," ";" quiet_rows "${QUIET_ROWS}")
+endif()
+if(DEFINED PAIR)
+    string(REPLACE "," ";" pair "${PAIR}")
+endif()
+list(LENGTH pair pair_length)
+if(NOT pair_length EQUAL 2)
+    message(FATAL_ERROR "PAIR names '${PAIR}', which is not two rows: give it as -DPAIR=<row>,<row>")
+endif()
 
 file(STRINGS "${INVARIANTS}" lines)
 list(LENGTH lines line_count)
@@ -99,8 +115,8 @@ elseif(NOT ${fold_compute}_callbacks STREQUAL ${fold_op}_callbacks
        OR NOT ${fold_compute}_checksum STREQUAL ${fold_op}_checksum)
     string(APPEND problems "  ${fold_compute} reads callbacks=${${fold_compute}_callbacks} "
                            "checksum=${${fold_compute}_checksum} and ${fold_op} reads "
-                           "callbacks=${${fold_op}_callbacks} checksum=${${fold_op}_checksum}: the two fold the same "
-                           "inputs, so they deliver the same\n")
+                           "callbacks=${${fold_op}_callbacks} checksum=${${fold_op}_checksum}: the two compute the "
+                           "same from the same inputs, so they deliver the same\n")
 endif()
 
 if(NOT problems STREQUAL "")
@@ -108,4 +124,4 @@ if(NOT problems STREQUAL "")
             "Regenerate the file only when a change in what a row computes is the point of the commit. A figure "
             "above breaks something that is true however the rows are computed, so fix what changed it.")
 endif()
-message(STATUS "${row_count} rows: none allocates, the quiet rows deliver nothing, and the two folds agree")
+message(STATUS "${row_count} rows: none allocates, the quiet rows deliver nothing, and ${fold_compute} and ${fold_op} agree")

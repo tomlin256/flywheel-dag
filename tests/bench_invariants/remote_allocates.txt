@@ -1,0 +1,4 @@
+cycles=200000
+no-link allocs/cycle=0 callbacks=200000 checksum=1
+idle-link allocs/cycle=0 callbacks=200000 checksum=1
+loopback allocs/cycle=2 callbacks=400000 checksum=2
