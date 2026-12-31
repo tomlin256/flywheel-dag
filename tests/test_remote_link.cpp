@@ -810,13 +810,13 @@ struct SendRig {
     }
 
     /// The frames the peer has had since the last call, each as
-    /// "#number edge=value ...", in the order the frame holds its edges.
+    /// "frame <number> edge=value ...", in the order the frame holds its edges.
     std::vector<std::string> frames() {
         std::vector<std::string> out;
         for (const Bytes& frame : std::exchange(peer->frames, {})) {
             WireReader in(frame, "a frame");
             in.u8();
-            std::string text = "#" + std::to_string(in.u64());
+            std::string text = "frame " + std::to_string(in.u64());
             const std::size_t edges = in.count(4);
             for (std::size_t i = 0; i < edges; ++i) {
                 const std::uint32_t index = in.u32();
@@ -874,7 +874,7 @@ TEST(RemoteLinkSending, TheFirstFrameCarriesEveryInputThePeerImportsAndNoQueuedV
     SendRig rig;
     rig.engine.step();   // the values were published before any peer was there
     rig.attach();
-    EXPECT_EQ(rig.frames(), (Frames{"#1 price=1 book=[1,2]"}));
+    EXPECT_EQ(rig.frames(), (Frames{"frame 1 price=1 book=[1,2]"}));
     rig.cycle();
     EXPECT_EQ(rig.frames(), Frames{});
 }
@@ -895,12 +895,12 @@ TEST(RemoteLinkSending, AFrameHoldsWhatChangedInItsCycleAndACycleThatChangedNoth
 
     rig.price->set(2.0);
     rig.cycle();
-    EXPECT_EQ(rig.frames(), Frames{"#2 price=2"});
+    EXPECT_EQ(rig.frames(), Frames{"frame 2 price=2"});
 
     rig.price->set(3.0);
     rig.book->set({3.0});
     rig.cycle();
-    EXPECT_EQ(rig.frames(), Frames{"#3 price=3 book=[3]"});
+    EXPECT_EQ(rig.frames(), Frames{"frame 3 price=3 book=[3]"});
 
     rig.price->set(3.0);   // equal: the node does not fire
     rig.cycle();
@@ -918,7 +918,7 @@ TEST(RemoteLinkSending, AnEdgeImportedAsAQueueSendsEveryValuePublishedAfterTheAt
     rig.cycle();
     rig.tick->set(2.0);
     rig.cycle();
-    EXPECT_EQ(rig.frames(), (Frames{"#2 tick=[1]", "#3 tick=[2]"}));
+    EXPECT_EQ(rig.frames(), (Frames{"frame 2 tick=[1]", "frame 3 tick=[2]"}));
 }
 
 TEST(RemoteLinkSending, AnExportNobodyImportsIsNeverWritten) {
@@ -952,7 +952,7 @@ TEST(RemoteLinkSending, WhileTheTransportHasNoRoomInputsConflateAndQueuedValuesW
     // what the link then sends: one frame, numbered next, that is the state at
     // the end of the last cycle with every queued value.
     rig.transport->pump();
-    EXPECT_EQ(rig.frames(), (Frames{"#2 price=2 tick=[1]", "#3 price=4 book=[4] tick=[2,3]"}));
+    EXPECT_EQ(rig.frames(), (Frames{"frame 2 price=2 tick=[1]", "frame 3 price=4 book=[4] tick=[2,3]"}));
     rig.cycle();
     EXPECT_EQ(rig.frames(), Frames{});
 }
@@ -969,12 +969,12 @@ TEST(RemoteLinkSending, AFullOutgoingQueueDropsTheOldestAndTellsThePeerHowMany) 
         rig.engine.step();
     }
     rig.transport->pump();
-    EXPECT_EQ(rig.frames(), (Frames{"#2 price=2", "#3 tick=[3,4]~2"}));
+    EXPECT_EQ(rig.frames(), (Frames{"frame 2 price=2", "frame 3 tick=[3,4]~2"}));
 
     // The count was told once.
     rig.tick->set(5.0);
     rig.cycle();
-    EXPECT_EQ(rig.frames(), Frames{"#4 tick=[5]"});
+    EXPECT_EQ(rig.frames(), Frames{"frame 4 tick=[5]"});
 }
 
 TEST(RemoteLinkSending, AFullOutgoingQueueThePeerDeclaredDetachPartsTheLink) {
@@ -1001,7 +1001,7 @@ TEST(RemoteLinkSending, AFullOutgoingQueueThePeerDeclaredDetachPartsTheLink) {
 
     rig.transport->setCapacity(100);   // room for the test's peer to say hello and accept at once
     rig.handshake(2, Overflow::Detach);
-    EXPECT_EQ(rig.frames(), Frames{"#1 price=2 book=[1,2]"});   // the state, and none of the queued values
+    EXPECT_EQ(rig.frames(), Frames{"frame 1 price=2 book=[1,2]"});   // the state, and none of the queued values
 }
 
 TEST(RemoteLinkSending, AReattachBeginsAgainAtFrameOneWithTheWholeState) {
@@ -1017,7 +1017,7 @@ TEST(RemoteLinkSending, AReattachBeginsAgainAtFrameOneWithTheWholeState) {
     rig.cycle();   // nobody to send to
     rig.transport->restore("peer");
     rig.handshake();
-    EXPECT_EQ(rig.frames(), Frames{"#1 price=3 book=[1,2]"});
+    EXPECT_EQ(rig.frames(), Frames{"frame 1 price=3 book=[1,2]"});
 }
 
 TEST(RemoteLinkSending, WhatWasUnsentWhenThePeerWentIsNotSentToTheNextOne) {
@@ -1036,7 +1036,7 @@ TEST(RemoteLinkSending, WhatWasUnsentWhenThePeerWentIsNotSentToTheNextOne) {
     rig.transport->setCapacity(100);   // room for the test's peer to say hello and accept at once
     rig.transport->restore("peer");
     rig.handshake();
-    EXPECT_EQ(rig.frames(), Frames{"#1 price=3 book=[1,2]"});
+    EXPECT_EQ(rig.frames(), Frames{"frame 1 price=3 book=[1,2]"});
 }
 
 TEST(RemoteLinkSending, ANodeThatThrowsSendsNothingAndTheNextCycleSendsItAll) {
