@@ -126,9 +126,9 @@ class IChannel {
     virtual void close() = 0;
 };
 class IChannelHandler {       // called by the transport, from one thread at a time
-    virtual void onUp() = 0;
-    virtual void onMessage(std::span<const std::byte> message) = 0;
-    virtual void onWritable() = 0;
+    virtual void onUp(IChannel& channel) = 0;
+    virtual void onMessage(IChannel& channel, std::span<const std::byte> message) = 0;
+    virtual void onWritable(IChannel& channel) = 0;
     virtual void onDown() = 0;
 };
 ```
@@ -331,3 +331,14 @@ Open the two transport issues (D1), labelled `enhancement` and `engine`, in the 
 - [x] Step 1 — the wire encoding (2026-12-31): `dag_remote_wire.hpp/.inl`, `test_remote_wire` (17 tests). Mac
   (Apple Clang) and `ubuntu-dev` (GCC 13.3): 157 of 157. A string is read into a caller's `std::string`, not
   returned as a view, so the reader needs no cast.
+- [x] Step 2 — the transport interface and `InProcessTransport` (2026-12-31): `dag_remote_transport.hpp`,
+  `test_remote_transport` (16 tests). Mac and `ubuntu-dev`: 159 of 159. Four things differ from the text above:
+  - A handler is handed the channel in every call that can answer, because a transport may call it before
+    `open()` returns.
+  - A transport holds a handler and its channel weakly: an end whose handler or channel is gone has closed. Held
+    strongly, a link and its transport would keep each other alive.
+  - `Immediate` is the same queue, drained by the caller of each `send()`, not a call into the peer from inside
+    `send()`: a handler that answers from a call would be entered again while still in it.
+  - A handler is not `noexcept`: one that allocates is a clang-tidy finding then. An exception leaves through the
+    draining call and the queue is kept.
+  `restore()` is the counterpart of `sever()`, which the text did not name.
