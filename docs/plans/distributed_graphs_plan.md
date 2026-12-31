@@ -403,3 +403,15 @@ Open the two transport issues (D1), labelled `enhancement` and `engine`, in the 
     attached again), then replays each alone and compares every output callback's value and cycle number.
   - `replaySignature()` names what a link imports; `LinkReplay::make()` refuses records taken under another.
   - A flush that applied nothing records nothing: 5 records for the parent's 18 cycles.
+- [x] Step 7 — export (2026-12-31): `dag::IRemoteEnds` in `dag.hpp`, which a remote source and a link's frame
+  node implement and `GraphExporter::toDot()` asks for by `dynamic_cast`; `test_dag_graph` gains 5 tests. Mac and
+  `ubuntu-dev`: 165 of 165.
+  - A stub is `"remote:<link>/<edge>"`, `shape=cds`, drawn after the last cluster, with dashed arrows. The
+    frame node is drawn as its stubs and not as a node.
+  - A graph with no link is drawn to the byte as before: the same program built against the exporter at
+    `1072b09` and against this one gave identical text, which `AGraphWithNoRemoteEdgeIsDrawnAsThisText` pins.
+  - **Two defects the two-engine drawing test found, fixed here.** (1) Both ends named their frame node
+    `<link>.@out` and their status node `<link>.@status`, so the exporter, which keys on names, dropped one end.
+    They are `<link>.@<endpoint>.out` and `<link>.@<endpoint>.status`. (2) A link could export and import the
+    same edge name, which would give two edges one stub. An edge now has one name on a link, whichever way it
+    goes, and the second declaration throws.

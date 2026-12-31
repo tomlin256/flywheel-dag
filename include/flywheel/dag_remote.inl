@@ -100,10 +100,10 @@ inline constexpr bool kIsOptional<std::optional<U>> = true;
 } // namespace detail
 
 template<typename T>
-RemoteInput<T>::RemoteInput(std::string nodeName, protocol::Want want, T absent, EqualityPolicyPtr eq,
+RemoteInput<T>::RemoteInput(const std::string_view link, protocol::Want want, T absent, EqualityPolicyPtr eq,
                             const bool bare)
-    : detail::ImportEdge(std::move(want))
-    , name_(std::move(nodeName))
+    : detail::ImportEdge(link, std::move(want))
+    , name_(std::string(link).append(".").append(this->want().name))
     , value_(make_value(absent))
     , eq_(std::move(eq))
     , absent_(std::move(absent))
@@ -213,9 +213,9 @@ void RemoteInput<T>::replay(WireReader& in) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 template<typename T>
-RemoteQueue<T>::RemoteQueue(std::string nodeName, protocol::Want want)
-    : detail::ImportEdge(std::move(want))
-    , name_(std::move(nodeName))
+RemoteQueue<T>::RemoteQueue(const std::string_view link, protocol::Want want)
+    : detail::ImportEdge(link, std::move(want))
+    , name_(std::string(link).append(".").append(this->want().name))
     , value_(make_value(std::vector<T>{}))
     , emptyValue_(value_) {}
 
@@ -300,15 +300,15 @@ void RemoteQueue<T>::settle() {
 // Link — declarations
 // ─────────────────────────────────────────────────────────────────────────────
 
-inline Link::Link(std::string name, TransportPtr transport)
+inline Link::Link(const std::string_view endpoint, std::string name, TransportPtr transport)
     : name_(std::move(name))
+    , ownPrefix_(std::string(name_).append(".@").append(endpoint).append("."))
     , what_("a message")
     , recordWhat_(std::string("link '").append(name_).append("': a replay record"))
     , transport_(std::move(transport))
-    , status_(dag::Input<LinkStatus>::make(name_ + ".@status")) {}
+    , status_(dag::Input<LinkStatus>::make(ownPrefix_ + "status")) {}
 
-inline void Link::checkDeclaration(const std::string_view call, const std::string_view edge,
-                                   const bool exporting) const {
+inline void Link::checkDeclaration(const std::string_view call, const std::string_view edge) const {
     const auto where = [&] {
         return std::string("dag::remote: link '").append(name_).append("': ").append(call).append("('")
             .append(edge).append("')");
@@ -318,17 +318,17 @@ inline void Link::checkDeclaration(const std::string_view call, const std::strin
             " after its endpoint was installed: declare every edge before Engine::install()"));
     if (edge.empty() || edge.front() == '@')
         throw std::invalid_argument(where().append(": an edge's name is not empty and does not start with '@'"));
-    const bool repeat = exporting
-        ? std::ranges::any_of(exports_, [&](const ExportPtr& e) { return e->offer().name == edge; })
-        : std::ranges::any_of(imports_, [&](const ImportPtr& e) { return e->want().name == edge; });
-    if (repeat)
-        throw std::invalid_argument(where().append(exporting ? ": this link already exports an edge of that name"
-                                                             : ": this link already imports an edge of that name"));
+    // A name is one edge of a link, whichever way it goes: both ends draw it
+    // under that name, and a refusal names it.
+    if (std::ranges::any_of(exports_, [&](const ExportPtr& e) { return e->offer().name == edge; }))
+        throw std::invalid_argument(where().append(": this link already exports an edge of that name"));
+    if (std::ranges::any_of(imports_, [&](const ImportPtr& e) { return e->want().name == edge; }))
+        throw std::invalid_argument(where().append(": this link already imports an edge of that name"));
 }
 
 template<Wire T>
 void Link::output(std::string edge, NodePtr node) {
-    checkDeclaration("output", edge, true);
+    checkDeclaration("output", edge);
     if (!node)
         throw std::invalid_argument(std::string("dag::remote: link '").append(name_).append("': output('")
             .append(edge).append("'): null node"));
@@ -338,38 +338,34 @@ void Link::output(std::string edge, NodePtr node) {
 
 template<Wire T>
 RemoteInputPtr<T> Link::input(std::string edge, T absent, EqualityPolicyPtr eq) {
-    checkDeclaration("input", edge, false);
+    checkDeclaration("input", edge);
     if (!eq) eq = std::make_shared<TypedEqualityPolicy<T>>();
-    std::string nodeName = std::string(name_).append(".").append(edge);
     protocol::Want want{std::move(edge), wireName<T>(), EdgeMode::Input, 0, Overflow::DropOldest};
-    RemoteInputPtr<T> node(
-        new RemoteInput<T>(std::move(nodeName), std::move(want), std::move(absent), std::move(eq), false));
+    RemoteInputPtr<T> node(new RemoteInput<T>(name_, std::move(want), std::move(absent), std::move(eq), false));
     imports_.push_back(node);
     return node;
 }
 
 template<Wire T>
 RemoteInputPtr<std::optional<T>> Link::optionalInput(std::string edge, EqualityPolicyPtr eq) {
-    checkDeclaration("optionalInput", edge, false);
+    checkDeclaration("optionalInput", edge);
     if (!eq) eq = std::make_shared<TypedEqualityPolicy<std::optional<T>>>();
-    std::string nodeName = std::string(name_).append(".").append(edge);
     protocol::Want want{std::move(edge), wireName<T>(), EdgeMode::Input, 0, Overflow::DropOldest};
-    RemoteInputPtr<std::optional<T>> node(new RemoteInput<std::optional<T>>(
-        std::move(nodeName), std::move(want), std::nullopt, std::move(eq), true));
+    RemoteInputPtr<std::optional<T>> node(
+        new RemoteInput<std::optional<T>>(name_, std::move(want), std::nullopt, std::move(eq), true));
     imports_.push_back(node);
     return node;
 }
 
 template<Wire T>
 RemoteQueuePtr<T> Link::queue(std::string edge, const std::size_t maxQueueSize, const Overflow overflow) {
-    checkDeclaration("queue", edge, false);
+    checkDeclaration("queue", edge);
     if (maxQueueSize == 0 || maxQueueSize > WireWriter::kMaxCount)
         throw std::invalid_argument(std::string("dag::remote: link '").append(name_).append("': queue('")
             .append(edge).append("'): maxQueueSize must be at least 1 and fit 32 bits"));
-    std::string nodeName = std::string(name_).append(".").append(edge);
     protocol::Want want{std::move(edge), wireName<T>(), EdgeMode::Queue,
                         static_cast<std::uint32_t>(maxQueueSize), overflow};
-    RemoteQueuePtr<T> node(new RemoteQueue<T>(std::move(nodeName), std::move(want)));
+    RemoteQueuePtr<T> node(new RemoteQueue<T>(name_, std::move(want)));
     imports_.push_back(node);
     return node;
 }
@@ -386,13 +382,15 @@ inline void Link::prepare() {
     protocol::Hello hello;
     hello.link = name_;
     std::vector<NodePtr> exported;
+    std::vector<std::string> ends;
     for (const ExportPtr& edge : exports_) {
         hello.exports.push_back(edge->offer());
         exported.push_back(edge->node());
+        ends.push_back(std::string(name_).append("/").append(edge->offer().name));
     }
     for (const ImportPtr& edge : imports_) hello.imports.push_back(edge->want());
     wired_ = true;
-    frame_ = std::make_shared<detail::FrameNode>(name_ + ".@out", weak_from_this(), exported);
+    frame_ = std::make_shared<detail::FrameNode>(ownPrefix_ + "out", weak_from_this(), exported, std::move(ends));
     dag::wire(frame_, exported);
     const std::lock_guard lock(mu_);
     outgoing_.resize(exports_.size());
@@ -925,14 +923,26 @@ inline void Link::detach(const detail::ExportEdge& full) {
 // FrameNode
 // ─────────────────────────────────────────────────────────────────────────────
 
-inline detail::FrameNode::FrameNode(std::string name, std::weak_ptr<Link> link, std::vector<NodePtr> exported)
+inline detail::ImportEdge::ImportEdge(const std::string_view link, protocol::Want want)
+    : want_(std::move(want)), drawnAs_(std::string(link).append("/").append(want_.name)) {}
+
+inline detail::FrameNode::FrameNode(std::string name, std::weak_ptr<Link> link, std::vector<NodePtr> exported,
+                                    std::vector<std::string> ends)
     : name_(std::move(name))
     , link_(std::move(link))
     , exported_(std::move(exported))
+    , ends_(std::move(ends))
     , sent_(exported_.size())
     , fresh_(exported_.size())
     , value_(make_value(std::uint64_t{0})) {
     changed_.reserve(exported_.size());
+}
+
+inline std::vector<RemoteEnd> detail::FrameNode::remoteEnds() const {
+    std::vector<RemoteEnd> ends;
+    ends.reserve(exported_.size());
+    for (std::size_t i = 0; i < exported_.size(); ++i) ends.push_back({ends_[i], exported_[i]});
+    return ends;
 }
 
 inline void detail::FrameNode::requestResend(const std::uint64_t session) {
@@ -991,7 +1001,7 @@ inline LinkPtr Endpoint::link(const std::string_view name) {
         throw std::logic_error(where().append(
             " after the endpoint was installed: declare every link before Engine::install()"));
     if (name.empty()) throw std::invalid_argument(where().append(": a link's name is not empty"));
-    links_.push_back(LinkPtr(new Link(std::string(name), transport_)));
+    links_.push_back(LinkPtr(new Link(name_, std::string(name), transport_)));
     return links_.back();
 }
 

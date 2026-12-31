@@ -334,6 +334,27 @@ public:
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
+// IRemoteEnds — a node that is this graph's end of edges to another graph.
+//
+// An exporter (dag_graph.hpp) asks a node for it by dynamic_cast, and draws each
+// end as a stub named by `edge`. The node at the other end names it with the
+// same text, so the drawings of two graphs join there.
+// ─────────────────────────────────────────────────────────────────────────────
+struct RemoteEnd {
+    /// The edge's name, the same in both graphs.
+    std::string edge;
+    /// The node of this graph whose value leaves by the edge. Null where the
+    /// value arrives, at the node that was asked.
+    NodePtr from;
+};
+
+class IRemoteEnds {
+public:
+    virtual ~IRemoteEnds() = default;
+    virtual std::vector<RemoteEnd> remoteEnds() const = 0;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
 // The reduction contract — how a node lets a dag::Reduction (dag_reduce.hpp)
 // apply its function at values the graph does not hold.
 //

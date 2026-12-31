@@ -99,7 +99,7 @@
 // the staged values in. A flush that finds nothing staged reads a flag and takes
 // no lock.
 //
-// Sending never blocks a cycle. Each link has one node, "<link>.@out", with every
+// Sending never blocks a cycle. Each link has one node, the frame node, with every
 // exported node as an input, and the engine evaluates it as an output: in a
 // cycle that changed an exported value it writes the changed values into the
 // link's outbox, under the link's lock, and the output's callback offers the
@@ -107,7 +107,7 @@
 // unsent, as the receiver would: the latest value of an edge the peer imports as
 // an input, and up to the peer's bound of an edge it imports as a queue, where a
 // value past the bound drops the oldest and tells the peer how many were lost,
-// or detaches, as the peer declared. A node below "<link>.@out" that throws
+// or detaches, as the peer declared. A node below the frame node that throws
 // leaves the cycle's frame unsent, and the next cycle sends it.
 //
 // A value is encoded on the eval thread, in the cycle that published it. For the
@@ -135,6 +135,23 @@
 // replaySignature() names what a link imports. Store it once beside the records:
 // LinkReplay::make() refuses records taken from a link that imported otherwise,
 // where a changed graph would otherwise misread them.
+//
+// Names
+// ─────
+// A link's name is the same at both ends: the transport joins the two by it. An
+// edge has one name on a link, whichever way it goes, so a link cannot export
+// and import the same name. A remote source is the node "<link>.<edge>". The
+// two nodes that each end has, its status and its frame node, carry the
+// endpoint's name, "<link>.@<endpoint>.status" and "<link>.@<endpoint>.out", so
+// that the nodes of two ends differ where their endpoints' names do.
+//
+// Drawing
+// ───────
+// GraphExporter::toDot() draws each remote edge as a stub, "remote:<link>/<edge>",
+// with an arrow from the exported node on the sending side and to the remote
+// source on the receiving side. The text is the same on both ends, so toDot()
+// over the outputs of two engines in one process shows the edge whole, and the
+// drawings of two processes join on the stub. The frame node is not drawn.
 //
 // State
 // ─────
@@ -292,12 +309,15 @@ public:
     virtual void replay(WireReader& in) = 0;
 
     const protocol::Want& want() const noexcept { return want_; }
+    /// "<link>/<edge>": what both ends of the edge call it in a drawing.
+    const std::string& drawnAs() const noexcept { return drawnAs_; }
 
 protected:
-    explicit ImportEdge(protocol::Want want) : want_(std::move(want)) {}
+    ImportEdge(std::string_view link, protocol::Want want);
 
 private:
     protocol::Want want_;
+    std::string drawnAs_;
 };
 
 // One exported edge: a node of this engine, and how its value is written.
@@ -329,13 +349,15 @@ public:
     }
 };
 
-// The node "<link>.@out": every exported node is an input of it, so the graph
+// A link's frame node, "<link>.@<endpoint>.out": every exported node is an input of it, so the graph
 // evaluates it once per cycle, after all of them, and what they published in
 // that cycle goes into one frame. Its value is a count of the evaluations that
 // had something to send, so the engine's callback for it fires on those alone.
-class FrameNode final : public NodeBase {
+class FrameNode final : public NodeBase, public IRemoteEnds {
 public:
-    FrameNode(std::string name, std::weak_ptr<Link> link, std::vector<NodePtr> exported);
+    /// `ends`: for each exported node, in order, what its edge is drawn as.
+    FrameNode(std::string name, std::weak_ptr<Link> link, std::vector<NodePtr> exported,
+              std::vector<std::string> ends);
 
     /// Eval thread, from the link's flush: the peer has just joined, in the
     /// joining `session`. The next evaluation sends every input it imports.
@@ -345,11 +367,14 @@ public:
     std::string name() const override { return name_; }
     std::vector<NodePtr> inputs() const override { return exported_; }
     NodeKind kind() const override { return NodeKind::Compute; }
+    /// One end for each exported node.
+    std::vector<RemoteEnd> remoteEnds() const override;
 
 private:
     std::string name_;
     std::weak_ptr<Link> link_;           // the link owns this node
     std::vector<NodePtr> exported_;
+    std::vector<std::string> ends_;
     std::vector<ValuePtr> sent_;         // each exported node's value, as last given to the link
     std::vector<ValuePtr> fresh_;        // scratch: this evaluation's pulls
     std::vector<std::size_t> changed_;   // scratch: the exports whose value moved
@@ -371,8 +396,11 @@ private:
 // owns heap costs no allocation once warm.
 // ─────────────────────────────────────────────────────────────────────────────
 template<typename T>
-class RemoteInput final : public NodeBase, public detail::ImportEdge {
+class RemoteInput final : public NodeBase, public detail::ImportEdge, public IRemoteEnds {
 public:
+    /// The one end at which the peer's value arrives.
+    std::vector<RemoteEnd> remoteEnds() const override { return {{drawnAs(), nullptr}}; }
+
     /// The value the node holds. Eval thread.
     const T& current() const;
 
@@ -386,7 +414,7 @@ public:
 private:
     friend class Link;
     /// `bare`: T is std::optional<U> and the edge carries a U (Link::optionalInput()).
-    RemoteInput(std::string nodeName, protocol::Want want, T absent, EqualityPolicyPtr eq, bool bare);
+    RemoteInput(std::string_view link, protocol::Want want, T absent, EqualityPolicyPtr eq, bool bare);
 
     Staged stage(WireReader& in) override;
     void stageAbsent() override;
@@ -424,8 +452,11 @@ using RemoteInputPtr = std::shared_ptr<RemoteInput<T>>;
 // batch.
 // ─────────────────────────────────────────────────────────────────────────────
 template<typename T>
-class RemoteQueue final : public NodeBase, public detail::ImportEdge {
+class RemoteQueue final : public NodeBase, public detail::ImportEdge, public IRemoteEnds {
 public:
+    /// The one end at which the peer's values arrive.
+    std::vector<RemoteEnd> remoteEnds() const override { return {{drawnAs(), nullptr}}; }
+
     /// Values lost to a full queue since the link was made: those this end
     /// dropped and those the sender did. Any thread.
     std::uint64_t droppedCount() const noexcept { return dropped_.load(std::memory_order_relaxed); }
@@ -442,7 +473,7 @@ public:
 
 private:
     friend class Link;
-    RemoteQueue(std::string nodeName, protocol::Want want);
+    RemoteQueue(std::string_view link, protocol::Want want);
 
     Staged stage(WireReader& in) override;
     void stageAbsent() override {}
@@ -469,8 +500,8 @@ using RemoteQueuePtr = std::shared_ptr<RemoteQueue<T>>;
 //
 // Declare every edge before the endpoint is installed; a declaration after it
 // throws std::logic_error. An edge's name is not empty, does not start with '@'
-// and is one edge's in its direction: a second import, or a second export, of a
-// name throws std::invalid_argument.
+// and is one edge's on its link: a second declaration of a name, as an import
+// or as an export, throws std::invalid_argument.
 // ─────────────────────────────────────────────────────────────────────────────
 class Link final
     : public async::IFlushable
@@ -504,7 +535,8 @@ public:
     template<Wire T>
     void output(std::string edge, NodePtr node);
 
-    /// A source whose value is this link's LinkStatus, named "<link>.@status".
+    /// A source whose value is this link's LinkStatus, named
+    /// "<link>.@<endpoint>.status".
     NodePtr statusNode() const;
 
     /// The status as of the last flush. Eval thread.
@@ -545,7 +577,7 @@ public:
 private:
     friend class Endpoint;
     friend class detail::FrameNode;
-    Link(std::string name, TransportPtr transport);
+    Link(std::string_view endpoint, std::string name, TransportPtr transport);
 
     using ImportPtr = std::shared_ptr<detail::ImportEdge>;
     using ExportPtr = std::shared_ptr<detail::ExportEdge>;
@@ -575,7 +607,7 @@ private:
     };
 
     /// Throws for a declaration made too late or a name that will not do.
-    void checkDeclaration(std::string_view call, std::string_view edge, bool exporting) const;
+    void checkDeclaration(std::string_view call, std::string_view edge) const;
 
     /// Endpoint::wire(): no more declarations. Writes the hello and makes the frame node.
     void prepare();
@@ -626,6 +658,7 @@ private:
     void wake() const;
 
     const std::string name_;
+    const std::string ownPrefix_;           // "<link>.@<endpoint>.": names the nodes this end alone has
     const std::string what_;                // what a WireError calls one of this link's messages
     const std::string recordWhat_;          // and one of its replay records
     std::function<void(ByteSpan)> tap_;     // eval thread
@@ -678,8 +711,8 @@ using LinkPtr = std::shared_ptr<Link>;
 //   ... declare the link's edges ...
 //   engine.install(endpoint);
 //
-// install() registers each link as a source of the engine and its "<link>.@out"
-// node as an output, in the order the links were made, and opens each on the
+// install() registers each link as a source of the engine and its frame node
+// as an output, in the order the links were made, and opens each on the
 // transport. link() after that throws
 // std::logic_error for a name the endpoint does not hold.
 // ─────────────────────────────────────────────────────────────────────────────

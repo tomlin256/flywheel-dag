@@ -10,6 +10,8 @@
 #include <gtest/gtest.h>
 #include "flywheel/dag_graph.hpp"
 #include "flywheel/dag_async.hpp"
+#include "flywheel/dag_engine.hpp"
+#include "flywheel/dag_remote.hpp"
 #include "flywheel/dag_timeseries.hpp"
 
 #ifdef FLYWHEEL_DAG_HAS_TO_SVG
@@ -20,6 +22,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 #endif
 
@@ -300,6 +303,164 @@ TEST(DagGraph, AKindWithNoEntryIsDrawnAsAWhiteBox) {
 
     EXPECT_NE(dot.find(R"("unknown" [shape=box fillcolor="#FFFFFF" style="filled"];)"),
               std::string::npos) << dot;
+}
+
+// ── Edges to another graph ───────────────────────────────────────────────────
+
+// The whole text of a graph that has no remote edge, so that drawing remote
+// edges cannot move a byte of it.
+TEST(DagGraph, AGraphWithNoRemoteEdgeIsDrawnAsThisText) {
+    auto spot   = Input<double>::make("mkt.spot", 1.0);
+    auto vol    = dag::async::AsyncInput<double>::make("mkt.vol", 0.0);
+    auto ticks  = dag::async::AsyncQueue<double>::make("ticks");
+    auto mid    = makeCompute("calc.mid", spot, vol);
+    auto smooth = dag::ts::EWMANode::make("calc.smooth", mid, 0.5);
+    auto total  = makeCompute("out/total", smooth, spot);
+
+    const std::string expected = R"(digraph "golden" {
+    rankdir=LR;
+    node [fontname="Helvetica" fontsize=10];
+    edge [arrowhead=normal];
+    compound=true;
+
+    subgraph "cluster_calc" {
+        label="calc";
+        style=filled;
+        fillcolor="#f4f8ff";
+        "calc.mid" [shape=box fillcolor="#87CEEB" style="filled"];
+        "calc.smooth" [shape=box fillcolor="#FFD700" style="filled,rounded"];
+    }
+
+    subgraph "cluster_global" {
+        label="global";
+        style=filled;
+        fillcolor="#f4f8ff";
+        "out_total" [shape=box fillcolor="#87CEEB" style="filled"];
+        "ticks" [shape=cylinder fillcolor="#2E8B57" style="filled"];
+    }
+
+    subgraph "cluster_mkt" {
+        label="mkt";
+        style=filled;
+        fillcolor="#f4f8ff";
+        "mkt.spot" [shape=ellipse fillcolor="#90EE90" style="filled"];
+        "mkt.vol" [shape=ellipse fillcolor="#3CB371" style="filled"];
+    }
+
+    "calc.mid" -> "calc.smooth";
+    "calc.smooth" -> "out_total";
+    "mkt.spot" -> "calc.mid";
+    "mkt.spot" -> "out_total";
+    "mkt.vol" -> "calc.mid";
+}
+)";
+    EXPECT_EQ(GraphExporter::toDot({ total, ticks }, "golden"), expected);
+}
+
+namespace {
+
+/// Two engines joined by the link "ab": `a` sends `a.price` as the edge "price"
+/// and `a.fill` as "fills"; `b` reads the first as an input and the second as a
+/// queue, and has a consumer of each.
+struct TwoGraphs {
+    TwoGraphs() {
+        const auto linkA = endpointA->link("ab");
+        const auto linkB = endpointB->link("ab");
+        price = a.makeInput<double>("a.price", 1.0);
+        fill = a.makeInput<double>("a.fill", 0.0);
+        linkA->output<double>("price", price);
+        linkA->output<double>("fills", fill);
+        a.install(endpointA);
+
+        const auto remotePrice = linkB->input<double>("price", 0.0);
+        const auto remoteFills = linkB->queue<double>("fills", 4);
+        doubled = makePassthrough("b.doubled", remotePrice);
+        count = ComputeNode<double, std::vector<double>>::make(
+            "b.count", { remoteFills }, [](const std::vector<double>& v) { return static_cast<double>(v.size()); });
+        b.install(endpointB);
+        b.addOutput<double>(doubled, [](const double) {});
+        b.addOutput<double>(count, [](const double) {});
+    }
+
+    std::shared_ptr<dag::remote::InProcessTransport> transport = dag::remote::InProcessTransport::make();
+    dag::async::Engine a;
+    dag::async::Engine b;
+    dag::remote::EndpointPtr endpointA = dag::remote::Endpoint::make("a", transport);
+    dag::remote::EndpointPtr endpointB = dag::remote::Endpoint::make("b", transport);
+    std::shared_ptr<Input<double>> price;
+    std::shared_ptr<Input<double>> fill;
+    NodePtr doubled;
+    NodePtr count;
+};
+
+std::vector<GraphExporter::ConstNodePtr> rootsOf(const dag::async::Engine& engine) {
+    std::vector<GraphExporter::ConstNodePtr> roots;
+    for (const auto& node : engine.outputNodes()) roots.push_back(node);
+    return roots;
+}
+
+bool holds(const std::string& dot, const std::string_view line) { return dot.find(line) != std::string::npos; }
+
+}  // namespace
+
+TEST(DagGraph, TheSendingEndDrawsAStubForEachEdgeAndNotItsFrameNode) {
+    const TwoGraphs graphs;
+    const std::string dot = GraphExporter::toDot(rootsOf(graphs.a));
+
+    EXPECT_TRUE(holds(dot, R"(    "remote:ab/price" [shape=cds fillcolor="#FFFFFF" style="filled"];)")) << dot;
+    EXPECT_TRUE(holds(dot, R"(    "remote:ab/fills" [shape=cds fillcolor="#FFFFFF" style="filled"];)")) << dot;
+    EXPECT_TRUE(holds(dot, R"(    "a.price" -> "remote:ab/price" [style=dashed];)")) << dot;
+    EXPECT_TRUE(holds(dot, R"(    "a.fill" -> "remote:ab/fills" [style=dashed];)")) << dot;
+    EXPECT_TRUE(holds(dot, R"("a.price" [shape=ellipse)")) << dot;   // the exported node itself is drawn
+    EXPECT_FALSE(holds(dot, "ab.@a.out")) << dot;
+}
+
+TEST(DagGraph, TheReceivingEndDrawsTheSameStubsWithArrowsToItsSources) {
+    const TwoGraphs graphs;
+    const std::string dot = GraphExporter::toDot(rootsOf(graphs.b));
+
+    EXPECT_TRUE(holds(dot, R"(    "remote:ab/price" [shape=cds fillcolor="#FFFFFF" style="filled"];)")) << dot;
+    EXPECT_TRUE(holds(dot, R"(    "remote:ab/fills" [shape=cds fillcolor="#FFFFFF" style="filled"];)")) << dot;
+    EXPECT_TRUE(holds(dot, R"(    "remote:ab/price" -> "ab.price" [style=dashed];)")) << dot;
+    EXPECT_TRUE(holds(dot, R"(    "remote:ab/fills" -> "ab.fills" [style=dashed];)")) << dot;
+    // A remote source is drawn as the kind of source it is.
+    EXPECT_TRUE(holds(dot, R"("ab.price" [shape=ellipse fillcolor="#3CB371" style="filled"];)")) << dot;
+    EXPECT_TRUE(holds(dot, R"("ab.fills" [shape=cylinder fillcolor="#2E8B57" style="filled"];)")) << dot;
+    EXPECT_TRUE(holds(dot, R"(    "ab.price" -> "b.doubled";)")) << dot;
+}
+
+TEST(DagGraph, TwoEnginesDrawnTogetherShowAnEdgeFromTheSendersNodeToTheReceiversConsumer) {
+    const TwoGraphs graphs;
+    auto roots = rootsOf(graphs.a);
+    for (const auto& root : rootsOf(graphs.b)) roots.push_back(root);
+    const std::string dot = GraphExporter::toDot(roots);
+
+    // a.price → the stub → b's source → b's consumer, each step once.
+    for (const std::string_view step : {
+             R"(    "a.price" -> "remote:ab/price" [style=dashed];)",
+             R"(    "remote:ab/price" -> "ab.price" [style=dashed];)",
+             R"(    "ab.price" -> "b.doubled";)",
+             R"(    "a.fill" -> "remote:ab/fills" [style=dashed];)",
+             R"(    "remote:ab/fills" -> "ab.fills" [style=dashed];)",
+             R"(    "ab.fills" -> "b.count";)" }) {
+        const auto first = dot.find(step);
+        ASSERT_NE(first, std::string::npos) << step << "\n" << dot;
+        EXPECT_EQ(dot.find(step, first + 1), std::string::npos) << step;
+    }
+    const auto stub = dot.find(R"("remote:ab/price" [shape=cds)");
+    ASSERT_NE(stub, std::string::npos);
+    EXPECT_EQ(dot.find(R"("remote:ab/price" [shape=cds)", stub + 1), std::string::npos);   // one stub, not two
+    // Stubs belong to neither graph: they are drawn after the last cluster.
+    EXPECT_GT(stub, dot.rfind("subgraph"));
+}
+
+TEST(DagGraph, ALinkStatusNodeIsAnOrdinarySourceWithNoStub) {
+    const auto transport = dag::remote::InProcessTransport::make();
+    const auto endpoint = dag::remote::Endpoint::make("e", transport);
+    const auto link = endpoint->link("l");
+    const std::string dot = GraphExporter::toDot({ link->statusNode() });
+    EXPECT_FALSE(holds(dot, "remote:")) << dot;
+    EXPECT_TRUE(holds(dot, R"("l.@e.status" [shape=ellipse)")) << dot;
 }
 
 // ── toSvg() ───────────────────────────────────────────────────────────────────

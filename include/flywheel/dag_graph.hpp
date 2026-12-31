@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <stack>
 #include <string>
@@ -56,6 +57,11 @@ public:
     using ConstNodePtr = std::shared_ptr<const INode>;
 
     /// Build DOT source for the full subgraph reachable upstream from roots.
+    ///
+    /// An edge to another graph (a node that is an IRemoteEnds) is drawn as a
+    /// stub, "remote:<edge>": an arrow to it from a node whose value leaves, and
+    /// from it to a node at which a value arrives. A node that only sends, such
+    /// as a link's frame node, is not drawn itself.
     static std::string toDot(const std::vector<ConstNodePtr>& roots,
                              const std::string& graphName = "flywheel");
 
@@ -157,6 +163,18 @@ private:
         out += '"';
         return out;
     }
+
+    /// A stub's id: `s` in DOT double quotes with '"' escaped and '/' kept, so
+    /// that "<link>/<edge>" reads as it is declared.
+    static std::string stubId(const std::string_view s) {
+        std::string out = "\"";
+        for (const char c : s) {
+            if (c == '"') out += "\\\"";
+            else          out += c;
+        }
+        out += '"';
+        return out;
+    }
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -170,6 +188,8 @@ inline std::string GraphExporter::toDot(const std::vector<ConstNodePtr>& roots,
     std::unordered_map<std::string, ConstNodePtr>          nodes;  // name → node
     std::vector<std::pair<std::string, std::string>>       edges;  // {parent, child}
     std::unordered_set<std::string>                        visited;
+    std::set<std::string>                                  stubs;      // "remote:<edge>", sorted
+    std::vector<std::pair<std::string, std::string>>       stubEdges;  // {from, to}, each already quoted
 
     std::stack<ConstNodePtr> stack;
     for (const auto& r : roots) if (r) stack.push(r);
@@ -179,6 +199,26 @@ inline std::string GraphExporter::toDot(const std::vector<ConstNodePtr>& roots,
         const std::string cname = cur->name();
         if (visited.count(cname)) continue;
         visited.insert(cname);
+
+        bool sends = false;
+        if (const auto* remote = dynamic_cast<const IRemoteEnds*>(cur.get())) {
+            for (const RemoteEnd& end : remote->remoteEnds()) {
+                const std::string stub = "remote:" + end.edge;
+                stubs.insert(stub);
+                if (end.from) {
+                    sends = true;
+                    stubEdges.push_back({ quoted(end.from->name()), stubId(stub) });
+                } else {
+                    stubEdges.push_back({ stubId(stub), quoted(cname) });
+                }
+            }
+        }
+        if (sends) {
+            // Drawn as its stubs. Its inputs are still part of the graph.
+            for (const NodePtr& inp : cur->inputs())
+                if (inp && !visited.count(inp->name())) stack.push(ConstNodePtr{inp});
+            continue;
+        }
         nodes[cname] = cur;
 
         for (const NodePtr& inp : cur->inputs()) {
@@ -238,6 +278,15 @@ inline std::string GraphExporter::toDot(const std::vector<ConstNodePtr>& roots,
 
     for (const auto& [from, to] : sortedEdges)
         out << "    " << quoted(from) << " -> " << quoted(to) << ";\n";
+
+    // Edges to other graphs: the stubs, outside every cluster, then their arrows.
+    if (!stubs.empty()) out << "\n";
+    for (const std::string& stub : stubs)
+        out << "    " << stubId(stub) << " [shape=cds fillcolor=\"#FFFFFF\" style=\"filled\"];\n";
+    std::sort(stubEdges.begin(), stubEdges.end());
+    stubEdges.erase(std::unique(stubEdges.begin(), stubEdges.end()), stubEdges.end());
+    for (const auto& [from, to] : stubEdges)
+        out << "    " << from << " -> " << to << " [style=dashed];\n";
 
     out << "}\n";
     return out.str();

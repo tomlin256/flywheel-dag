@@ -259,7 +259,7 @@ TEST(RemoteLink, NodesAreNamedForTheirLinkAndEdge) {
     const Rig rig;
     EXPECT_EQ(rig.level->name(), "peer.level");
     EXPECT_EQ(rig.events->name(), "peer.events");
-    EXPECT_EQ(rig.link->statusNode()->name(), "peer.@status");
+    EXPECT_EQ(rig.link->statusNode()->name(), "peer.@local.status");
     EXPECT_EQ(rig.link->name(), "peer");
     EXPECT_EQ(rig.endpoint->name(), "local");
     EXPECT_TRUE(rig.level->inputs().empty());
@@ -1126,14 +1126,18 @@ TEST(RemoteLinkSending, AnOutputDeclaredTwiceLateOrWithNoNodeThrows) {
     EXPECT_THROW(link->output<double>("x", rig.price), std::invalid_argument);
     EXPECT_THROW(link->output<double>("y", nullptr), std::invalid_argument);
     EXPECT_THROW(link->output<double>("@out", rig.price), std::invalid_argument);
-    link->input<double>("x", 0.0);   // the other direction may use the name
+    // A name is one edge, whichever way it goes.
+    EXPECT_THROW(link->input<double>("x", 0.0), std::invalid_argument);
+    EXPECT_THROW(link->queue<double>("x", 4), std::invalid_argument);
+    link->input<double>("z", 0.0);
+    EXPECT_THROW(link->output<double>("z", rig.price), std::invalid_argument);
 }
 
 TEST(RemoteLinkSending, TheFrameNodeHasEveryExportedNodeAsAnInput) {
     const SendRig rig;
     const auto outputs = rig.engine.outputNodes();
     ASSERT_EQ(outputs.size(), 1u);
-    EXPECT_EQ(outputs[0]->name(), "peer.@out");
+    EXPECT_EQ(outputs[0]->name(), "peer.@local.out");
     const auto inputs = outputs[0]->inputs();
     ASSERT_EQ(inputs.size(), 4u);
     EXPECT_EQ(inputs[0]->name(), "price");
