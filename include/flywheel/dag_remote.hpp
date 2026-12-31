@@ -344,9 +344,7 @@ template<typename T>
 class TypedExport final : public ExportEdge {
 public:
     TypedExport(protocol::Offer offer, NodePtr node) : ExportEdge(std::move(offer), std::move(node)) {}
-    void encode(WireWriter& out, const ValuePtr& value) const override {
-        remote::encode<T>(out, get_value<T>(value));
-    }
+    void encode(WireWriter& out, const ValuePtr& value) const override;
 };
 
 // A link's frame node, "<link>.@<endpoint>.out": every exported node is an input of it, so the graph
@@ -467,9 +465,7 @@ public:
     std::vector<NodePtr> inputs() const override;
     NodeKind kind() const override { return NodeKind::AsyncQueue; }
     ValuePtr heldValue() const override { return heldUnpulled() ? nullptr : value_; }
-    bool givenSince(const ValuePtr& held) const override {
-        return value_ != held && !get_value<std::vector<T>>(value_).empty();
-    }
+    bool givenSince(const ValuePtr& held) const override;
 
 private:
     friend class Link;

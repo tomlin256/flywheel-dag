@@ -112,36 +112,23 @@ public:
 
     /// A count of elements or bytes, as 32 bits. Throws WireError for one that
     /// does not fit.
-    void count(const std::size_t n) {
-        if (n > kMaxCount) throw WireError("dag::remote: a count of " + std::to_string(n) + " does not fit 32 bits");
-        u32(static_cast<std::uint32_t>(n));
-    }
+    void count(std::size_t n);
 
     /// A count and then the characters.
-    void text(const std::string_view s) {
-        count(s.size());
-        raw(std::as_bytes(std::span<const char>(s.data(), s.size())));
-    }
+    void text(std::string_view s);
 
     /// The bytes written so far, by this writer and before it.
     std::size_t size() const noexcept { return out_.size(); }
 
     /// Overwrites the 32 bits at `offset`, which an earlier u32() wrote: for a
     /// count that is known only once what it counts has been written.
-    void patchU32(const std::size_t offset, const std::uint32_t v) {
-        for (std::size_t i = 0; i < 4; ++i) out_.at(offset + i) = static_cast<std::byte>((v >> (8 * i)) & 0xFFu);
-    }
+    void patchU32(std::size_t offset, std::uint32_t v);
 
     static constexpr std::size_t kMaxCount = 0xFFFF'FFFFu;
 
 private:
     template<std::unsigned_integral U>
-    void unsignedOf(const U v) {
-        // Shifted as 64 bits: a narrower integer is promoted to int by a shift.
-        const std::uint64_t wide = v;
-        for (std::size_t i = 0; i < sizeof(U); ++i)
-            out_.push_back(static_cast<std::byte>((wide >> (8 * i)) & 0xFFu));
-    }
+    void unsignedOf(U v);
 
     Bytes& out_;
 };
@@ -170,60 +157,29 @@ public:
     /// A count written by WireWriter::count(), of things that take at least
     /// `least` bytes each. Throws WireError for a count the rest of the message
     /// cannot hold, so that a corrupt count is never a size to allocate.
-    std::size_t count(const std::size_t least = 1) {
-        const std::size_t n = u32();
-        if (least != 0 && n > remaining() / least)
-            fail("holds a count of " + std::to_string(n) + " with " + std::to_string(remaining()) + " bytes left");
-        return n;
-    }
+    std::size_t count(std::size_t least = 1);
 
     /// A count and then the characters, into a string that keeps its storage.
-    void text(std::string& into) {
-        const std::size_t n = count();
-        const ByteSpan bytes = take(n);
-        into.resize(n);
-        if (n != 0) std::memcpy(into.data(), bytes.data(), n);
-    }
+    void text(std::string& into);
 
-    std::string text() {
-        std::string out;
-        text(out);
-        return out;
-    }
+    std::string text();
 
     std::size_t remaining() const noexcept { return in_.size() - at_; }
     bool done() const noexcept { return remaining() == 0; }
 
     /// Throws WireError when bytes are left over.
-    void expectDone() const {
-        if (!done()) fail("has " + std::to_string(remaining()) + " bytes after its value");
-    }
+    void expectDone() const;
 
     /// Throws WireError: "dag::remote: <what> <problem>".
-    [[noreturn]] void fail(const std::string_view problem) const {
-        throw WireError(std::string("dag::remote: ").append(what_).append(" ").append(problem));
-    }
+    [[noreturn]] void fail(std::string_view problem) const;
 
     std::string_view what() const noexcept { return what_; }
 
 private:
-    ByteSpan take(const std::size_t n) {
-        if (n > remaining())
-            fail("is cut short: " + std::to_string(n) + " bytes wanted, " + std::to_string(remaining()) + " left");
-        const ByteSpan out = in_.subspan(at_, n);
-        at_ += n;
-        return out;
-    }
+    ByteSpan take(std::size_t n);
 
     template<std::unsigned_integral U>
-    U unsignedOf() {
-        const ByteSpan bytes = take(sizeof(U));
-        // Gathered as 64 bits: a narrower integer is promoted to int by a shift.
-        std::uint64_t wide = 0;
-        for (std::size_t i = 0; i < sizeof(U); ++i)
-            wide |= static_cast<std::uint64_t>(bytes[i]) << (8 * i);
-        return static_cast<U>(wide);
-    }
+    U unsignedOf();
 
     ByteSpan in_;
     std::size_t at_ = 0;
@@ -290,11 +246,7 @@ template<>
 struct WireType<bool> {
     static std::string name() { return "bool"; }
     static void encode(WireWriter& out, const bool value) { out.u8(value ? 1 : 0); }
-    static void decode(WireReader& in, bool& value) {
-        const std::uint8_t byte = in.u8();
-        if (byte > 1) in.fail("holds " + std::to_string(byte) + " where a bool is 0 or 1");
-        value = byte == 1;
-    }
+    static void decode(WireReader& in, bool& value);
 };
 
 template<detail::WireInteger T>

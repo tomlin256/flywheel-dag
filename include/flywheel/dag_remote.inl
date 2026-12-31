@@ -213,6 +213,11 @@ void RemoteInput<T>::replay(WireReader& in) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 template<typename T>
+bool RemoteQueue<T>::givenSince(const ValuePtr& held) const {
+    return value_ != held && !get_value<std::vector<T>>(value_).empty();
+}
+
+template<typename T>
 RemoteQueue<T>::RemoteQueue(const std::string_view link, protocol::Want want)
     : detail::ImportEdge(link, std::move(want))
     , name_(std::string(link).append(".").append(this->want().name))
@@ -922,6 +927,11 @@ inline void Link::detach(const detail::ExportEdge& full) {
 // ─────────────────────────────────────────────────────────────────────────────
 // FrameNode
 // ─────────────────────────────────────────────────────────────────────────────
+
+template<typename T>
+void detail::TypedExport<T>::encode(WireWriter& out, const ValuePtr& value) const {
+    remote::encode<T>(out, get_value<T>(value));
+}
 
 inline detail::ImportEdge::ImportEdge(const std::string_view link, protocol::Want want)
     : want_(std::move(want)), drawnAs_(std::string(link).append("/").append(want_.name)) {}

@@ -14,6 +14,92 @@
 
 namespace dag::remote {
 
+// ─────────────────────────────────────────────────────────────────────────────
+// WireWriter
+// ─────────────────────────────────────────────────────────────────────────────
+
+inline void WireWriter::count(const std::size_t n) {
+    if (n > kMaxCount) throw WireError("dag::remote: a count of " + std::to_string(n) + " does not fit 32 bits");
+    u32(static_cast<std::uint32_t>(n));
+}
+
+inline void WireWriter::text(const std::string_view s) {
+    count(s.size());
+    raw(std::as_bytes(std::span<const char>(s.data(), s.size())));
+}
+
+inline void WireWriter::patchU32(const std::size_t offset, const std::uint32_t v) {
+    for (std::size_t i = 0; i < 4; ++i) out_.at(offset + i) = static_cast<std::byte>((v >> (8 * i)) & 0xFFu);
+}
+
+template<std::unsigned_integral U>
+void WireWriter::unsignedOf(const U v) {
+    // Shifted as 64 bits: a narrower integer is promoted to int by a shift.
+    const std::uint64_t wide = v;
+    for (std::size_t i = 0; i < sizeof(U); ++i)
+        out_.push_back(static_cast<std::byte>((wide >> (8 * i)) & 0xFFu));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WireReader
+// ─────────────────────────────────────────────────────────────────────────────
+
+inline std::size_t WireReader::count(const std::size_t least) {
+    const std::size_t n = u32();
+    if (least != 0 && n > remaining() / least)
+        fail("holds a count of " + std::to_string(n) + " with " + std::to_string(remaining()) + " bytes left");
+    return n;
+}
+
+inline void WireReader::text(std::string& into) {
+    const std::size_t n = count();
+    const ByteSpan bytes = take(n);
+    into.resize(n);
+    if (n != 0) std::memcpy(into.data(), bytes.data(), n);
+}
+
+inline std::string WireReader::text() {
+    std::string out;
+    text(out);
+    return out;
+}
+
+inline void WireReader::expectDone() const {
+    if (!done()) fail("has " + std::to_string(remaining()) + " bytes after its value");
+}
+
+inline void WireReader::fail(const std::string_view problem) const {
+    throw WireError(std::string("dag::remote: ").append(what_).append(" ").append(problem));
+}
+
+inline ByteSpan WireReader::take(const std::size_t n) {
+    if (n > remaining())
+        fail("is cut short: " + std::to_string(n) + " bytes wanted, " + std::to_string(remaining()) + " left");
+    const ByteSpan out = in_.subspan(at_, n);
+    at_ += n;
+    return out;
+}
+
+template<std::unsigned_integral U>
+U WireReader::unsignedOf() {
+    const ByteSpan bytes = take(sizeof(U));
+    // Gathered as 64 bits: a narrower integer is promoted to int by a shift.
+    std::uint64_t wide = 0;
+    for (std::size_t i = 0; i < sizeof(U); ++i)
+        wide |= static_cast<std::uint64_t>(bytes[i]) << (8 * i);
+    return static_cast<U>(wide);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The shipped types
+// ─────────────────────────────────────────────────────────────────────────────
+
+inline void WireType<bool>::decode(WireReader& in, bool& value) {
+    const std::uint8_t byte = in.u8();
+    if (byte > 1) in.fail("holds " + std::to_string(byte) + " where a bool is 0 or 1");
+    value = byte == 1;
+}
+
 namespace detail {
 
 /// The unsigned integer as wide as T, which is how an integer or a float is
