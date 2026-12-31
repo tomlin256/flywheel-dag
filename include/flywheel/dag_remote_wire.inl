@@ -157,7 +157,8 @@ void decode(WireReader& in, T& value) {
 
 template<typename T>
 void decodeWhole(const ByteSpan message, T& value) {
-    WireReader in(message, wireName<T>());
+    const std::string name = wireName<T>();
+    WireReader in(message, name);
     decode<T>(in, value);
     in.expectDone();
 }

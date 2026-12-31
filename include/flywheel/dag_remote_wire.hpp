@@ -75,7 +75,6 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
-#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -150,12 +149,14 @@ private:
 // WireReader — reads from a span it does not own.
 //
 // `what` names the thing being read, in every WireError the reader throws: a
-// wire type's name, or the kind of message. A span it returns points into the
-// message and is good for as long as the message is.
+// wire type's name, or the kind of message. The reader keeps a view of it and
+// not a copy, so that reading a message allocates nothing: the caller keeps the
+// text alive for as long as the reader. A span the reader returns points into
+// the message and is good for as long as the message is.
 // ─────────────────────────────────────────────────────────────────────────────
 class WireReader {
 public:
-    WireReader(const ByteSpan in, std::string what) : in_(in), what_(std::move(what)) {}
+    WireReader(const ByteSpan in, const std::string_view what) noexcept : in_(in), what_(what) {}
 
     std::uint8_t u8() { return static_cast<std::uint8_t>(take(1)[0]); }
     std::uint16_t u16() { return unsignedOf<std::uint16_t>(); }
@@ -202,7 +203,7 @@ public:
         throw WireError(std::string("dag::remote: ").append(what_).append(" ").append(problem));
     }
 
-    const std::string& what() const noexcept { return what_; }
+    std::string_view what() const noexcept { return what_; }
 
 private:
     ByteSpan take(const std::size_t n) {
@@ -225,7 +226,7 @@ private:
 
     ByteSpan in_;
     std::size_t at_ = 0;
-    std::string what_;
+    std::string_view what_;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

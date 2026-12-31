@@ -342,3 +342,23 @@ Open the two transport issues (D1), labelled `enhancement` and `engine`, in the 
   - A handler is not `noexcept`: one that allocates is a clang-tidy finding then. An exception leaves through the
     draining call and the queue is kept.
   `restore()` is the counterpart of `sever()`, which the text did not name.
+- [x] Step 3 — a link's receiving half (2026-12-31): `dag_remote.hpp/.inl`, `test_remote_link` (31 tests). Mac and
+  `ubuntu-dev`: 161 of 161. What differs from the text above:
+  - **The status turns `Attached` in the flush that applies the first frame**, not when the hellos are accepted,
+    so that a graph sees a peer arrive with its values. A sender therefore always sends a first frame, even an
+    empty one (Step 4).
+  - **A frame out of order, or any message that cannot be read, is a refusal, not a down.** The link sends the
+    reason and stays `Refused` until its transport parts the ends. Leaving and opening again would loop for ever
+    on a peer that is wrong the same way each time.
+  - **`Overflow::Detach` leaves the link and opens it again**, which is the one case that does loop back by
+    itself: each round needs a full queue of new values.
+  - **"Unknown link" is not a refusal a link can make**: the transport pairs ends by name, so a name nobody holds
+    opposite stays absent. A hello that names another link is refused, for a transport that pairs wrongly.
+  - A peer that imports what this end does not export is refused by this end too, in its own words.
+  - `WireReader` keeps a view of its name, not a copy: a copy was an allocation per message.
+  - No test holds "an idle flush takes no lock": the link's mutex is `std::mutex`, not a parameter. The
+    allocation test holds the idle flush and a warm frame to 0.
+  - `applyArrivals()` is not `[[gnu::noinline]]`: GCC refuses the attribute on an `inline` function. Step 8
+    prices the idle flush as it is.
+  - `ubuntu-dev` twice compiled a header it read short, just after the Mac rewrote it. The container build now
+    waits until its checksums match the Mac's.

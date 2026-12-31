@@ -32,6 +32,7 @@ set(FLYWHEEL_DAG_TESTS
   test_lazy_invalidation
   test_log_capture
   test_reduction_node
+  test_remote_link
   test_remote_transport
   test_remote_wire
   test_ring_buffer
@@ -59,6 +60,7 @@ set(FLYWHEEL_DAG_COUNTING_TESTS
   test_dag_reduce_timeseries
   test_dag_replay
   test_reduction_node
+  test_remote_link
   test_remote_transport
   test_remote_wire
   test_value_slot
