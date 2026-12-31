@@ -21,10 +21,12 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "flywheel/dag.hpp"
+#include "flywheel/dag_async.hpp"
 #include "flywheel/dag_engine.hpp"
 #include "flywheel/dag_remote.hpp"
 #include "flywheel/dag_state_store.hpp"
@@ -336,6 +338,58 @@ TEST(RemoteEngines, ALinkIsReleasedWithItsEngine) {
     EXPECT_TRUE(childLink.expired());
     EXPECT_TRUE(frameNode.expired());
     EXPECT_EQ(transport->pump(), 0u);
+}
+
+// ── Two threads ──────────────────────────────────────────────────────────────
+//
+// Every other test here steps its engines from one thread. This one runs each
+// engine on a thread of its own, over a transport that delivers on the sender's
+// thread, which is how two engines share a process. Nothing waits on a clock:
+// each value is sent in answer to the one before, and each engine stops itself
+// at the last.
+
+TEST(RemoteEngines, TwoEnginesThatRunOnTwoThreadsPassAValueBackAndForth) {
+    constexpr int kLast = 500;
+    const TransportPtr transport = InProcessTransport::make(InProcessTransport::Delivery::Immediate);
+
+    // near sends `ping`; far answers with the same number; near sends the next.
+    Engine near;
+    const auto nearEnd = Endpoint::make("near", transport);
+    const auto nearLink = nearEnd->link("ab");
+    const auto ping = dag::async::AsyncInput<int>::make("ping", 0);
+    near.addSource(ping);
+    nearLink->output<int>("ping", ping);
+    const auto pong = nearLink->input<int>("pong", -1);
+    std::vector<int> answers;
+    near.addOutput<int>(pong, [&](const int value) {
+        if (value < 0) return;   // nobody there yet, or the far end before a ping reached it
+        answers.push_back(value);
+        if (value == kLast) near.stop();
+        else ping->post(value + 1);
+    });
+    near.install(nearEnd);
+
+    Engine far;
+    const auto farEnd = Endpoint::make("far", transport);
+    const auto farLink = farEnd->link("ab");
+    const auto heard = farLink->input<int>("ping", -1);
+    const auto answer = ComputeNode<int, int>::make("answer", {heard}, [](const int value) { return value; });
+    farLink->output<int>("pong", answer);
+    far.addOutput<int>(answer, [&](const int value) {
+        if (value == kLast) far.stop();   // after this cycle, which sends the last answer
+    });
+    far.install(farEnd);
+
+    std::thread nearThread([&near] { near.run(); });
+    std::thread farThread([&far] { far.run(); });
+    nearThread.join();
+    farThread.join();
+
+    // Each ping was sent in answer to the one before, so none was skipped.
+    ASSERT_EQ(answers.size(), static_cast<std::size_t>(kLast) + 1);
+    for (int i = 0; i <= kLast; ++i) ASSERT_EQ(answers[static_cast<std::size_t>(i)], i);
+    EXPECT_TRUE(nearLink->status().attached());
+    EXPECT_TRUE(farLink->status().attached());
 }
 
 // ── A restored child ─────────────────────────────────────────────────────────
