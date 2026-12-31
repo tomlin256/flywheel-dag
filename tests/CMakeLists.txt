@@ -35,6 +35,7 @@ set(FLYWHEEL_DAG_TESTS
   test_remote_engines
   test_remote_link
   test_remote_local_socket
+  test_remote_local_socket_engines
   test_remote_replay
   test_remote_transport
   test_remote_wire
@@ -78,6 +79,10 @@ foreach(test IN LISTS FLYWHEEL_DAG_TESTS)
   target_link_libraries(${test} PRIVATE flywheel::dag GTest::gtest)
   add_test(NAME ${test} COMMAND ${test})
 endforeach()
+
+# This suite starts a second process and waits for what it does, with no clock of its own to give up by: the timeout
+# bounds a hang and decides no result.
+set_tests_properties(test_remote_local_socket_engines PROPERTIES TIMEOUT 120)
 
 # The engine as a downstream project sees it: pulled in with FetchContent, built
 # and run (consumer/). It reuses the dependency sources this build has already

@@ -383,3 +383,14 @@ v1.9.0 by `docs/releasing.md` (D9). Closing comment on flywheel-dag#141, then cl
     test holds for both.
   - The stall and retry timers are tested stepped only: under a thread they are the same code with
     `steady_clock` as the time, and a test of them would have to wait on a clock.
+- [x] Step 5 — links, engines and two processes (2026-12-31). `test_remote_local_socket_engines`, 5 tests. No
+  engine or transport code changed. 175 of 175 on both trees; the suite 30 times in a row on each platform, and
+  10 times under `tsan-macos-arm64` and `asan-macos-arm64`: all pass, no finding, and no process left behind.
+  - **No `tests/remote_peer.cpp`.** The second process is the test program itself, started again with
+    `--peer <path>` by `posix_spawn`. D10's point stands, that nothing in ctest or CI starts two programs; a
+    second executable would have been one more target for every tree and for `test_sanitizer_coverage` to hold,
+    for forty lines that have to agree with the test anyway.
+  - The far process ends itself if its peer goes without telling it to stop, so a test that dies leaves nothing
+    running.
+  - The transport-level refusal is in Steps 1 to 3's suite. Here a hand-written peer with protocol version 2 is
+    joined by the transport and refused by the link, which reads `Refused` and sends it the reason.
