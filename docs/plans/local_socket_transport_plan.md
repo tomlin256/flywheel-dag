@@ -497,8 +497,12 @@ may attach. A peer that stops reading while this end has nothing to send. The st
 thread, which are the stepped code with `steady_clock` as the time. The cost of `poll()` with many idle links
 (flywheel-dag#143).
 
-**Left for later.** No CI run on these commits was seen before the tag: `CI` and `clang-tidy` on the release
-commit, and the next nightly `Sanitizers`, are to be read once they finish. CI's x86-64 leg and GCC 15 were not
+**CI on the release commit**, read after the tag. `clang-tidy`: green on macOS arm64 and Linux x86-64. `CI`: both
+Linux x86-64 legs green, which is the first run of the two-process test, the example and the `two-process` row
+on a runner; the macOS leg never started ("the job was not acquired by Runner of type hosted even after multiple
+attempts") and was cancelled after 15 minutes, so the run reads as failed with no step of it having failed.
+
+**Left for later.** The macOS leg of `CI`, on a later run, and the next nightly `Sanitizers`. GCC 15 was not
 built locally. The full suite was not run under a sanitizer locally, only the two new suites. The two-process
 test, the example and `bench_remote`'s `two-process` row each start a process: this is the first time CI's
 runners are asked to do that.
