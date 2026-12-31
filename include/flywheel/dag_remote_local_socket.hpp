@@ -303,14 +303,16 @@ private:
             Bytes out;                    // out[outHead, size) was taken by a send() and is not yet written
             std::size_t outHead = 0;
             bool refused = false;         // a send() was refused for want of room
+            bool readable = true;         // worth a recv(): false only on the thread, between two poll()s
             bool timing = false;          // `since` is running
             Duration since{0};            // Preamble: when accepted. Joined: when bytes began to wait
         };
 
         enum class Tell : std::uint8_t { Up, Message, Writable, Down };
 
-        /// What a recv() found: bytes, nothing yet, or a peer that has gone.
-        enum class Read : std::uint8_t { More, Blocked, Closed };
+        /// What a recv() found: bytes and maybe more behind them, bytes that
+        /// left the socket empty, nothing yet, or a peer that has gone.
+        enum class Read : std::uint8_t { More, Drained, Blocked, Closed };
 
         /// What a listener answers a connector's preamble with.
         enum class Verdict : std::uint8_t { Joined = 1, NoSuchLink = 2, Busy = 3, Version = 4 };
@@ -366,7 +368,11 @@ private:
         void servicePreamble(std::unique_lock<std::mutex>& lock, std::size_t connection);
         void readAsk(std::unique_lock<std::mutex>& lock, std::size_t connection);
         void readAnswer(std::unique_lock<std::mutex>& lock, std::size_t connection);
-        void serviceJoined(std::unique_lock<std::mutex>& lock, std::size_t connection);
+        /// Write what waits, tell of room, notice a stall and read what has
+        /// arrived. A read stops at a recv() that left the socket empty, which
+        /// has not yet seen a peer that closed behind its last bytes; with
+        /// `toTheEnd` it goes on until the socket says empty or closed.
+        void serviceJoined(std::unique_lock<std::mutex>& lock, std::size_t connection, bool toTheEnd = false);
 
         /// A place in connections_ with no socket.
         std::size_t freeConnection();
@@ -419,7 +425,9 @@ private:
         FileDescriptor wakeWrite_;
         bool woken_ = false;        // a byte is in the pipe
         bool stop_ = false;
+        bool acceptable_ = true;    // the listener is worth an accept(): as Connection::readable
         std::vector<pollfd> pollSet_;   // the thread's alone
+        std::vector<std::size_t> pollOwner_;   // for each of pollSet_, its place in connections_, or npos
     };
 
     explicit LocalSocketTransport(std::shared_ptr<Core> core) : core_(std::move(core)) {}

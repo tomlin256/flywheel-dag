@@ -8,8 +8,9 @@
 #
 # The first form is bench_hot_path's, and the rest of this comment describes it. The second is for another
 # benchmark's file: QUIET_ROWS names the rows that deliver nothing (none when it is empty) and PAIR the two rows that
-# deliver the same, and the cycle count and the allocations are held as below. bench_remote's pair is no-link and
-# idle-link, which compute one chain, with a quiet link beside it in the second.
+# deliver the same, and the cycle count and the allocations are held as below. bench_remote's file is held twice,
+# once for each of its pairs: no-link and idle-link, which compute one chain, with a quiet link beside it in the
+# second, and loopback and socket, which are two engines and one drive on two transports.
 #
 # CI diffs `bench_hot_path --invariants` against benchmarks/expected_invariants.txt, so that file is where a change
 # in what the rows did is read. The diff holds the benchmark to the file, and nothing holds the file: one that is

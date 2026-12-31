@@ -451,6 +451,24 @@ if(_flywheel_dag_top_level)
       -DQUIET_ROWS=
       -DPAIR=no-link,idle-link
       -P ${CMAKE_CURRENT_SOURCE_DIR}/check_bench_invariants.cmake)
+  # The same file again for its other pair: two engines deliver the same over a local socket as over the in-process
+  # transport.
+  add_test(NAME test_bench_remote_invariants_socket
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+      -DINVARIANTS=${PROJECT_SOURCE_DIR}/benchmarks/expected_remote_invariants.txt
+      -DQUIET_ROWS=
+      -DPAIR=loopback,socket
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_bench_invariants.cmake)
+  add_test(NAME test_bench_remote_invariants_rejects_a_socket_that_differs
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+      -DINVARIANTS=${CMAKE_CURRENT_SOURCE_DIR}/bench_invariants/remote_socket_differs.txt
+      -DQUIET_ROWS=
+      -DPAIR=loopback,socket
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_bench_invariants.cmake)
+  set_tests_properties(test_bench_remote_invariants_rejects_a_socket_that_differs PROPERTIES
+    PASS_REGULAR_EXPRESSION "loopback reads callbacks=400000 checksum=2 and socket reads callbacks=400000 checksum=3")
   # A file whose link row delivers other than the chain's is refused, and so is one that allocates.
   add_test(NAME test_bench_remote_invariants_rejects_a_pair_that_differs
     COMMAND ${CMAKE_COMMAND}

@@ -394,3 +394,46 @@ v1.9.0 by `docs/releasing.md` (D9). Closing comment on flywheel-dag#141, then cl
     running.
   - The transport-level refusal is in Steps 1 to 3's suite. Here a hand-written peer with protocol version 2 is
     joined by the transport and refused by the link, which reads `Refused` and sends it the reason.
+- [x] Step 6 — benchmark (2026-12-31). `bench_remote` has `socket` and `two-process`; 177 of 177 on both trees;
+  both suites 10 times more under `tsan-macos-arm64` and `asan-macos-arm64`, no finding; `bench_hot_path
+  --invariants` equal to its file.
+
+  | Row | macOS arm64, three runs (ns/cycle) | Linux arm64 in `ubuntu-dev`, one run |
+  |---|---|---|
+  | `loopback` | 486, 498, 519 | 477 |
+  | `socket` | 1815, 1848, 1879 | 2990 |
+  | `two-process` | 15527, 16471, 16502 | 48426 |
+
+  The Mac was not quiet (load average 15 on 5 users' sessions), and the container shares its CPUs. Every row
+  reads `allocs/cycle=0`. `socket` has `loopback`'s `callbacks` and `checksum` to the digit, held by
+  `test_bench_remote_invariants_socket`; the three older rows' exact columns did not move; `two-process` gave
+  the same exact columns on every run on both platforms, so it is in the expected file.
+  - **Against what I expected.** `socket` is `loopback` plus 1.35 µs on the Mac, under the 2 µs I guessed, and
+    `two-process` is 16 µs a round trip, in the tens of microseconds as guessed.
+  - **A `recv()` that returns less than it was offered has emptied the socket**, so the transport no longer
+    spends a second `recv()` to be told so. `socket`, before and after, three runs each on the Mac: 2133, 2134,
+    2199 ns, then 1753, 1767, 1779 ns. Linux's `unix_stream_read_generic` and XNU's `soreceive` both fill the
+    caller's buffer from everything queued before they return.
+  - **That change found a fault in the order of a pass.** A peer that closes and connects again before the
+    listener reads sent its last bytes, a close and a new connection; the listener, stopping at the short
+    read, had not seen the close and answered the newcomer "busy", so the peer lost a `retryInterval`. A
+    listener now reads the holder's connection to its end before it turns a newcomer away
+    (`APeerThatLeavesAndComesBackTakesItsPlaceInOneStepOfTheListener`).
+  - **The thread reads only what `poll()` reported.** Each wake-up used to try a `recv()` on every connection
+    and an `accept()`. A throwaway program (two transports with threads in one process, one busy link that
+    passes a 16-byte message back and forth 200,000 times, and N idle links beside it) gave, in ns a round
+    trip on the Mac, two runs each: N = 0: 8102, 10636 before and 8352, 9530 after; N = 8: 14461, 15332
+    before and 11129, 10886 after. `LinksOnOnePathEachPassTheirOwnValuesAtOnce` runs three busy links on
+    threads.
+  - **What is left of an idle link's cost is `poll()` itself**, about 0.3 µs for each idle link on each round
+    trip on the Mac. `kqueue` and `epoll` do not pay it; the plan rejected them for a set of a few
+    descriptors, and a transport with many links is the case that would reopen that:
+    [flywheel-dag#143](https://github.com/tomlin256/flywheel-dag/issues/143), `enhancement` and `engine`, in
+    the Distributed graphs milestone.
+  - **A sendmsg() on the eval thread is what the plan said it would be**: the `socket` row holds two of them
+    and two `recv()`s in its 1.35 µs. A writer thread would add a wake-up through the scheduler to each
+    frame, which `two-process` prices at several microseconds, so the question the self-review left open is
+    closed: `send()` stays on the caller's thread.
+  - A far process that its starter has not waited for is killed with it (`FarProcess` in the benchmark, `Peer`
+    in the test): my first run of the row threw before the attach and left two `bench_remote --peer`
+    processes, which I stopped by pid.

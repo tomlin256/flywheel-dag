@@ -400,8 +400,19 @@ inline void LocalSocketTransport::Core::run() {
         // Outside the lock: a send(), an open() or a close() on another thread
         // writes to the pipe and this returns.
         lock.unlock();
-        ::poll(pollSet_.data(), static_cast<nfds_t>(pollSet_.size()), wait);
+        const int ready = ::poll(pollSet_.data(), static_cast<nfds_t>(pollSet_.size()), wait);
         lock.lock();
+        // What poll() found to read is what the next pass reads. A descriptor
+        // with any event at all counts: a closed or broken one is found by
+        // reading it.
+        for (std::size_t i = 1; ready > 0 && i < pollSet_.size(); ++i) {
+            if (pollSet_[i].revents == 0) continue;
+            if (pollOwner_[i] == npos) {
+                acceptable_ = true;
+            } else if (pollOwner_[i] < connections_.size()) {
+                connections_[pollOwner_[i]]->readable = true;
+            }
+        }
         std::array<std::byte, 16> drained{};
         while (::read(wakeRead_.get(), drained.data(), drained.size()) > 0) {
         }
@@ -416,19 +427,24 @@ inline int LocalSocketTransport::Core::fillPollSet() {
     };
     Duration due = Duration::max();
     pollSet_.clear();
+    pollOwner_.clear();
     pollSet_.push_back(pollfd{wakeRead_.get(), events(false), 0});
+    pollOwner_.push_back(npos);
     if (listener_) {
         if (now_ >= acceptAfter_) {
             pollSet_.push_back(pollfd{listener_.get(), events(false), 0});
+            pollOwner_.push_back(npos);
         } else {
+            acceptable_ = true;   // to be tried when the wait is over
             due = std::min(due, acceptAfter_);
         }
     }
     const bool stalls = stall_ != LocalSocketOptions::never;
-    for (const std::unique_ptr<Connection>& held : connections_) {
-        const Connection& c = *held;
+    for (std::size_t i = 0; i < connections_.size(); ++i) {
+        const Connection& c = *connections_[i];
         if (c.state == Connection::State::Free) continue;
         pollSet_.push_back(pollfd{c.fd.get(), events(c.refused || c.outHead != c.out.size()), 0});
+        pollOwner_.push_back(i);
         const bool timed = c.state == Connection::State::Joined ? c.timing : role_ == Role::Listener;
         if (stalls && timed) due = std::min(due, c.since + stall_);
     }
@@ -494,6 +510,7 @@ inline void LocalSocketTransport::Core::drop(std::unique_lock<std::mutex>& lock,
     c.outHead = 0;
     c.refused = false;
     c.timing = false;
+    c.readable = true;
     if (end == npos || !ends_[end].open || ends_[end].id != id) return;
     End& owner = ends_[end];
     owner.connection = npos;
@@ -509,13 +526,16 @@ inline std::size_t LocalSocketTransport::Core::freeConnection() {
 }
 
 inline void LocalSocketTransport::Core::acceptAll() {
-    if (now_ < acceptAfter_ || !listener_) return;
+    if (now_ < acceptAfter_ || !listener_ || !acceptable_) return;
     for (;;) {
         FileDescriptor fd(::accept(listener_.get(), nullptr, nullptr));
         if (!fd) {
             const int error = errno;
             if (error == EINTR || error == ECONNABORTED) continue;
-            if (detail::wouldBlock(error)) return;   // nobody is waiting
+            if (detail::wouldBlock(error)) {   // nobody is waiting
+                if (drive_ == LocalSocketOptions::Drive::Thread) acceptable_ = false;
+                return;
+            }
             // Out of descriptors, most likely. Whoever is waiting stays in the
             // queue, and the listener looks again after the interval.
             noteStranger("the listener at '" + path_ + "' cannot accept a connection: " + errorText(error));
@@ -565,6 +585,11 @@ inline void LocalSocketTransport::Core::connectDue(std::unique_lock<std::mutex>&
 }
 
 inline LocalSocketTransport::Core::Read LocalSocketTransport::Core::receive(Connection& c, const std::size_t want) {
+    if (!c.readable) return Read::Blocked;
+    // The thread learns of what arrives from poll(), so a socket found empty
+    // costs it no recv() until poll() says otherwise. A caller that steps has no
+    // poll(), and asks the socket every time.
+    const bool polled = drive_ == LocalSocketOptions::Drive::Thread;
     if (c.inHead != 0) {
         std::memmove(c.in.data(), c.in.data() + c.inHead, c.inSize - c.inHead);
         c.inSize -= c.inHead;
@@ -573,14 +598,22 @@ inline LocalSocketTransport::Core::Read LocalSocketTransport::Core::receive(Conn
     const std::size_t room = std::max(want, kFirstBufferBytes);
     if (c.in.size() < room) c.in.resize(room);
     for (;;) {
-        const ssize_t got = ::recv(c.fd.get(), c.in.data() + c.inSize, c.in.size() - c.inSize, 0);
+        const std::size_t offered = c.in.size() - c.inSize;
+        const ssize_t got = ::recv(c.fd.get(), c.in.data() + c.inSize, offered, 0);
         if (got > 0) {
             c.inSize += static_cast<std::size_t>(got);
-            return Read::More;
+            // A stream socket fills what it is offered from what has arrived,
+            // so less than that is all there was: no recv() is spent on finding
+            // the socket empty.
+            if (static_cast<std::size_t>(got) == offered) return Read::More;
+            if (polled) c.readable = false;
+            return Read::Drained;
         }
         if (got == 0) return Read::Closed;
         if (errno == EINTR) continue;
-        return detail::wouldBlock(errno) ? Read::Blocked : Read::Closed;
+        if (!detail::wouldBlock(errno)) return Read::Closed;
+        if (polled) c.readable = false;
+        return Read::Blocked;
     }
 }
 
@@ -631,6 +664,7 @@ inline void LocalSocketTransport::Core::servicePreamble(std::unique_lock<std::mu
 
 inline void LocalSocketTransport::Core::readAsk(std::unique_lock<std::mutex>& lock, const std::size_t connection) {
     Connection& c = *connections_[connection];
+    bool askedTheHolder = false;
     for (;;) {
         if (!hasMagic(c)) {
             noteStranger("a peer at '" + path_ + "' sent bytes that are not this transport's, and was closed");
@@ -662,6 +696,17 @@ inline void LocalSocketTransport::Core::readAsk(std::unique_lock<std::mutex>& lo
                     answer(c, Verdict::NoSuchLink);
                     drop(lock, connection);
                     return;
+                }
+                if (ends_[found].connection != npos && !askedTheHolder) {
+                    // The peer that holds the link may be this one, gone and come
+                    // back: its old connection says so once everything on it has
+                    // been read. Handlers are called meanwhile, so start again
+                    // from what this connection asked.
+                    askedTheHolder = true;
+                    connections_[ends_[found].connection]->readable = true;
+                    serviceJoined(lock, ends_[found].connection, true);
+                    if (c.state != Connection::State::Preamble || c.closing) return;
+                    continue;
                 }
                 End& end = ends_[found];
                 if (end.connection != npos) {
@@ -748,7 +793,7 @@ inline void LocalSocketTransport::Core::readAnswer(std::unique_lock<std::mutex>&
 }
 
 inline void LocalSocketTransport::Core::serviceJoined(std::unique_lock<std::mutex>& lock,
-                                                      const std::size_t connection) {
+                                                      const std::size_t connection, const bool toTheEnd) {
     // The connection is this thread's to close and its `in` this thread's to
     // read, so `c` holds across a handler's call; what another thread may change
     // meanwhile is `closing`, and what a handler may is that and no more.
@@ -780,7 +825,7 @@ inline void LocalSocketTransport::Core::serviceJoined(std::unique_lock<std::mute
         drop(lock, connection);
         return;
     }
-    for (;;) {
+    for (bool drained = false;;) {
         std::size_t want = kPrefixBytes;
         while (c.inSize - c.inHead >= kPrefixBytes) {
             const std::size_t length = getLe32(c.in.data() + c.inHead);
@@ -800,12 +845,14 @@ inline void LocalSocketTransport::Core::serviceJoined(std::unique_lock<std::mute
             tell(lock, c.end, c.endId, Tell::Message, message);
             if (!live()) return;
         }
+        if (drained) return;
         const Read read = receive(c, want);
         if (read == Read::Closed) {
             drop(lock, connection);
             return;
         }
         if (read == Read::Blocked) return;
+        drained = read == Read::Drained && !toTheEnd;
     }
 }
 

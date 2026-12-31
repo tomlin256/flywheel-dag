@@ -644,10 +644,15 @@ deliver the same.
 | `no-link` | An `AsyncInput<double>` feeding three compute and time-series nodes, in an engine with no link |
 | `idle-link` | The same chain in an engine that also has an attached link, which carries nothing |
 | `loopback` | Two engines on an in-process transport that send each other one `double` every cycle |
+| `socket` | The same two engines and the same drive on a local socket, both ends in this process and stepped by hand |
+| `two-process` | The far engine in a process of its own, which the benchmark starts: a cycle is one round trip, and each engine waits in `run()` for the other |
 
-`idle-link` less `no-link` is what a quiet link costs each cycle. CI fails if its `--invariants` differs from
+`idle-link` less `no-link` is what a quiet link costs each cycle, and `socket` less `loopback` is what the socket
+costs with no scheduler in the figure. `two-process` is mostly the scheduler: four wake-ups a round trip. CI fails if
+its `--invariants` differs from
 [`benchmarks/expected_remote_invariants.txt`](benchmarks/expected_remote_invariants.txt), and
-`test_bench_remote_invariants` holds that file: no row allocates, and `no-link` and `idle-link` deliver the same.
+`test_bench_remote_invariants` and `test_bench_remote_invariants_socket` hold that file: no row allocates, `no-link`
+and `idle-link` deliver the same, and so do `loopback` and `socket`.
 
 ## Documentation
 

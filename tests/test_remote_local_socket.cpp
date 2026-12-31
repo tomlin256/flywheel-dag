@@ -493,6 +493,23 @@ TEST_F(LocalSocket, AnEndWhoseChannelOrHandlerIsDestroyedHasClosed) {
     EXPECT_FALSE(j.toListener->send(bytesOf({1})));
 }
 
+TEST_F(LocalSocket, APeerThatLeavesAndComesBackTakesItsPlaceInOneStepOfTheListener) {
+    // The listener has not stepped since: the last message, the close behind it
+    // and the new connection are all waiting. It reads the old connection to
+    // its end before it answers the new one, so the peer is not turned away
+    // from its own place.
+    Joined j(listener(), connector());
+    EXPECT_TRUE(j.toListener->send(bytesOf({5})));
+    j.toListener->close();
+    j.toListener = j.connector->open("link", j.atConnector);
+    j.connector->step();
+
+    j.listener->step();
+    EXPECT_EQ(j.atListener->take(), (Told{"5", "down", "up"}));
+    j.connector->step();
+    EXPECT_EQ(j.atConnector->take(), Told{"up"});
+}
+
 /// Closes its channel and opens the link again from inside onMessage(), as a
 /// link whose queue overflowed does.
 class Bouncer : public Recorder, public std::enable_shared_from_this<Bouncer> {
@@ -1183,6 +1200,27 @@ TEST_F(LocalSocketThread, TwoTransportsWithThreadsPassAValueBackAndForth) {
     EXPECT_EQ(atL->received.load(), 251);
     EXPECT_EQ(atL->downs.load() + atC->downs.load(), 0);
     EXPECT_THROW(l->step(), std::logic_error);
+}
+
+TEST_F(LocalSocketThread, LinksOnOnePathEachPassTheirOwnValuesAtOnce) {
+    // Three links on one pair of transports, all busy at once: each thread is
+    // woken for one connection while the others have nothing, or something.
+    const TransportPtr l = listener(threaded());
+    const TransportPtr c = connector(threaded());
+    std::vector<std::shared_ptr<Player>> atL;
+    std::vector<std::shared_ptr<Player>> atC;
+    std::vector<ChannelPtr> channels;
+    for (const char* name : {"first", "second", "third"}) {
+        atL.push_back(std::make_shared<Player>(301, false));
+        atC.push_back(std::make_shared<Player>(301, true));
+        channels.push_back(l->open(name, atL.back()));
+        channels.push_back(c->open(name, atC.back()));
+    }
+    for (std::size_t i = 0; i < 3; ++i) {
+        EXPECT_EQ(atC[i]->done.get_future().get(), 301U);
+        EXPECT_EQ(atC[i]->received.load(), 151);
+        EXPECT_EQ(atL[i]->received.load(), 151);
+    }
 }
 
 /// Says when it is up, when it is down and when it has room.

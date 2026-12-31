@@ -31,6 +31,7 @@
 #include <exception>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -326,22 +327,42 @@ int runPeer(const std::string& path) {
     return result;
 }
 
-pid_t startPeer(const std::string& path) {
-    std::string program = self;
-    std::string flag = "--peer";
-    std::string where = path;
-    char* const arguments[] = {program.data(), flag.data(), where.data(), nullptr};
-    pid_t pid = -1;
-    if (::posix_spawn(&pid, program.c_str(), nullptr, nullptr, arguments, environ) != 0) return -1;
-    return pid;
-}
+/// This program, started again as the far process. One that has not been waited
+/// for is killed with its owner, so a test that fails leaves nothing running.
+class Peer {
+public:
+    explicit Peer(const std::string& path) {
+        std::string program = self;
+        std::string flag = "--peer";
+        std::string where = path;
+        char* const arguments[] = {program.data(), flag.data(), where.data(), nullptr};
+        if (::posix_spawn(&pid_, program.c_str(), nullptr, nullptr, arguments, environ) != 0) pid_ = -1;
+    }
+    ~Peer() {
+        if (pid_ <= 0) return;
+        ::kill(pid_, SIGKILL);
+        ::waitpid(pid_, nullptr, 0);
+    }
+    Peer(const Peer&) = delete;
+    Peer& operator=(const Peer&) = delete;
+    Peer(Peer&&) = delete;
+    Peer& operator=(Peer&&) = delete;
 
-/// Waits for the process to end. Its exit status, or minus the signal that ended it.
-int ended(const pid_t pid) {
-    int status = 0;
-    if (::waitpid(pid, &status, 0) != pid) return -1000;
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
-}
+    bool started() const { return pid_ > 0; }
+    void kill() const { ::kill(pid_, SIGKILL); }
+
+    /// Waits for it to end. Its exit status, or minus the signal that ended it.
+    int ended() {
+        int status = 0;
+        const bool waited = ::waitpid(pid_, &status, 0) == pid_;
+        pid_ = -1;
+        if (!waited) return -1000;
+        return WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
+    }
+
+private:
+    pid_t pid_ = -1;
+};
 
 TEST_F(LocalSocketEngines, TwoProcessesPassAValueBackAndForthAndOneThatIsKilledIsAbsentUntilItIsStartedAgain) {
     ASSERT_FALSE(self.empty());
@@ -374,8 +395,8 @@ TEST_F(LocalSocketEngines, TwoProcessesPassAValueBackAndForthAndOneThatIsKilledI
     near.install(endpoint);
 
     // Each ping is sent in answer to the one before, so none is skipped.
-    pid_t peer = startPeer(path_);
-    ASSERT_GT(peer, 0);
+    std::optional<Peer> peer(std::in_place, path_);
+    ASSERT_TRUE(peer->started());
     near.run();
     ASSERT_EQ(answers.size(), static_cast<std::size_t>(kLast) + 1);
     for (int i = 0; i <= kLast; ++i) ASSERT_EQ(answers[static_cast<std::size_t>(i)], i);
@@ -383,8 +404,8 @@ TEST_F(LocalSocketEngines, TwoProcessesPassAValueBackAndForthAndOneThatIsKilledI
 
     // A process that is killed says nothing: the kernel closes its socket.
     until = Until::Absent;
-    ASSERT_EQ(::kill(peer, SIGKILL), 0);
-    EXPECT_EQ(ended(peer), -SIGKILL);
+    peer->kill();
+    EXPECT_EQ(peer->ended(), -SIGKILL);
     near.run();
     EXPECT_EQ(link->status(), (LinkStatus{LinkState::Absent, 1}));
     EXPECT_EQ(pong->current(), -1);
@@ -393,8 +414,8 @@ TEST_F(LocalSocketEngines, TwoProcessesPassAValueBackAndForthAndOneThatIsKilledI
     // answers it.
     until = Until::TheLastAnswer;
     answers.clear();
-    peer = startPeer(path_);
-    ASSERT_GT(peer, 0);
+    peer.emplace(path_);
+    ASSERT_TRUE(peer->started());
     near.run();
     EXPECT_EQ(answers, std::vector<int>{kLast});
     EXPECT_EQ(link->status(), (LinkStatus{LinkState::Attached, 2}));
@@ -402,7 +423,7 @@ TEST_F(LocalSocketEngines, TwoProcessesPassAValueBackAndForthAndOneThatIsKilledI
     // Told to stop, it ends itself.
     ping->post(kStop);
     near.step();
-    EXPECT_EQ(ended(peer), 0);
+    EXPECT_EQ(peer->ended(), 0);
 }
 
 }  // namespace
