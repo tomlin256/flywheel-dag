@@ -55,9 +55,12 @@ function(check_file file includes)
             if(needed IN_LIST includes)
                 continue()
             endif()
-            # cmath provides std::abs; spawn.h and sys/wait.h provide the POSIX names.
+            # cmath provides std::abs; spawn.h and sys/wait.h provide the POSIX names; so do fcntl.h, poll.h,
+            # sys/socket.h, sys/types.h and sys/uio.h, which an SDK or a libc defines in headers of its own.
             if((file STREQUAL "dag_timeseries.inl" AND needed STREQUAL "cstdlib")
-               OR (file STREQUAL "dag_graph.hpp" AND needed MATCHES "^(sys/_types/_pid_t\\.h|sched\\.h|stdlib\\.h)$"))
+               OR (file STREQUAL "dag_graph.hpp" AND needed MATCHES "^(sys/_types/_pid_t\\.h|sched\\.h|stdlib\\.h)$")
+               OR (file MATCHES "^dag_remote_local_socket\\.(hpp|inl)$"
+                   AND needed MATCHES "^(sys/_types/_iovec_t\\.h|sys/_types/_ssize_t\\.h|sys/fcntl\\.h|sys/poll\\.h|asm-generic/socket\\.h|bits/types/struct_iovec\\.h)$"))
                 continue()
             endif()
             message(SEND_ERROR "${file} needs <${needed}> (or its paired file must include it)")

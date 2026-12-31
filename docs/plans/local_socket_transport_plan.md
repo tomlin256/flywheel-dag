@@ -343,3 +343,31 @@ v1.9.0 by `docs/releasing.md` (D9). Closing comment on flywheel-dag#141, then cl
 ## Progress
 
 - [x] Step 0 — approved as written (Rob, 2026-12-31): D1 to D10 at their defaults.
+- [x] Steps 1 to 3 — the transport under `step()` (2026-12-31), as one commit: connections, the preamble, room,
+  bounds, the path and the refusals are one state machine, and a commit that held a third of it would have held
+  code no test reached. `test_remote_local_socket`, 31 tests, one thread, no clock; 173 of 173 on
+  `relwithdebinfo-macos-arm64` and on `relwithdebinfo-linux-arm64` (GCC 13.3), clang-tidy included on both.
+  Where it differs from the plan:
+  - **`Drive` is not here yet.** The transport has `step(elapsed)` and no thread; Step 4 adds the option.
+  - **A transport that is destroyed closes its sockets**, and a listener its hold on the path, whoever still
+    holds a channel: a channel shares the transport's state, so that its `send()` has something to refuse.
+  - **A connection that is lost is tried again at once**, and then every `retryInterval`. An end that closes and
+    opens inside a message (`Link::bounce()`) joins again in the same round on the connector's side. A length
+    over the bound, and every refusal of the preamble, wait the interval.
+  - **A listener closes a connection that has not named its link within `stallTimeout`**: without it a process
+    that connects and says nothing holds a descriptor for as long as it likes.
+  - **After a refused `send()` a smaller message may be taken**: the socket had no room for the first and has
+    for the second. The contract allows it, and a link's outbox sends in order either way.
+  - **`onWritable` is told only to an end that had a `send()` refused.** A large message that drains with no
+    send refused meanwhile tells nobody.
+  - **A handler destroyed while its channel lives is found at the next `step()`**, not when it happens: a
+    `weak_ptr` that expires tells no one. A channel that is destroyed closes its end at once.
+  - **"No allocation of that size is made" is not asserted.** `allocation_counter` counts allocations and not
+    their sizes. The test holds what can be seen: a length of 2^32 − 1 closes the connection and tells the end
+    `onDown`. In the code the bound is checked before the buffer is grown.
+  - **The suite's sockets are under `/tmp`**, not `std::filesystem::temp_directory_path()`: a socket's path is
+    at most 103 bytes on macOS, and its temporary folder is over half of that.
+  - **`check_include_cleaner.cmake` gained an allowance** for the header pair, as `dag_graph.hpp` has: the tool
+    asks for the SDK's and glibc's internal headers (`sys/_types/_iovec_t.h`, `bits/types/struct_iovec.h`)
+    where the code includes the POSIX ones.
+  - A connector with no listener logs at `info`, once: either side may start first, so it is not a warning.
