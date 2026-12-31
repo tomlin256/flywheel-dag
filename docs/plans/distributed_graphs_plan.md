@@ -1,8 +1,8 @@
 # Distributed Graphs: One Engine's Outputs Drive Another Engine's Sources
 
-**Status: proposed (2026-12-31).** Nothing is built and nothing was prototyped: this is a design read off the code
-at `34e874e`, for you to edit before any code is written. Each claim about cost is a bar a step must meet, with
-the measurement named there, not a figure.
+**Status: approved (2026-12-31), in progress.** Approved as written, so D1 to D13 stand at their defaults. Nothing
+was prototyped before approval: the design was read off the code at `34e874e`, and each claim about cost is a bar
+a step must meet, with the measurement named there, not a figure.
 
 Closes [flywheel-dag#140](https://github.com/tomlin256/flywheel-dag/issues/140), the first issue of the
 [Distributed graphs milestone](https://github.com/tomlin256/flywheel-dag/milestone/7).
@@ -327,4 +327,4 @@ Open the two transport issues (D1), labelled `enhancement` and `engine`, in the 
 
 ## Progress
 
-- [ ] Step 0 — approval
+- [x] Step 0 — approval (2026-12-31): approved as written
