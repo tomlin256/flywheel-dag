@@ -50,6 +50,9 @@
 //  IChannel            — one end of a link: send() and close()
 //  ITransport          — open(): a channel for a link name
 //  InProcessTransport  — both ends in one process; a test pumps it by hand
+//
+// A transport between processes on one host is LocalSocketTransport, in
+// dag_remote_local_socket.hpp, which this header does not include.
 
 #include "dag_remote_wire.hpp"
 

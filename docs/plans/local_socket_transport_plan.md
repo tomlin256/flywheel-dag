@@ -437,3 +437,12 @@ v1.9.0 by `docs/releasing.md` (D9). Closing comment on flywheel-dag#141, then cl
   - A far process that its starter has not waited for is killed with it (`FarProcess` in the benchmark, `Peer`
     in the test): my first run of the row threw before the attach and left two `bench_remote --peer`
     processes, which I stopped by pid.
+- [x] Step 7 — docs and an example (2026-12-31). 179 of 179 on both trees.
+  - `examples/two_processes.cpp` and `example_two_processes`: the controller and the worker of `two_engines`
+    as two processes. With no argument it listens, starts itself again as the worker, sets three rates and
+    reads each load, then sends a rate below zero, which the worker takes as its cue to end. It prints the same
+    five lines on every run, and waits on no clock.
+  - README: "Two processes" under "Two engines", the header map, the transport bullet, and `bench_remote`'s
+    two rows. The contract is the comment block of `dag_remote_local_socket.hpp`. `dag_graph.hpp`'s sentence
+    on POSIX names the new header, and `dag_remote_transport.hpp` points at it.
+  - `docs/engine_rules.md` and `CLAUDE.md` gained nothing: no rule turned up that the header does not carry.

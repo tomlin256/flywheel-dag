@@ -18,7 +18,8 @@
 // arguments, so no shell reads them and a path is only ever a path. That ties
 // it to POSIX: where <spawn.h> does not exist (Windows) the class has toDot()
 // and no toSvg(), and the header still compiles. FLYWHEEL_DAG_HAS_TO_SVG is
-// defined where toSvg() exists. No other header of the engine needs POSIX.
+// defined where toSvg() exists. The one other header of the engine that needs
+// POSIX is dag_remote_local_socket.hpp, which is guarded the same way.
 //
 // Never include this file directly from nodes — it is an opt-in utility.
 

@@ -13,6 +13,9 @@ target_link_libraries(fit PRIVATE flywheel::dag)
 add_executable(two_engines two_engines.cpp)
 target_link_libraries(two_engines PRIVATE flywheel::dag)
 
+add_executable(two_processes two_processes.cpp)
+target_link_libraries(two_processes PRIVATE flywheel::dag)
+
 if(FLYWHEEL_DAG_BUILD_TESTS)
   # The example doubles as a test: its signal has exactly eight spikes in 2000
   # cycles, so a correct graph reports exactly eight episodes, each resolved.
@@ -46,4 +49,15 @@ if(FLYWHEEL_DAG_BUILD_TESTS)
   add_test(NAME example_two_engines COMMAND two_engines)
   set_tests_properties(example_two_engines PROPERTIES
     PASS_REGULAR_EXPRESSION "the controller saw every load, and none while the worker was away")
+
+  # And this one, where there are Unix domain sockets: it starts its own worker
+  # process, and its last line says whether the controller read the load of
+  # every rate it set and then saw the worker go. It waits on no clock of its
+  # own, so the timeout bounds a hang and decides no result.
+  if(UNIX)
+    add_test(NAME example_two_processes COMMAND two_processes)
+    set_tests_properties(example_two_processes PROPERTIES
+      PASS_REGULAR_EXPRESSION "a worker in another process answered every rate, and then left"
+      TIMEOUT 120)
+  endif()
 endif()

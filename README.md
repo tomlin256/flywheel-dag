@@ -362,14 +362,52 @@ controller.install(controllerEnd);
   built in; a type with `to_json`/`from_json` crosses as CBOR once it is given a name; and
   `WireType<T>` writes any other.
 - **The transport is an interface.** `ITransport` carries whole messages, in order, and says when
-  the other end comes and goes. The engine ships `InProcessTransport`, which joins engines in one
-  process, on one thread or several, and is what the tests step. A transport between processes
-  implements the same interface.
+  the other end comes and goes. The engine ships two: `InProcessTransport`, which joins engines in
+  one process, on one thread or several, and is what the tests step, and `LocalSocketTransport`,
+  which joins processes on one host (below). A transport between hosts implements the same
+  interface.
 - **One process replays alone.** A link hands each cycle's arrivals to a tap, and `LinkReplay` plays
   the recording back into the same graph with no peer, beside `dag_replay.hpp`'s sources.
 
 [`examples/two_engines.cpp`](examples/two_engines.cpp) runs both engines above on one thread, takes the worker
 away and brings it back, and prints what the controller reads at each step.
+
+### Two processes
+
+The same two engines in two processes on one host differ in one line each, the transport.
+`dag_remote_local_socket.hpp` carries a link over a Unix domain socket:
+
+```cpp
+#include <flywheel/dag_remote_local_socket.hpp>
+
+remote::LocalSocketOptions options;
+options.retryInterval = std::chrono::milliseconds(100);   // how often an end that is down tries again
+options.stallTimeout  = std::chrono::seconds(2);          // how long a peer may leave bytes unread
+
+auto transport = remote::LocalSocketTransport::listen("/run/app/links.sock", options);    // the controller
+auto transport = remote::LocalSocketTransport::connect("/run/app/links.sock", options);   // each worker
+```
+
+- **One path, one listener, any number of connectors**, and one connection for each link, so a
+  slow peer on one link holds up no other. Either side may start first, and an end that is down
+  tries again every `retryInterval`.
+- **Both options are required**, and have no default: how soon a peer counts as gone is the
+  application's to say. `stallTimeout` takes `LocalSocketOptions::never`. A closed or killed peer
+  is seen at once; `stallTimeout` is for one that is alive and has stopped reading.
+- **`send()` never blocks a cycle.** A frame is one `sendmsg()` on the engine's thread; when the
+  socket is full the link's outbox conflates, as it does in process.
+- **A thread of its own delivers**, or with `options.drive = Drive::Caller` none does and the
+  program calls `step()`, which is how the tests drive two engines over a real socket with no wait
+  and no clock.
+- **The listener owns the path** through a lock file beside it: a second listener throws, and a
+  socket file left by a process that has gone is replaced. Whoever may open the path may attach,
+  so its directory's permissions are the application's.
+- POSIX only: the header declares nothing where `<sys/un.h>` does not exist, and
+  `FLYWHEEL_DAG_HAS_LOCAL_SOCKET` says whether the transport is there.
+
+[`examples/two_processes.cpp`](examples/two_processes.cpp) is the controller and the worker as two
+processes: run with no argument it listens, starts itself again as the worker, and prints the load
+of each rate it sets.
 
 ## Concepts
 
@@ -414,6 +452,7 @@ include of a unit, so none needs another to come first (`test_headers_alone`).
 | `dag_replay.hpp` | `dag::async` | `ReplayCoordinator`, `ReplayClock`, `ReplayInput`, `ReplayQueue` |
 | `dag_remote.hpp` | `dag::remote` | `Endpoint`, `Link`, `RemoteInput`, `RemoteQueue`, `LinkStatus`, `LinkReplay` — one engine's nodes as another engine's sources; includes the two below |
 | `dag_remote_transport.hpp` | `dag::remote` | `ITransport`, `IChannel`, `IChannelHandler`, and `InProcessTransport` for engines in one process |
+| `dag_remote_local_socket.hpp` | `dag::remote` | `LocalSocketTransport`, `LocalSocketOptions` — a transport over a Unix domain socket, for engines in processes on one host (`FLYWHEEL_DAG_HAS_LOCAL_SOCKET` says whether it exists). Not included by `dag_remote.hpp` |
 | `dag_remote_wire.hpp` | `dag::remote` | `WireType`, `WireWriter`, `WireReader`, `WireError` — how a value crosses, and how a type of your own is given a name and bytes |
 | `dag_traversal.hpp` | `dag::traversal` | `bfs_upstream`, `BfsRange` |
 | `dag_graph.hpp` | `dag` | `GraphExporter` — DOT, and SVG through Graphviz's `dot` on a POSIX host (`toSvg()`, and `dotPathFor()`, the `.dot` file it keeps when it fails; `FLYWHEEL_DAG_HAS_TO_SVG` says whether they exist). An edge to another engine is drawn as a stub that both ends name alike |
