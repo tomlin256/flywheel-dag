@@ -1,8 +1,8 @@
 # A Local Socket Transport: Engines in Two Processes on One Host
 
-**Status: proposed (2026-12-31).** Nothing is implemented. One thing was measured before writing: a probe of a
-Unix domain stream socket on this Mac and in the Linux container (under "What I read"), because the test design
-rests on it.
+**Status: approved (2026-12-31), in progress.** Approved as written, so D1 to D10 stand at their defaults. One
+thing was measured before writing: a probe of a Unix domain stream socket on this Mac and in the Linux container
+(under "What I read"), because the test design rests on it. What each step finds is under Progress.
 
 Closes [flywheel-dag#141](https://github.com/tomlin256/flywheel-dag/issues/141), in the
 [Distributed graphs milestone](https://github.com/tomlin256/flywheel-dag/milestone/7). The contract it implements
@@ -342,4 +342,4 @@ v1.9.0 by `docs/releasing.md` (D9). Closing comment on flywheel-dag#141, then cl
 
 ## Progress
 
-- [ ] Step 0 — approval.
+- [x] Step 0 — approved as written (Rob, 2026-12-31): D1 to D10 at their defaults.
