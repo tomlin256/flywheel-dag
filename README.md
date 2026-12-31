@@ -39,6 +39,10 @@ evaluates only the part of the graph they dirtied.
   writes atomically.
 - **Deterministic replay** of recorded sessions through an unmodified graph, with no threads or
   timers.
+- **Graphs across engines** (`dag::remote`) — a node of one engine as a source of another, in another
+  thread or another process, with each engine keeping its own cycle. An edge crosses at a cycle
+  boundary, a cycle's changes arrive together, and a peer that is not there is a value the graph
+  reads, so one engine can start, stop and restart while the others run.
 - **DOT/SVG export** of the graph, and composable modules for building it in pieces.
 
 ## Quick start
@@ -311,6 +315,62 @@ f.bind();                                       // so read it again
   heap, as `InPlaceComputeNode`'s does. [`examples/fit.cpp`](examples/fit.cpp) fits a line to three points that
   move this way, by Gauss–Newton on the Jacobian of three residuals, and checks each line against the closed form.
 
+### Two engines
+
+`dag_remote.hpp` wires a node of one engine to a source of another. Each engine names the link and
+declares its edges; neither sees the other's graph:
+
+```cpp
+#include <flywheel/dag_engine.hpp>
+#include <flywheel/dag_remote.hpp>
+
+using namespace dag;
+
+auto transport = remote::InProcessTransport::make();           // joins engines in one process
+
+// The worker's process: it reads a rate and reports a load.
+async::Engine worker;
+auto workerEnd    = remote::Endpoint::make("worker", transport);
+auto toController = workerEnd->link("worker-1");
+auto rate = toController->input<double>("rate", 0.0);          // 0 while no controller is attached
+auto load = ComputeNode<double, double>::make("load", {rate}, [](double r) { return 3.0 * r; });
+toController->output<double>("load", load);
+worker.install(workerEnd);                                     // declare every edge before this
+
+// The controller's process: it sets the rate and reads the load.
+async::Engine controller;
+auto controllerEnd = remote::Endpoint::make("controller", transport);
+auto toWorker      = controllerEnd->link("worker-1");
+toWorker->output<double>("rate", controller.makeInput<double>("rate", 2.0));
+auto workerLoad = toWorker->optionalInput<double>("load");     // nullopt while no worker is attached
+auto status     = toWorker->statusNode();                      // Absent, Attached or Refused
+controller.install(controllerEnd);
+```
+
+- **An edge is a cycle boundary.** What one engine's cycle published, the other reads in its next
+  cycle, and never part of it: a cycle's changes travel as one frame. A loop through two engines is
+  one cycle of each, not a cycle in a graph.
+- **Latest value or every value, as the reader declares.** `input<T>()` holds the peer's latest
+  value, and a slow reader skips the ones between. `queue<T>()` delivers every value as a per-cycle
+  batch, up to a bound, and then drops the oldest and counts it, or detaches, as declared.
+- **Nobody there is a value.** While a link is not attached an input holds the value its
+  declaration gave, a stateful node below takes that as a sample, and the link's status node says
+  why. At each attach the sender sends everything the reader imports, so a restarted process
+  starts from its peers' current state. A peer whose declarations do not match is refused, and
+  both ends say which edge and why.
+- **Types cross by name.** Arithmetic types, `std::string`, `std::vector` and `std::optional` are
+  built in; a type with `to_json`/`from_json` crosses as CBOR once it is given a name; and
+  `WireType<T>` writes any other.
+- **The transport is an interface.** `ITransport` carries whole messages, in order, and says when
+  the other end comes and goes. The engine ships `InProcessTransport`, which joins engines in one
+  process, on one thread or several, and is what the tests step. A transport between processes
+  implements the same interface.
+- **One process replays alone.** A link hands each cycle's arrivals to a tap, and `LinkReplay` plays
+  the recording back into the same graph with no peer, beside `dag_replay.hpp`'s sources.
+
+[`examples/two_engines.cpp`](examples/two_engines.cpp) runs both engines above on one thread, takes the worker
+away and brings it back, and prints what the controller reads at each step.
+
 ## Concepts
 
 - **Build nodes with `make()`**, never a constructor: `make()` wires the node into the graph once
@@ -352,8 +412,11 @@ include of a unit, so none needs another to come first (`test_headers_alone`).
 | `dag_state_store.hpp` | `dag` | `IStatefulNode`, `IStateStore`, `InMemoryStateStore`, `JsonFileStateStore` |
 | `dag_memoize.hpp` | `dag` | `MemoizedComputeNode` |
 | `dag_replay.hpp` | `dag::async` | `ReplayCoordinator`, `ReplayClock`, `ReplayInput`, `ReplayQueue` |
+| `dag_remote.hpp` | `dag::remote` | `Endpoint`, `Link`, `RemoteInput`, `RemoteQueue`, `LinkStatus`, `LinkReplay` — one engine's nodes as another engine's sources; includes the two below |
+| `dag_remote_transport.hpp` | `dag::remote` | `ITransport`, `IChannel`, `IChannelHandler`, and `InProcessTransport` for engines in one process |
+| `dag_remote_wire.hpp` | `dag::remote` | `WireType`, `WireWriter`, `WireReader`, `WireError` — how a value crosses, and how a type of your own is given a name and bytes |
 | `dag_traversal.hpp` | `dag::traversal` | `bfs_upstream`, `BfsRange` |
-| `dag_graph.hpp` | `dag` | `GraphExporter` — DOT, and SVG through Graphviz's `dot` on a POSIX host (`toSvg()`, and `dotPathFor()`, the `.dot` file it keeps when it fails; `FLYWHEEL_DAG_HAS_TO_SVG` says whether they exist) |
+| `dag_graph.hpp` | `dag` | `GraphExporter` — DOT, and SVG through Graphviz's `dot` on a POSIX host (`toSvg()`, and `dotPathFor()`, the `.dot` file it keeps when it fails; `FLYWHEEL_DAG_HAS_TO_SVG` says whether they exist). An edge to another engine is drawn as a stub that both ends name alike |
 | `dag_window_status.hpp` | `dag::ts` | `WindowStatus`, `IWindowed` |
 | `dag_ring_buffer.hpp` | `dag` | `RingBuffer` |
 | `dag_thread_fence.hpp` | `dag` | `threadFence<Order>()` — `std::atomic_thread_fence` for a program built under `-fsanitize=thread` with `-Werror` on GCC; use it for a fence that orders atomics only |
@@ -573,12 +636,26 @@ CI prints the timings and fails if `--invariants` differs from
 row allocates, `idle-queues` and `ops-held` deliver nothing, and `ops-compute` and `ops-moving`
 deliver the same.
 
+[`benchmarks/bench_remote.cpp`](benchmarks/bench_remote.cpp) is a program of its own, built and run the same way
+(`--target bench_remote`), with the same columns. It measures what a link to another engine costs a cycle:
+
+| Row | Workload |
+|---|---|
+| `no-link` | An `AsyncInput<double>` feeding three compute and time-series nodes, in an engine with no link |
+| `idle-link` | The same chain in an engine that also has an attached link, which carries nothing |
+| `loopback` | Two engines on an in-process transport that send each other one `double` every cycle |
+
+`idle-link` less `no-link` is what a quiet link costs each cycle. CI fails if its `--invariants` differs from
+[`benchmarks/expected_remote_invariants.txt`](benchmarks/expected_remote_invariants.txt), and
+`test_bench_remote_invariants` holds that file: no row allocates, and `no-link` and `idle-link` deliver the same.
+
 ## Documentation
 
 The engine's contract is written beside the code, in the comment blocks of its headers: the
 invalidation protocol and what an equality policy can and cannot gate in `dag.hpp`, the rules for
 flushing and allocation in `dag_async.hpp`, the cycle in `dag_engine.hpp`, state persistence in
-`dag_state_store.hpp`, and what a reduction may call in `dag_reduce.hpp`. [`docs/plans/`](docs/plans) has the reasoning behind each fix.
+`dag_state_store.hpp`, what a reduction may call in `dag_reduce.hpp`, and what crosses between engines, when, and
+what a graph reads while a peer is away in `dag_remote.hpp`. [`docs/plans/`](docs/plans) has the reasoning behind each fix.
 [`CLAUDE.md`](CLAUDE.md) is the short list of rules a contributor or coding agent needs before
 touching any of it, and [`docs/engine_rules.md`](docs/engine_rules.md) holds the rules for code that
 builds nodes and drives an engine.

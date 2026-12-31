@@ -10,6 +10,9 @@ target_link_libraries(reduce PRIVATE flywheel::dag)
 add_executable(fit fit.cpp)
 target_link_libraries(fit PRIVATE flywheel::dag)
 
+add_executable(two_engines two_engines.cpp)
+target_link_libraries(two_engines PRIVATE flywheel::dag)
+
 if(FLYWHEEL_DAG_BUILD_TESTS)
   # The example doubles as a test: its signal has exactly eight spikes in 2000
   # cycles, so a correct graph reports exactly eight episodes, each resolved.
@@ -36,4 +39,11 @@ if(FLYWHEEL_DAG_BUILD_TESTS)
   add_test(NAME example_fit COMMAND fit)
   set_tests_properties(example_fit PROPERTIES
     PASS_REGULAR_EXPRESSION "the fit and the closed form agree")
+
+  # And this one: its last line says whether a controller engine read every
+  # load its worker engine sent, and none while the worker was away. It prints
+  # that line only when it did.
+  add_test(NAME example_two_engines COMMAND two_engines)
+  set_tests_properties(example_two_engines PROPERTIES
+    PASS_REGULAR_EXPRESSION "the controller saw every load, and none while the worker was away")
 endif()

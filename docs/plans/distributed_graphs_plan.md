@@ -432,3 +432,12 @@ Open the two transport issues (D1), labelled `enhancement` and `engine`, in the 
     record, old then new: chain 290.3/289.2, idle-queues 108.1/110.9, ingest 137.2/136.3, solve 400.8/406.1,
     ops-compute 295.0/299.4, ops-moving 300.7/296.1, ops-held 214.9/212.7, gradient 480.9/476.6, tangent
     496.8/489.3 ns. The differences are run-to-run noise of one binary's code.
+- [x] Step 9 — docs (2026-12-31): README (a feature line, a "Two engines" quick start, three header rows, a
+  `bench_remote` section) and `examples/two_engines.cpp`, which is the quick start run on one thread and is the
+  test `example_two_engines`. Mac and `ubuntu-dev`: 171 of 171.
+  - **Deviation: `docs/engine_rules.md` gains the header's name and no rule.** The file had 77 bytes left of its
+    6000 (`test_claude_md_budget`). The three rules the plan named are carried elsewhere: a declaration after
+    `install()` throws, and the absent value as a sample and whose status the status is are in the comment
+    block of `dag_remote.hpp`, which the rules file now lists among the blocks to read first.
+  - The example shows one thing the README states: at each attach a worker first reports the load of the rate
+    it holds while it has no controller, then the load of the controller's rate.
