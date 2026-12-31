@@ -328,3 +328,6 @@ Open the two transport issues (D1), labelled `enhancement` and `engine`, in the 
 ## Progress
 
 - [x] Step 0 — approval (2026-12-31): approved as written
+- [x] Step 1 — the wire encoding (2026-12-31): `dag_remote_wire.hpp/.inl`, `test_remote_wire` (17 tests). Mac
+  (Apple Clang) and `ubuntu-dev` (GCC 13.3): 157 of 157. A string is read into a caller's `std::string`, not
+  returned as a view, so the reader needs no cast.

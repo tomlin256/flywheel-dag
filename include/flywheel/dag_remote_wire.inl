@@ -1,0 +1,165 @@
+// =============================================================================
+// flywheel-dag — A header-only C++23 reactive DAG computation engine
+//
+// Copyright (c) 2026 Rob Tomlin
+//
+// Licensed under the MIT License. See LICENSE file in the project root for
+// full license information.
+// =============================================================================
+
+// dag_remote_wire.inl — implementation of dag_remote_wire.hpp declarations.
+// Included at the bottom of dag_remote_wire.hpp; never include this file directly.
+
+#pragma once
+
+namespace dag::remote {
+
+namespace detail {
+
+/// The unsigned integer as wide as T, which is how an integer or a float is
+/// written.
+template<typename T>
+using WireBits = std::conditional_t<sizeof(T) == 1, std::uint8_t,
+                 std::conditional_t<sizeof(T) == 2, std::uint16_t,
+                 std::conditional_t<sizeof(T) == 4, std::uint32_t, std::uint64_t>>>;
+
+template<typename Bits>
+void writeBits(WireWriter& out, const Bits bits) {
+    if constexpr (sizeof(Bits) == 1) out.u8(bits);
+    else if constexpr (sizeof(Bits) == 2) out.u16(bits);
+    else if constexpr (sizeof(Bits) == 4) out.u32(bits);
+    else out.u64(bits);
+}
+
+template<typename Bits>
+Bits readBits(WireReader& in) {
+    if constexpr (sizeof(Bits) == 1) return in.u8();
+    else if constexpr (sizeof(Bits) == 2) return in.u16();
+    else if constexpr (sizeof(Bits) == 4) return in.u32();
+    else return in.u64();
+}
+
+} // namespace detail
+
+// ── Integers ─────────────────────────────────────────────────────────────────
+
+template<detail::WireInteger T>
+std::string WireType<T>::name() {
+    return std::string(std::is_signed_v<T> ? "i" : "u").append(std::to_string(8 * sizeof(T)));
+}
+
+template<detail::WireInteger T>
+void WireType<T>::encode(WireWriter& out, const T value) {
+    detail::writeBits(out, static_cast<detail::WireBits<T>>(value));
+}
+
+template<detail::WireInteger T>
+void WireType<T>::decode(WireReader& in, T& value) {
+    value = static_cast<T>(detail::readBits<detail::WireBits<T>>(in));
+}
+
+// ── Floats ───────────────────────────────────────────────────────────────────
+
+template<std::floating_point T>
+    requires(sizeof(T) == 4 || sizeof(T) == 8)
+void WireType<T>::encode(WireWriter& out, const T value) {
+    detail::writeBits(out, std::bit_cast<detail::WireBits<T>>(value));
+}
+
+template<std::floating_point T>
+    requires(sizeof(T) == 4 || sizeof(T) == 8)
+void WireType<T>::decode(WireReader& in, T& value) {
+    value = std::bit_cast<T>(detail::readBits<detail::WireBits<T>>(in));
+}
+
+// ── Vectors ──────────────────────────────────────────────────────────────────
+
+template<Wire T>
+std::string WireType<std::vector<T>>::name() {
+    return std::string("vec<").append(wireName<T>()).append(">");
+}
+
+template<Wire T>
+void WireType<std::vector<T>>::encode(WireWriter& out, const std::vector<T>& value) {
+    out.count(value.size());
+    for (const auto& element : value) remote::encode<T>(out, element);
+}
+
+template<Wire T>
+void WireType<std::vector<T>>::decode(WireReader& in, std::vector<T>& value) {
+    // Every encoding is at least a byte an element, so a count the message
+    // cannot hold is refused before it is a size.
+    const std::size_t n = in.count();
+    value.resize(n);
+    if constexpr (std::same_as<T, bool>) {
+        // vector<bool> hands out proxies, not references.
+        for (std::size_t i = 0; i < n; ++i) {
+            bool element = false;
+            remote::decode<bool>(in, element);
+            value[i] = element;
+        }
+    } else {
+        for (auto& element : value) remote::decode<T>(in, element);
+    }
+}
+
+// ── The entry points ─────────────────────────────────────────────────────────
+
+template<typename T>
+std::string wireName() {
+    static_assert(detail::WireNamed<T>,
+        "dag::remote: this type has no name on the wire. Specialise dag::remote::WireType<T> with "
+        "static std::string name(), and either encode() and decode() or an nlohmann::json conversion "
+        "(dag_remote_wire.hpp)");
+    return WireType<T>::name();
+}
+
+template<typename T>
+void encode(WireWriter& out, const T& value) {
+    static_assert(detail::WireNamed<T>,
+        "dag::remote: this type has no name on the wire. Specialise dag::remote::WireType<T> with "
+        "static std::string name(), and either encode() and decode() or an nlohmann::json conversion "
+        "(dag_remote_wire.hpp)");
+    if constexpr (detail::WireCoded<T>) {
+        WireType<T>::encode(out, value);
+    } else {
+        static_assert(detail::JsonConvertible<T>,
+            "dag::remote: WireType<T> gives a name and no encode() and decode(), and the type has no "
+            "nlohmann::json conversion to travel by. Give it one or the other (dag_remote_wire.hpp)");
+        const std::vector<std::uint8_t> cbor = nlohmann::json::to_cbor(nlohmann::json(value));
+        out.count(cbor.size());
+        out.raw(std::as_bytes(std::span<const std::uint8_t>(cbor)));
+    }
+}
+
+template<typename T>
+void decode(WireReader& in, T& value) {
+    static_assert(detail::WireNamed<T>,
+        "dag::remote: this type has no name on the wire. Specialise dag::remote::WireType<T> with "
+        "static std::string name(), and either encode() and decode() or an nlohmann::json conversion "
+        "(dag_remote_wire.hpp)");
+    if constexpr (detail::WireCoded<T>) {
+        WireType<T>::decode(in, value);
+    } else {
+        static_assert(detail::JsonConvertible<T>,
+            "dag::remote: WireType<T> gives a name and no encode() and decode(), and the type has no "
+            "nlohmann::json conversion to travel by. Give it one or the other (dag_remote_wire.hpp)");
+        const ByteSpan bytes = in.raw(in.count());
+        std::vector<std::uint8_t> cbor(bytes.size());
+        if (!bytes.empty()) std::memcpy(cbor.data(), bytes.data(), bytes.size());
+        try {
+            value = nlohmann::json::from_cbor(cbor).template get<T>();
+        } catch (const nlohmann::json::exception& e) {
+            in.fail(std::string("does not hold its type: ").append(e.what()));
+        }
+    }
+}
+
+template<typename T>
+void decodeWhole(const ByteSpan message, T& value) {
+    WireReader in(message, wireName<T>());
+    decode<T>(in, value);
+    in.expectDone();
+}
+
+} // namespace dag::remote
