@@ -239,7 +239,8 @@ inline Link::Link(std::string name, TransportPtr transport)
     , transport_(std::move(transport))
     , status_(dag::Input<LinkStatus>::make(name_ + ".@status")) {}
 
-inline void Link::checkDeclaration(const std::string_view call, const std::string_view edge) const {
+inline void Link::checkDeclaration(const std::string_view call, const std::string_view edge,
+                                   const bool exporting) const {
     const auto where = [&] {
         return std::string("dag::remote: link '").append(name_).append("': ").append(call).append("('")
             .append(edge).append("')");
@@ -249,13 +250,27 @@ inline void Link::checkDeclaration(const std::string_view call, const std::strin
             " after its endpoint was installed: declare every edge before Engine::install()"));
     if (edge.empty() || edge.front() == '@')
         throw std::invalid_argument(where().append(": an edge's name is not empty and does not start with '@'"));
-    const bool repeat = std::ranges::any_of(imports_, [&](const ImportPtr& e) { return e->want().name == edge; });
-    if (repeat) throw std::invalid_argument(where().append(": this link already imports an edge of that name"));
+    const bool repeat = exporting
+        ? std::ranges::any_of(exports_, [&](const ExportPtr& e) { return e->offer().name == edge; })
+        : std::ranges::any_of(imports_, [&](const ImportPtr& e) { return e->want().name == edge; });
+    if (repeat)
+        throw std::invalid_argument(where().append(exporting ? ": this link already exports an edge of that name"
+                                                             : ": this link already imports an edge of that name"));
+}
+
+template<Wire T>
+void Link::output(std::string edge, NodePtr node) {
+    checkDeclaration("output", edge, true);
+    if (!node)
+        throw std::invalid_argument(std::string("dag::remote: link '").append(name_).append("': output('")
+            .append(edge).append("'): null node"));
+    exports_.push_back(std::make_shared<detail::TypedExport<T>>(
+        protocol::Offer{std::move(edge), wireName<T>()}, std::move(node)));
 }
 
 template<Wire T>
 RemoteInputPtr<T> Link::input(std::string edge, T absent, EqualityPolicyPtr eq) {
-    checkDeclaration("input", edge);
+    checkDeclaration("input", edge, false);
     if (!eq) eq = std::make_shared<TypedEqualityPolicy<T>>();
     std::string nodeName = std::string(name_).append(".").append(edge);
     protocol::Want want{std::move(edge), wireName<T>(), EdgeMode::Input, 0, Overflow::DropOldest};
@@ -267,7 +282,7 @@ RemoteInputPtr<T> Link::input(std::string edge, T absent, EqualityPolicyPtr eq) 
 
 template<Wire T>
 RemoteQueuePtr<T> Link::queue(std::string edge, const std::size_t maxQueueSize, const Overflow overflow) {
-    checkDeclaration("queue", edge);
+    checkDeclaration("queue", edge, false);
     if (maxQueueSize == 0 || maxQueueSize > WireWriter::kMaxCount)
         throw std::invalid_argument(std::string("dag::remote: link '").append(name_).append("': queue('")
             .append(edge).append("'): maxQueueSize must be at least 1 and fit 32 bits"));
@@ -287,17 +302,26 @@ inline std::string Link::refusal() const {
     return refusal_;
 }
 
-inline void Link::open() {
+inline void Link::prepare() {
     protocol::Hello hello;
     hello.link = name_;
+    std::vector<NodePtr> exported;
+    for (const ExportPtr& edge : exports_) {
+        hello.exports.push_back(edge->offer());
+        exported.push_back(edge->node());
+    }
     for (const ImportPtr& edge : imports_) hello.imports.push_back(edge->want());
     wired_ = true;
-    {
-        const std::lock_guard lock(mu_);
-        hello_.clear();
-        WireWriter out(hello_);
-        protocol::writeHello(out, hello);
-    }
+    frame_ = std::make_shared<detail::FrameNode>(name_ + ".@out", weak_from_this(), exported);
+    dag::wire(frame_, exported);
+    const std::lock_guard lock(mu_);
+    outgoing_.resize(exports_.size());
+    hello_.clear();
+    WireWriter out(hello_);
+    protocol::writeHello(out, hello);
+}
+
+inline void Link::open() {
     // Outside the lock: a transport may call onUp() before open() returns.
     ChannelPtr channel = transport_->open(name_, shared_from_this());
     const std::lock_guard lock(mu_);
@@ -324,12 +348,18 @@ inline std::size_t Link::flush() {
 
 inline std::size_t Link::applyArrivals() {
     LinkStatus status;
+    bool resend = false;
+    std::uint64_t session = 0;
     {
         const std::lock_guard lock(mu_);
         arrivals_.store(false, std::memory_order_relaxed);
         for (const ImportPtr& edge : imports_) edge->take();
         status = staged_;
+        resend = std::exchange(resendWanted_, false);
+        session = session_;
     }
+    // The peer has just joined: this cycle's frame is this end's whole state.
+    if (resend) frame_->requestResend(session);
     std::size_t fired = 0;
     for (const ImportPtr& edge : imports_) fired += edge->publish();
     queuesHold_ = true;
@@ -363,6 +393,17 @@ inline void Link::beginSession() {
     refused_ = false;
     lastFrame_ = 0;
     control_.clear();
+    for (Outgoing& out : outgoing_) {
+        out.wanted = false;
+        out.hasLatest = false;
+        out.lost = 0;
+        for (Bytes& value : out.values) spare_.push_back(std::move(value));
+        out.values.clear();
+    }
+    resendWanted_ = false;
+    fullStaged_ = false;
+    owed_ = false;
+    framesSent_ = 0;
 }
 
 inline void Link::stageNotAttached(const LinkState state) {
@@ -403,9 +444,13 @@ inline std::string Link::mismatch(const protocol::Hello& peer) const {
         if (offer == peer.exports.end()) return mine + " and the peer exports no edge of that name";
         if (offer->type != want.type) return mine + " and the peer exports it as " + offer->type;
     }
-    if (!peer.imports.empty()) {
-        const protocol::Want& want = peer.imports.front();
-        return "the peer imports '" + want.name + "' as " + want.type + " and this end exports no edge of that name";
+    for (const protocol::Want& want : peer.imports) {
+        const auto edge = std::ranges::find(exports_, want.name, [](const ExportPtr& e) { return e->offer().name; });
+        const std::string theirs = "the peer imports '" + want.name + "' as " + want.type;
+        if (edge == exports_.end()) return theirs + " and this end exports no edge of that name";
+        if ((*edge)->offer().type != want.type) return theirs + " and this end exports it as " + (*edge)->offer().type;
+        if (want.mode == EdgeMode::Queue && want.bound == 0)
+            return "the peer imports '" + want.name + "' as a queue that holds nothing";
     }
     return {};
 }
@@ -421,7 +466,30 @@ inline void Link::handleHello(WireReader& in) {
     }
     weAccepted_ = true;
     queueControl(protocol::Message::Accept);
-    joined_ = peerAccepted_;
+    bindExports(peer);
+    join();
+}
+
+inline void Link::bindExports(const protocol::Hello& peer) {
+    for (std::size_t place = 0; place < peer.imports.size(); ++place) {
+        const protocol::Want& want = peer.imports[place];
+        const auto edge = std::ranges::find(exports_, want.name, [](const ExportPtr& e) { return e->offer().name; });
+        Outgoing& out = outgoing_[static_cast<std::size_t>(edge - exports_.begin())];
+        out.wanted = true;
+        out.index = static_cast<std::uint32_t>(place);
+        out.mode = want.mode;
+        out.bound = want.bound;
+        out.overflow = want.overflow;
+    }
+}
+
+inline void Link::join() {
+    if (!weAccepted_ || !peerAccepted_ || joined_) return;
+    joined_ = true;
+    // The frame node writes this end's whole state on the eval thread, which
+    // the next flush asks it for: wake the engine for that cycle.
+    resendWanted_ = true;
+    arrivals_.store(true, std::memory_order_relaxed);
 }
 
 inline const detail::ImportEdge* Link::handleFrame(WireReader& in) {
@@ -463,7 +531,7 @@ inline const detail::ImportEdge* Link::handle(const ByteSpan message) {
             if (!peerSaidHello_) in.fail("is an accept before the peer's hello");
             if (peerAccepted_) in.fail("is a second accept");
             peerAccepted_ = true;
-            joined_ = weAccepted_;
+            join();
             return nullptr;
         case static_cast<std::uint8_t>(protocol::Message::Refuse): {
             std::string reason = in.text();
@@ -507,8 +575,14 @@ inline void Link::onMessage(IChannel& channel, const ByteSpan message) {
             if (!refused_) refuse(std::string(reason));
         }
     }
-    if (full != nullptr) bounce(channel, *full);
-    else pumpOut(channel);
+    if (full != nullptr) {
+        spdlog::warn("dag::remote: link '{}': queue '{}' is full at {} and is declared Overflow::Detach: "
+                     "detaching, to attach again from the peer's current state",
+                     name_, full->want().name, full->want().bound);
+        bounce(channel);
+    } else {
+        pumpOut(channel);
+    }
     if (arrivals_.load(std::memory_order_relaxed)) wake();
 }
 
@@ -528,17 +602,26 @@ inline void Link::pumpOut(IChannel& channel) {
     // One sender at a time, so that messages leave in the order they were queued.
     // The thread that is sending takes what this one would have.
     if (sending_) return;
-    while (!control_.empty()) {
-        Bytes message = std::move(control_.front());
-        control_.erase(control_.begin());
+    for (;;) {
+        // A hello, an accept or a refusal first, then the frame the outbox makes.
+        Bytes control;
+        bool frame = false;
+        if (!control_.empty()) {
+            control = std::move(control_.front());
+            control_.erase(control_.begin());
+        } else if (buildFrame()) {
+            frame = true;
+        } else {
+            return;
+        }
         const std::uint64_t session = session_;
         sending_ = true;
         lock.unlock();
         bool sent = false;
         try {
             // Outside the lock: a transport may call back into this link from
-            // inside send().
-            sent = channel.send(message);
+            // inside send(). wire_ is this thread's while sending_ is set.
+            sent = channel.send(frame ? ByteSpan(wire_) : ByteSpan(control));
         } catch (...) {
             lock.lock();
             sending_ = false;
@@ -546,19 +629,20 @@ inline void Link::pumpOut(IChannel& channel) {
         }
         lock.lock();
         sending_ = false;
+        // The ends parted while this was being sent: what it was is void, and the
+        // new joining's hello may be waiting behind it.
+        if (session != session_) continue;
         if (!sent) {
-            // No room, or down. Kept for onWritable(), unless the link has parted
-            // since: a new joining starts with its own hello.
-            if (session == session_) control_.insert(control_.begin(), std::move(message));
+            // No room, or down: onWritable() or onUp() comes. A frame stays in
+            // the outbox, which the next attempt builds from again.
+            if (!frame) control_.insert(control_.begin(), std::move(control));
             return;
         }
+        if (frame) frameSent();
     }
 }
 
-inline void Link::bounce(IChannel& channel, const detail::ImportEdge& full) {
-    spdlog::warn("dag::remote: link '{}': queue '{}' is full at {} and is declared Overflow::Detach: "
-                 "detaching, to attach again from the peer's current state",
-                 name_, full.want().name, full.want().bound);
+inline void Link::bounce(IChannel& channel) {
     channel.close();
     {
         // close() tells this end nothing more, so the link parts itself.
@@ -573,6 +657,185 @@ inline void Link::bounce(IChannel& channel, const detail::ImportEdge& full) {
         channel_.swap(next);
     }
     // `next` is the channel this end left: let go of outside the lock.
+    wake();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Link — sending
+// ─────────────────────────────────────────────────────────────────────────────
+
+inline Bytes Link::spareBytes() {
+    Bytes bytes;
+    if (!spare_.empty()) {
+        bytes = std::move(spare_.back());
+        spare_.pop_back();
+        bytes.clear();
+    }
+    return bytes;
+}
+
+inline void Link::stageLatest(const std::size_t place, const ValuePtr& value) {
+    Outgoing& out = outgoing_[place];
+    out.latest.clear();
+    WireWriter writer(out.latest);
+    exports_[place]->encode(writer, value);
+    out.hasLatest = true;
+    ++out.version;
+}
+
+inline Link::StageResult Link::stage(const std::span<const std::size_t> changed,
+                                     const std::span<const ValuePtr> values, const bool resend,
+                                     const std::uint64_t resendSession) {
+    const std::lock_guard lock(mu_);
+    if (!joined_) return {};
+    // The whole state, for the joining the flush saw. If the ends have parted
+    // and joined again since, that joining's own request is on its way.
+    const bool whole = resend && resendSession == session_;
+    if (whole) {
+        fullStaged_ = true;
+        owed_ = true;
+        for (std::size_t place = 0; place < outgoing_.size(); ++place)
+            if (outgoing_[place].wanted && outgoing_[place].mode == EdgeMode::Input) stageLatest(place, values[place]);
+    }
+    // Until the whole state is staged a change is not: the whole state will
+    // carry it.
+    if (!fullStaged_) return {};
+    bool staged = whole;
+    for (const std::size_t place : changed) {
+        Outgoing& out = outgoing_[place];
+        if (!out.wanted) continue;
+        staged = true;
+        if (out.mode == EdgeMode::Input) {
+            if (!whole) stageLatest(place, values[place]);
+            continue;
+        }
+        if (out.values.size() >= out.bound) {
+            if (out.overflow == Overflow::Detach) return {false, exports_[place].get()};
+            spare_.push_back(std::move(out.values.front()));
+            out.values.erase(out.values.begin());
+            ++out.lost;
+        }
+        Bytes bytes = spareBytes();
+        WireWriter writer(bytes);
+        exports_[place]->encode(writer, values[place]);
+        out.values.push_back(std::move(bytes));
+    }
+    return {staged, nullptr};
+}
+
+inline bool Link::buildFrame() {
+    if (!joined_ || !fullStaged_) return false;
+    std::size_t edges = 0;
+    for (Outgoing& out : outgoing_) {
+        out.inFrame = out.wanted
+            && (out.mode == EdgeMode::Input ? out.hasLatest : (!out.values.empty() || out.lost != 0));
+        if (out.inFrame) ++edges;
+    }
+    if (edges == 0 && !owed_) return false;
+    wire_.clear();
+    WireWriter writer(wire_);
+    protocol::beginFrame(writer, framesSent_ + 1, edges);
+    for (Outgoing& out : outgoing_) {
+        if (!out.inFrame) continue;
+        writer.u32(out.index);
+        if (out.mode == EdgeMode::Input) {
+            writer.raw(out.latest);
+            out.builtVersion = out.version;
+        } else {
+            writer.u32(out.lost);
+            writer.count(out.values.size());
+            for (const Bytes& value : out.values) writer.raw(value);
+            out.builtCount = out.values.size();
+            out.builtLost = out.lost;
+        }
+    }
+    return true;
+}
+
+inline void Link::frameSent() {
+    ++framesSent_;
+    owed_ = false;
+    for (Outgoing& out : outgoing_) {
+        if (!out.inFrame) continue;
+        out.inFrame = false;
+        if (out.mode == EdgeMode::Input) {
+            // A value staged while the frame was being sent is still unsent.
+            if (out.version == out.builtVersion) out.hasLatest = false;
+        } else {
+            const auto sentEnd = out.values.begin() + static_cast<std::ptrdiff_t>(out.builtCount);
+            for (auto value = out.values.begin(); value != sentEnd; ++value) spare_.push_back(std::move(*value));
+            out.values.erase(out.values.begin(), sentEnd);
+            out.lost -= out.builtLost;
+        }
+    }
+}
+
+inline void Link::sendFrames() {
+    ChannelPtr channel;
+    {
+        const std::lock_guard lock(mu_);
+        channel = channel_;
+    }
+    if (channel) pumpOut(*channel);
+}
+
+inline void Link::detach(const detail::ExportEdge& full) {
+    spdlog::warn("dag::remote: link '{}': the peer has not taken the values of queue '{}', which it declared "
+                 "Overflow::Detach: detaching, to attach again from this end's current state",
+                 name_, full.offer().name);
+    ChannelPtr channel;
+    {
+        const std::lock_guard lock(mu_);
+        channel = channel_;
+    }
+    if (channel) bounce(*channel);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// FrameNode
+// ─────────────────────────────────────────────────────────────────────────────
+
+inline detail::FrameNode::FrameNode(std::string name, std::weak_ptr<Link> link, std::vector<NodePtr> exported)
+    : name_(std::move(name))
+    , link_(std::move(link))
+    , exported_(std::move(exported))
+    , sent_(exported_.size())
+    , fresh_(exported_.size())
+    , value_(make_value(std::uint64_t{0})) {
+    changed_.reserve(exported_.size());
+}
+
+inline void detail::FrameNode::requestResend(const std::uint64_t session) {
+    resend_ = true;
+    resendSession_ = session;
+    invalidate();
+}
+
+inline ValuePtr detail::FrameNode::eval(EvalContext& ctx) {
+    beginEval();
+    // Pulled before anything is kept: an input that throws leaves sent_ and
+    // resend_ as they were, and this node dirty, so the next cycle sends what
+    // this one would have.
+    for (std::size_t place = 0; place < exported_.size(); ++place) fresh_[place] = exported_[place]->eval(ctx);
+    endEval();
+    changed_.clear();
+    for (std::size_t place = 0; place < exported_.size(); ++place) {
+        // Identity, as the engine tells an output's new value: a node gives a
+        // new pointer exactly when its equality policy says the value moved.
+        if (fresh_[place] != sent_[place]) {
+            sent_[place] = std::move(fresh_[place]);
+            changed_.push_back(place);
+        }
+        fresh_[place].reset();
+    }
+    const bool resend = std::exchange(resend_, false);
+    if (!resend && changed_.empty()) return value_;
+    const std::shared_ptr<Link> link = link_.lock();
+    if (!link) return value_;
+    const Link::StageResult staged = link->stage(changed_, sent_, resend, resendSession_);
+    if (staged.full != nullptr) link->detach(*staged.full);
+    else if (staged.send) value_ = slot_.emit(++frames_);
+    return value_;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -607,9 +870,11 @@ inline std::string Endpoint::name() const { return name_; }
 inline void Endpoint::wire(async::Engine& engine) {
     wired_ = true;
     for (const LinkPtr& link : links_) {
-        // A source first, so that the link has its wake hook before the
-        // transport can call it.
+        link->prepare();
+        // A source and an output first, so that the link has its wake hook
+        // before the transport can call it.
         engine.addSource(link);
+        engine.addOutput(link->frame_, [link](const ValuePtr&) { link->sendFrames(); });
         link->open();
     }
 }

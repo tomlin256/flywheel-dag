@@ -17,15 +17,18 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
 #include "allocation_counter.hpp"
 #include "flywheel/dag.hpp"
+#include "flywheel/dag_async.hpp"
 #include "flywheel/dag_engine.hpp"
 #include "flywheel/dag_remote.hpp"
 #include "flywheel/dag_state_store.hpp"
@@ -65,8 +68,14 @@ public:
         return peer;
     }
 
-    void onUp(IChannel&) override { told.emplace_back("up"); }
+    void onUp(IChannel&) override {
+        if (!quiet) told.emplace_back("up");
+    }
     void onMessage(IChannel&, const ByteSpan message) override {
+        if (quiet) {
+            ++quietMessages;
+            return;
+        }
         WireReader in(message, "the link's message");
         switch (static_cast<protocol::Message>(in.u8())) {
             case protocol::Message::Hello:
@@ -81,6 +90,7 @@ public:
                 break;
             case protocol::Message::Frame:
                 told.emplace_back("frame");
+                frames.emplace_back(message.begin(), message.end());
                 break;
         }
     }
@@ -128,7 +138,10 @@ public:
     void leave() { channel_->close(); }
 
     std::vector<std::string> told;
-    protocol::Hello hello;   // the link's, as last received
+    protocol::Hello hello;       // the link's, as last received
+    std::vector<Bytes> frames;   // the link's, whole
+    bool quiet = false;          // count messages and keep nothing: for a test that counts allocations
+    std::size_t quietMessages = 0;
 
 private:
     std::string link_;
@@ -527,6 +540,7 @@ std::string protocolRefusal(const std::function<void(Rig&)>& misbehave) {
     Rig rig;
     rig.attach(5.0);
     rig.step();
+    rig.transport->pump();   // the link's own first frame
     rig.peer->take();
     misbehave(rig);
     rig.transport->pump();
@@ -652,6 +666,7 @@ TEST(RemoteLink, AFullQueueDeclaredDetachPartsTheLinkWhichAttachesAgain) {
     Rig rig(2, Overflow::Detach);
     rig.attach(1.0);
     rig.step();
+    rig.transport->pump();   // the link's own first frame
     rig.peer->take();
     rig.peer->frame(2, 1, [](WireWriter& out) { queueEdge(out, 2, std::vector<double>{1.0, 2.0, 3.0}); });
     rig.transport->pump();
@@ -677,20 +692,26 @@ TEST(RemoteLink, AFullQueueDeclaredDetachPartsTheLinkWhichAttachesAgain) {
 
 // ── Waking, and what a flush costs ───────────────────────────────────────────
 
-TEST(RemoteLink, WhatAGraphWouldSeeWakesTheEngineAndWhatItWouldNotDoesNot) {
+TEST(RemoteLink, AJoiningAFrameAndADownEachWakeTheEngine) {
     Rig rig;
     int wakes = 0;
     rig.link->setWakeHook([&wakes] { ++wakes; });
-    rig.join();
-    EXPECT_EQ(wakes, 0);   // hello and accept change nothing a graph sees
+    rig.peer = Peer::open(rig.transport, "peer");
+    rig.transport->pump();
+    rig.peer->sayHello(Rig::offers());
+    rig.transport->pump();
+    EXPECT_EQ(wakes, 0);   // a hello changes nothing a graph sees, and asks nothing of it
+    rig.peer->accept();
+    rig.transport->pump();
+    EXPECT_EQ(wakes, 1);   // joined: a cycle must send this end's state
     rig.firstFrame(1.0);
-    EXPECT_EQ(wakes, 1);
+    EXPECT_EQ(wakes, 2);
     EXPECT_EQ(rig.link->pendingCount(), 1u);
     rig.step();
     EXPECT_EQ(rig.link->pendingCount(), 0u);
     rig.transport->sever("peer");
     rig.transport->pump();
-    EXPECT_EQ(wakes, 2);
+    EXPECT_EQ(wakes, 3);
 }
 
 TEST(RemoteLink, AnIdleFlushAndAWarmFrameAllocateNothing) {
@@ -713,6 +734,453 @@ TEST(RemoteLink, AnIdleFlushAndAWarmFrameAllocateNothing) {
     EXPECT_EQ(allocation_counter::allocations_during([&] { deliver(6); deliver(7); deliver(8); }), 0);
     EXPECT_EQ(rig.level->current(), 10.0);
     EXPECT_EQ(allocation_counter::allocations_during([&] { rig.link->flush(); rig.link->flush(); }), 0);
+}
+
+// ── Sending ──────────────────────────────────────────────────────────────────
+
+/// A type that counts how often it is written, to show that it never is.
+struct Counted {
+    double value = 0.0;
+    friend bool operator==(const Counted&, const Counted&) = default;
+};
+int countedEncodes = 0;
+
+} // namespace
+
+template<>
+struct dag::remote::WireType<Counted> {
+    static std::string name() { return "test.counted/1"; }
+    static void encode(WireWriter& out, const Counted& counted) {
+        ++countedEncodes;
+        dag::remote::encode(out, counted.value);
+    }
+    static void decode(WireReader& in, Counted& counted) { dag::remote::decode(in, counted.value); }
+};
+
+namespace {
+
+std::string listOf(const std::vector<double>& values) {
+    std::string text = "[";
+    for (const double v : values) {
+        if (text.size() > 1) text += ',';
+        text += std::format("{}", v);
+    }
+    return text + "]";
+}
+
+/// An engine whose one link, "peer", exports, in this order:
+///   price  double
+///   book   std::vector<double>
+///   tick   double
+///   spare  Counted, which the peer never imports
+/// to a peer that imports, in this order: 0 book as an input, 1 tick as a queue,
+/// 2 price as an input.
+struct SendRig {
+    SendRig() {
+        price = engine.makeInput<double>("price", 1.0);
+        book = engine.makeInput<std::vector<double>>("book", std::vector<double>{1.0, 2.0});
+        tick = engine.makeInput<double>("tick", 0.0);
+        spare = engine.makeInput<Counted>("spare", Counted{});
+        link->output<double>("price", price);
+        link->output<std::vector<double>>("book", book);
+        link->output<double>("tick", tick);
+        link->output<Counted>("spare", spare);
+        engine.install(endpoint);
+        countedEncodes = 0;
+    }
+
+    static std::vector<protocol::Want> wants(const std::uint32_t bound, const Overflow overflow) {
+        return {{"book", "vec<f64>", EdgeMode::Input, 0, Overflow::DropOldest},
+                {"tick", "f64", EdgeMode::Queue, bound, overflow},
+                {"price", "f64", EdgeMode::Input, 0, Overflow::DropOldest}};
+    }
+
+    /// The peer joins; the cycle that follows sends the first frame, which the pump delivers.
+    void attach(const std::uint32_t bound = 4, const Overflow overflow = Overflow::DropOldest) {
+        peer = Peer::open(transport, "peer");
+        handshake(bound, overflow);
+    }
+    void handshake(const std::uint32_t bound = 4, const Overflow overflow = Overflow::DropOldest) {
+        transport->pump();
+        peer->sayHello({}, wants(bound, overflow));
+        peer->accept();
+        transport->pump();
+        engine.step();
+        transport->pump();
+    }
+
+    /// The frames the peer has had since the last call, each as
+    /// "#number edge=value ...", in the order the frame holds its edges.
+    std::vector<std::string> frames() {
+        std::vector<std::string> out;
+        for (const Bytes& frame : std::exchange(peer->frames, {})) {
+            WireReader in(frame, "a frame");
+            in.u8();
+            std::string text = "#" + std::to_string(in.u64());
+            const std::size_t edges = in.count(4);
+            for (std::size_t i = 0; i < edges; ++i) {
+                const std::uint32_t index = in.u32();
+                if (index == 0) {
+                    std::vector<double> value;
+                    dag::remote::decode(in, value);
+                    text += " book=" + listOf(value);
+                } else if (index == 1) {
+                    const std::uint32_t lost = in.u32();
+                    std::vector<double> values(in.count());
+                    for (double& value : values) dag::remote::decode(in, value);
+                    text += " tick=" + listOf(values);
+                    if (lost != 0) text += "~" + std::to_string(lost);
+                } else {
+                    double value = 0.0;
+                    dag::remote::decode(in, value);
+                    text += " price=" + std::format("{}", value);
+                }
+            }
+            in.expectDone();
+            out.push_back(std::move(text));
+        }
+        return out;
+    }
+
+    /// Set the inputs, run a cycle and deliver what it sent.
+    void cycle() {
+        engine.step();
+        transport->pump();
+    }
+
+    std::shared_ptr<InProcessTransport> transport = InProcessTransport::make();
+    Engine engine;
+    EndpointPtr endpoint = Endpoint::make("local", transport);
+    LinkPtr link = endpoint->link("peer");
+    dag::InputPtr<double> price;
+    dag::InputPtr<std::vector<double>> book;
+    dag::InputPtr<double> tick;
+    dag::InputPtr<Counted> spare;
+    std::shared_ptr<Peer> peer;
+};
+
+using Frames = std::vector<std::string>;
+
+TEST(RemoteLinkSending, TheHelloSaysWhatTheLinkExports) {
+    SendRig rig;
+    rig.attach();
+    const std::vector<protocol::Offer> offers{
+        {"price", "f64"}, {"book", "vec<f64>"}, {"tick", "f64"}, {"spare", "test.counted/1"}};
+    EXPECT_EQ(rig.peer->hello.exports, offers);
+    EXPECT_TRUE(rig.peer->hello.imports.empty());
+}
+
+TEST(RemoteLinkSending, TheFirstFrameCarriesEveryInputThePeerImportsAndNoQueuedValue) {
+    SendRig rig;
+    rig.engine.step();   // the values were published before any peer was there
+    rig.attach();
+    EXPECT_EQ(rig.frames(), (Frames{"#1 price=1 book=[1,2]"}));
+    rig.cycle();
+    EXPECT_EQ(rig.frames(), Frames{});
+}
+
+TEST(RemoteLinkSending, APeerThatImportsNothingIsStillSentAFirstFrame) {
+    Rig rig;   // exports nothing
+    rig.attach();
+    rig.step();
+    rig.transport->pump();
+    ASSERT_EQ(rig.peer->frames.size(), 1u);
+    EXPECT_EQ(rig.peer->frames[0], Peer::frameBytes(1, 0, [](WireWriter&) {}));
+}
+
+TEST(RemoteLinkSending, AFrameHoldsWhatChangedInItsCycleAndACycleThatChangedNothingSendsNone) {
+    SendRig rig;
+    rig.attach();
+    rig.frames();
+
+    rig.price->set(2.0);
+    rig.cycle();
+    EXPECT_EQ(rig.frames(), Frames{"#2 price=2"});
+
+    rig.price->set(3.0);
+    rig.book->set({3.0});
+    rig.cycle();
+    EXPECT_EQ(rig.frames(), Frames{"#3 price=3 book=[3]"});
+
+    rig.price->set(3.0);   // equal: the node does not fire
+    rig.cycle();
+    rig.cycle();
+    EXPECT_EQ(rig.frames(), Frames{});
+}
+
+TEST(RemoteLinkSending, AnEdgeImportedAsAQueueSendsEveryValuePublishedAfterTheAttach) {
+    SendRig rig;
+    rig.tick->set(-1.0);   // before the attach: not sent
+    rig.engine.step();
+    rig.attach();
+    rig.frames();
+    rig.tick->set(1.0);
+    rig.cycle();
+    rig.tick->set(2.0);
+    rig.cycle();
+    EXPECT_EQ(rig.frames(), (Frames{"#2 tick=[1]", "#3 tick=[2]"}));
+}
+
+TEST(RemoteLinkSending, AnExportNobodyImportsIsNeverWritten) {
+    SendRig rig;
+    rig.attach();
+    rig.frames();
+    rig.spare->set(Counted{5.0});
+    rig.cycle();
+    EXPECT_EQ(rig.frames(), Frames{});
+    EXPECT_EQ(countedEncodes, 0);
+}
+
+TEST(RemoteLinkSending, WhileTheTransportHasNoRoomInputsConflateAndQueuedValuesWait) {
+    SendRig rig;
+    rig.attach();
+    rig.frames();
+    rig.transport->setCapacity(1);
+
+    rig.price->set(2.0);
+    rig.tick->set(1.0);
+    rig.engine.step();     // taken by the transport, and not yet delivered
+    rig.price->set(3.0);
+    rig.tick->set(2.0);
+    rig.engine.step();     // no room
+    rig.price->set(4.0);
+    rig.tick->set(3.0);
+    rig.book->set({4.0});
+    rig.engine.step();     // no room
+
+    // The pump delivers the first, tells the link there is room, and delivers
+    // what the link then sends: one frame, numbered next, that is the state at
+    // the end of the last cycle with every queued value.
+    rig.transport->pump();
+    EXPECT_EQ(rig.frames(), (Frames{"#2 price=2 tick=[1]", "#3 price=4 book=[4] tick=[2,3]"}));
+    rig.cycle();
+    EXPECT_EQ(rig.frames(), Frames{});
+}
+
+TEST(RemoteLinkSending, AFullOutgoingQueueDropsTheOldestAndTellsThePeerHowMany) {
+    SendRig rig;
+    rig.attach(2);
+    rig.frames();
+    rig.transport->setCapacity(1);
+    rig.price->set(2.0);
+    rig.engine.step();   // fills the transport
+    for (const double t : {1.0, 2.0, 3.0, 4.0}) {
+        rig.tick->set(t);
+        rig.engine.step();
+    }
+    rig.transport->pump();
+    EXPECT_EQ(rig.frames(), (Frames{"#2 price=2", "#3 tick=[3,4]~2"}));
+
+    // The count was told once.
+    rig.tick->set(5.0);
+    rig.cycle();
+    EXPECT_EQ(rig.frames(), Frames{"#4 tick=[5]"});
+}
+
+TEST(RemoteLinkSending, AFullOutgoingQueueThePeerDeclaredDetachPartsTheLink) {
+    const LogCapture log;
+    SendRig rig;
+    rig.attach(2, Overflow::Detach);
+    rig.frames();
+    rig.peer->take();
+    rig.transport->setCapacity(1);
+    rig.price->set(2.0);
+    rig.engine.step();
+    for (const double t : {1.0, 2.0, 3.0}) {
+        rig.tick->set(t);
+        rig.engine.step();
+    }
+    EXPECT_EQ(log.count(LogCapture::Level::warn,
+                        "link 'peer': the peer has not taken the values of queue 'tick', which it declared "
+                        "Overflow::Detach"),
+              1u);
+    rig.transport->pump();
+    // What was in flight went with the joining; the link left and opened again.
+    EXPECT_EQ(rig.peer->take(), (Told{"down", "up", "hello"}));
+    EXPECT_EQ(rig.frames(), Frames{});
+
+    rig.transport->setCapacity(100);   // room for the test's peer to say hello and accept at once
+    rig.handshake(2, Overflow::Detach);
+    EXPECT_EQ(rig.frames(), Frames{"#1 price=2 book=[1,2]"});   // the state, and none of the queued values
+}
+
+TEST(RemoteLinkSending, AReattachBeginsAgainAtFrameOneWithTheWholeState) {
+    SendRig rig;
+    rig.attach();
+    rig.price->set(2.0);
+    rig.cycle();
+    rig.frames();
+    rig.transport->sever("peer");
+    rig.transport->pump();
+    rig.price->set(3.0);
+    rig.tick->set(9.0);
+    rig.cycle();   // nobody to send to
+    rig.transport->restore("peer");
+    rig.handshake();
+    EXPECT_EQ(rig.frames(), Frames{"#1 price=3 book=[1,2]"});
+}
+
+TEST(RemoteLinkSending, WhatWasUnsentWhenThePeerWentIsNotSentToTheNextOne) {
+    SendRig rig;
+    rig.attach();
+    rig.frames();
+    rig.transport->setCapacity(1);
+    rig.price->set(2.0);
+    rig.engine.step();
+    rig.price->set(3.0);
+    rig.tick->set(1.0);
+    rig.engine.step();   // unsent
+    rig.transport->sever("peer");
+    rig.transport->pump();
+    EXPECT_EQ(rig.frames(), Frames{});
+    rig.transport->setCapacity(100);   // room for the test's peer to say hello and accept at once
+    rig.transport->restore("peer");
+    rig.handshake();
+    EXPECT_EQ(rig.frames(), Frames{"#1 price=3 book=[1,2]"});
+}
+
+TEST(RemoteLinkSending, ANodeThatThrowsSendsNothingAndTheNextCycleSendsItAll) {
+    const auto transport = InProcessTransport::make();
+    Engine engine;
+    const auto endpoint = Endpoint::make("local", transport);
+    const auto link = endpoint->link("peer");
+    const auto steady = engine.makeInput<double>("steady", 1.0);
+    const auto source = engine.makeInput<double>("source", 1.0);
+    bool fail = false;
+    const auto flaky = ComputeNode<double, double>::make("flaky", {source}, [&fail](const double v) {
+        if (fail) throw std::runtime_error("flaky");
+        return v * 10.0;
+    });
+    link->output<double>("steady", steady);
+    link->output<double>("flaky", flaky);
+    engine.install(endpoint);
+    const auto peer = Peer::open(transport, "peer");
+    transport->pump();
+    peer->sayHello({}, {{"steady", "f64", EdgeMode::Input, 0, Overflow::DropOldest},
+                        {"flaky", "f64", EdgeMode::Input, 0, Overflow::DropOldest}});
+    peer->accept();
+    transport->pump();
+    engine.step();
+    transport->pump();
+    ASSERT_EQ(peer->frames.size(), 1u);
+
+    fail = true;
+    steady->set(2.0);
+    source->set(2.0);
+    EXPECT_THROW(engine.step(), std::runtime_error);
+    transport->pump();
+    EXPECT_EQ(peer->frames.size(), 1u);
+
+    fail = false;
+    engine.step();
+    transport->pump();
+    ASSERT_EQ(peer->frames.size(), 2u);
+    EXPECT_EQ(peer->frames[1], Peer::frameBytes(2, 2, [](WireWriter& out) {
+        inputEdge(out, 0, 2.0);
+        inputEdge(out, 1, 20.0);
+    }));
+}
+
+TEST(RemoteLinkSending, ANodeWhoseValueIsNotTheDeclaredTypeThrowsOutOfTheCycle) {
+    const auto transport = InProcessTransport::make();
+    Engine engine;
+    const auto endpoint = Endpoint::make("local", transport);
+    const auto link = endpoint->link("peer");
+    const auto flag = engine.makeInput<bool>("flag", true);
+    link->output<double>("flag", flag);
+    engine.install(endpoint);
+    const auto peer = Peer::open(transport, "peer");
+    transport->pump();
+    peer->sayHello({}, {{"flag", "f64", EdgeMode::Input, 0, Overflow::DropOldest}});
+    peer->accept();
+    transport->pump();
+    EXPECT_THROW(engine.step(), std::bad_cast);
+}
+
+TEST(RemoteLinkSending, APeerThatImportsAnExportAsAnotherTypeOrAQueueOfNothingIsRefused) {
+    SendRig rig;
+    rig.peer = Peer::open(rig.transport, "peer");
+    rig.transport->pump();
+    auto wants = SendRig::wants(4, Overflow::DropOldest);
+    wants[2].type = "str";
+    rig.peer->sayHello({}, wants);
+    rig.transport->pump();
+    EXPECT_EQ(rig.link->refusal(), "the peer imports 'price' as str and this end exports it as f64");
+
+    SendRig other;
+    other.peer = Peer::open(other.transport, "peer");
+    other.transport->pump();
+    other.peer->sayHello({}, SendRig::wants(0, Overflow::DropOldest));
+    other.transport->pump();
+    EXPECT_EQ(other.link->refusal(), "the peer imports 'tick' as a queue that holds nothing");
+}
+
+TEST(RemoteLinkSending, AnOutputDeclaredTwiceLateOrWithNoNodeThrows) {
+    SendRig rig;
+    EXPECT_THROW(rig.link->output<double>("late", rig.price), std::logic_error);
+
+    const auto transport = InProcessTransport::make();
+    const auto endpoint = Endpoint::make("e", transport);
+    const auto link = endpoint->link("l");
+    link->output<double>("x", rig.price);
+    EXPECT_THROW(link->output<double>("x", rig.price), std::invalid_argument);
+    EXPECT_THROW(link->output<double>("y", nullptr), std::invalid_argument);
+    EXPECT_THROW(link->output<double>("@out", rig.price), std::invalid_argument);
+    link->input<double>("x", 0.0);   // the other direction may use the name
+}
+
+TEST(RemoteLinkSending, TheFrameNodeHasEveryExportedNodeAsAnInput) {
+    const SendRig rig;
+    const auto outputs = rig.engine.outputNodes();
+    ASSERT_EQ(outputs.size(), 1u);
+    EXPECT_EQ(outputs[0]->name(), "peer.@out");
+    const auto inputs = outputs[0]->inputs();
+    ASSERT_EQ(inputs.size(), 4u);
+    EXPECT_EQ(inputs[0]->name(), "price");
+    EXPECT_EQ(inputs[3]->name(), "spare");
+}
+
+TEST(RemoteLinkSending, AWarmCycleThatSendsADoubleAndAVectorAllocatesNothing) {
+    const auto transport = InProcessTransport::make();
+    Engine engine;
+    const auto endpoint = Endpoint::make("local", transport);
+    const auto link = endpoint->link("peer");
+    // Sources that keep their storage, as the link must: an Input's set() allocates.
+    const auto level = dag::async::AsyncInput<double>::make("level", 0.0);
+    const auto marks = dag::async::AsyncInput<std::vector<double>>::make("marks", {0.0, 0.0, 0.0});
+    engine.addSource(level);
+    engine.addSource(marks);
+    link->output<double>("level", level);
+    link->output<std::vector<double>>("marks", marks);
+    // Outputs of the engine too: a second holder of each value.
+    double sum = 0.0;
+    engine.addOutput<double>(level, [&sum](const double v) { sum += v; });
+    engine.addOutput<std::vector<double>>(marks, [&sum](const std::vector<double>& v) { sum += v[0]; });
+    engine.install(endpoint);
+    const auto peer = Peer::open(transport, "peer");
+    transport->pump();
+    peer->sayHello({}, {{"level", "f64", EdgeMode::Input, 0, Overflow::DropOldest},
+                        {"marks", "vec<f64>", EdgeMode::Input, 0, Overflow::DropOldest}});
+    peer->accept();
+    transport->pump();
+    peer->quiet = true;
+
+    std::vector<double> next{0.0, 0.0, 0.0};
+    double n = 0.0;
+    const auto cycle = [&] {
+        n += 1.0;
+        next[0] = n;
+        level->post(n);
+        marks->post(next);
+        engine.step();
+        transport->pump();
+    };
+    for (int i = 0; i < 8; ++i) cycle();
+    const std::size_t before = peer->quietMessages;
+
+    EXPECT_EQ(allocation_counter::allocations_during([&] { cycle(); cycle(); cycle(); cycle(); }), 0);
+    EXPECT_EQ(peer->quietMessages, before + 4);
+    EXPECT_EQ(sum, 2.0 * (12.0 * 13.0 / 2.0));
 }
 
 // ── A restored engine ────────────────────────────────────────────────────────

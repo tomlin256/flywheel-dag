@@ -362,3 +362,17 @@ Open the two transport issues (D1), labelled `enhancement` and `engine`, in the 
     prices the idle flush as it is.
   - `ubuntu-dev` twice compiled a header it read short, just after the Mac rewrote it. The container build now
     waits until its checksums match the Mac's.
+- [x] Step 4 — a link's sending half (2026-12-31): the frame node `<link>.@out`, the outbox, `output<T>()`;
+  `test_remote_link` is 48 tests. Mac and `ubuntu-dev`: 161 of 161.
+  - **The pinned-buffer risk did not happen.** The frame node keeps each exported node's last value, and a warm
+    cycle that sends a `double` and a `vector<double>`, both also registered outputs, allocates 0
+    (`AWarmCycleThatSendsADoubleAndAVectorAllocatesNothing`). No listener per edge was needed.
+  - The frame node writes changed values into the outbox, under the link's lock, and its output callback offers
+    the transport one frame built from the outbox. A frame the transport refuses stays as outbox state, so the
+    next attempt, from a cycle or from `onWritable()`, builds one frame of everything unsent with the next number.
+  - The engine counts the frame node's callback in `callbacksFired()`, once per frame offered.
+  - A node whose value is not the type `output<T>()` named throws `std::bad_cast` out of its first cycle: a
+    node's value type is not known before it is evaluated.
+  - A peer that imports an edge as a queue of 0 is refused.
+  - `ubuntu-dev` held the Step 3 copies of three files for seven minutes after the Mac rewrote them in place.
+    Replacing each by a copy of itself (`cp` then `mv`) and waiting 20 s brought the container's view back.

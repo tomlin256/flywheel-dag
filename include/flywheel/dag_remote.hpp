@@ -16,6 +16,7 @@
 //
 //   auto summary = child->input<Summary>("summary", Summary{});   // latest wins; the value while absent
 //   auto fills   = child->queue<Fill>("fills", 1024);             // every value, as std::vector<Fill>
+//   child->output<bool>("enabled", enabledNode);                  // this engine's node, sent to the peer
 //   auto status  = child->statusNode();                           // LinkStatus, beside the values
 //
 //   engine.install(endpoint);
@@ -26,7 +27,7 @@
 // edges in both directions, so "parent" and "child" are an application's words:
 // a parent with five children has five links, and each child has one. An
 // endpoint owns an engine's links and is a module: Engine::install() registers
-// each link as a source, and opens it on the transport. Links and their edges
+// each link as a source and as one output, and opens it on the transport. Links and their edges
 // are declared before that. A graph is not rewired once it is built, so a peer
 // that attaches adds nothing to it: a link nobody has opened opposite is absent,
 // which is what "no children yet" is.
@@ -36,7 +37,8 @@
 // input<T>() and queue<T>() are sources, named "<link>.<edge>". The link is
 // flushed once per cycle like any source, and everything a graph sees of a link
 // changes there, on the eval thread: values, the status, a peer arriving or
-// going.
+// going. output<T>() names a node of this engine whose value the peer may
+// import.
 //
 //   - A remote edge is a cycle boundary, as feedback is inside one engine. What
 //     the sender published in one of its cycles reaches some later cycle of the
@@ -95,6 +97,20 @@
 // the staged values in. A flush that finds nothing staged reads a flag and takes
 // no lock.
 //
+// Sending never blocks a cycle. Each link has one node, "<link>.@out", with every
+// exported node as an input, and the engine evaluates it as an output: in a
+// cycle that changed an exported value it writes the changed values into the
+// link's outbox, under the link's lock, and the output's callback offers the
+// transport one frame. While the transport has no room the outbox keeps what is
+// unsent, as the receiver would: the latest value of an edge the peer imports as
+// an input, and up to the peer's bound of an edge it imports as a queue, where a
+// value past the bound drops the oldest and tells the peer how many were lost,
+// or detaches, as the peer declared. A node below "<link>.@out" that throws
+// leaves the cycle's frame unsent, and the next cycle sends it.
+//
+// A value is encoded on the eval thread, in the cycle that published it. For the
+// shipped wire types a warm cycle allocates nothing.
+//
 // State
 // ─────
 // A remote source is not persisted, as an AsyncInput is not. A restored engine
@@ -123,6 +139,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -250,6 +267,66 @@ private:
     protocol::Want want_;
 };
 
+// One exported edge: a node of this engine, and how its value is written.
+class ExportEdge {
+public:
+    virtual ~ExportEdge() = default;
+
+    /// Appends the node's value. Throws std::bad_cast for a node whose value is
+    /// not of the type the edge was declared with.
+    virtual void encode(WireWriter& out, const ValuePtr& value) const = 0;
+
+    const protocol::Offer& offer() const noexcept { return offer_; }
+    const NodePtr& node() const noexcept { return node_; }
+
+protected:
+    ExportEdge(protocol::Offer offer, NodePtr node) : offer_(std::move(offer)), node_(std::move(node)) {}
+
+private:
+    protocol::Offer offer_;
+    NodePtr node_;
+};
+
+template<typename T>
+class TypedExport final : public ExportEdge {
+public:
+    TypedExport(protocol::Offer offer, NodePtr node) : ExportEdge(std::move(offer), std::move(node)) {}
+    void encode(WireWriter& out, const ValuePtr& value) const override {
+        remote::encode<T>(out, get_value<T>(value));
+    }
+};
+
+// The node "<link>.@out": every exported node is an input of it, so the graph
+// evaluates it once per cycle, after all of them, and what they published in
+// that cycle goes into one frame. Its value is a count of the evaluations that
+// had something to send, so the engine's callback for it fires on those alone.
+class FrameNode final : public NodeBase {
+public:
+    FrameNode(std::string name, std::weak_ptr<Link> link, std::vector<NodePtr> exported);
+
+    /// Eval thread, from the link's flush: the peer has just joined, in the
+    /// joining `session`. The next evaluation sends every input it imports.
+    void requestResend(std::uint64_t session);
+
+    ValuePtr eval(EvalContext& ctx) override;
+    std::string name() const override { return name_; }
+    std::vector<NodePtr> inputs() const override { return exported_; }
+    NodeKind kind() const override { return NodeKind::Compute; }
+
+private:
+    std::string name_;
+    std::weak_ptr<Link> link_;           // the link owns this node
+    std::vector<NodePtr> exported_;
+    std::vector<ValuePtr> sent_;         // each exported node's value, as last given to the link
+    std::vector<ValuePtr> fresh_;        // scratch: this evaluation's pulls
+    std::vector<std::size_t> changed_;   // scratch: the exports whose value moved
+    bool resend_ = false;
+    std::uint64_t resendSession_ = 0;
+    std::uint64_t frames_ = 0;
+    ValuePtr value_;
+    ValueSlot<std::uint64_t> slot_;
+};
+
 } // namespace detail
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -353,7 +430,8 @@ using RemoteQueuePtr = std::shared_ptr<RemoteQueue<T>>;
 //
 // Declare every edge before the endpoint is installed; a declaration after it
 // throws std::logic_error. An edge's name is not empty, does not start with '@'
-// and is one edge's on its link: a repeat throws std::invalid_argument.
+// and is one edge's in its direction: a second import, or a second export, of a
+// name throws std::invalid_argument.
 // ─────────────────────────────────────────────────────────────────────────────
 class Link final
     : public async::IFlushable
@@ -373,6 +451,13 @@ public:
     template<Wire T>
     RemoteQueuePtr<T> queue(std::string edge, std::size_t maxQueueSize,
                             Overflow overflow = Overflow::DropOldest);
+
+    /// The peer may import `node`'s value as `edge`. The node's value is a T: the
+    /// first evaluation of one that is not throws std::bad_cast out of the cycle.
+    /// How the peer is served, as an input or as a queue, is the peer's choice.
+    /// Throws std::invalid_argument for a null node.
+    template<Wire T>
+    void output(std::string edge, NodePtr node);
 
     /// A source whose value is this link's LinkStatus, named "<link>.@status".
     NodePtr statusNode() const;
@@ -400,15 +485,53 @@ public:
 
 private:
     friend class Endpoint;
+    friend class detail::FrameNode;
     Link(std::string name, TransportPtr transport);
 
     using ImportPtr = std::shared_ptr<detail::ImportEdge>;
+    using ExportPtr = std::shared_ptr<detail::ExportEdge>;
+
+    // One export as the joined peer imports it, and what of it is unsent.
+    struct Outgoing {
+        bool wanted = false;                 // the peer imports it
+        std::uint32_t index = 0;             // its place in the peer's imports
+        EdgeMode mode = EdgeMode::Input;
+        std::uint32_t bound = 0;
+        Overflow overflow = Overflow::DropOldest;
+        Bytes latest;                        // an input's unsent value
+        bool hasLatest = false;
+        std::uint64_t version = 0;           // counts the values written to latest
+        std::vector<Bytes> values;           // a queue's unsent values, oldest first
+        std::uint32_t lost = 0;              // dropped from values, and not yet told to the peer
+        // What the frame being sent holds of this edge, for frameSent().
+        bool inFrame = false;
+        std::uint64_t builtVersion = 0;
+        std::size_t builtCount = 0;
+        std::uint32_t builtLost = 0;
+    };
+
+    struct StageResult {
+        bool send = false;                           // there is a frame to offer the transport
+        const detail::ExportEdge* full = nullptr;    // a queue the peer declared Overflow::Detach, full
+    };
 
     /// Throws for a declaration made too late or a name that will not do.
-    void checkDeclaration(std::string_view call, std::string_view edge) const;
+    void checkDeclaration(std::string_view call, std::string_view edge, bool exporting) const;
 
-    /// Endpoint::wire(): no more declarations, and open the link on the transport.
+    /// Endpoint::wire(): no more declarations. Writes the hello and makes the frame node.
+    void prepare();
+    /// Endpoint::wire(): open the link on the transport.
     void open();
+
+    // ── The eval thread, sending ─────────────────────────────────────────────
+    /// The frame node: write what moved into the outbox. `values` holds every
+    /// export's current value, `changed` the places of those that moved.
+    StageResult stage(std::span<const std::size_t> changed, std::span<const ValuePtr> values, bool resend,
+                      std::uint64_t resendSession);
+    /// The frame node's output callback: offer the transport what is unsent.
+    void sendFrames();
+    /// The frame node: an outgoing queue the peer declared Overflow::Detach is full.
+    void detach(const detail::ExportEdge& full);
 
     /// flush()'s path when something is staged.
     std::size_t applyArrivals();
@@ -425,13 +548,21 @@ private:
     void refuse(std::string reason);
     void stageNotAttached(LinkState state);
     void queueControl(protocol::Message kind, std::string_view text = {});
+    void bindExports(const protocol::Hello& peer);
+    void join();
+    void stageLatest(std::size_t place, const ValuePtr& value);
+    /// Writes the next frame into wire_. False when there is nothing to send.
+    bool buildFrame();
+    /// The frame in wire_ was taken by the transport.
+    void frameSent();
+    Bytes spareBytes();
 
     /// Send what is waiting, in order, until there is nothing or no room. Called
     /// without mu_: a transport may call back into this link from inside send().
     void pumpOut(IChannel& channel);
 
     /// Leave the link and open it again, for a full queue declared Overflow::Detach.
-    void bounce(IChannel& channel, const detail::ImportEdge& full);
+    void bounce(IChannel& channel);
 
     void wake() const;
 
@@ -439,6 +570,8 @@ private:
     const std::string what_;                // what a WireError calls one of this link's messages
     const TransportPtr transport_;
     std::vector<ImportPtr> imports_;        // fixed once wired_
+    std::vector<ExportPtr> exports_;        // fixed once wired_
+    std::shared_ptr<detail::FrameNode> frame_;
     dag::InputPtr<LinkStatus> status_;
     bool wired_ = false;
     std::function<void()> wakeHook_;        // set before the link is opened
@@ -464,6 +597,13 @@ private:
     std::vector<Bytes> control_;            // hello, accept and refuse waiting to be sent, oldest first
     bool sending_ = false;                  // a thread is inside pumpOut()'s send
     std::uint64_t session_ = 0;             // counts onUp and onDown: what is unsent from an earlier one is dropped
+    std::vector<Outgoing> outgoing_;        // one per export, in exports_' order
+    std::vector<Bytes> spare_;              // buffers of sent queue values, kept for their capacity
+    bool resendWanted_ = false;             // joined: the next flush asks the frame node for the whole state
+    bool fullStaged_ = false;               // the whole state of this joining is in the outbox, or sent
+    bool owed_ = false;                     // a frame is owed even if it is empty: the first of a joining
+    std::uint64_t framesSent_ = 0;          // in this joining
+    Bytes wire_;                            // the frame being sent: the sending thread's, under sending_
 };
 
 using LinkPtr = std::shared_ptr<Link>;
@@ -476,8 +616,9 @@ using LinkPtr = std::shared_ptr<Link>;
 //   ... declare the link's edges ...
 //   engine.install(endpoint);
 //
-// install() registers each link as a source of the engine, in the order the
-// links were made, and opens it on the transport. link() after that throws
+// install() registers each link as a source of the engine and its "<link>.@out"
+// node as an output, in the order the links were made, and opens each on the
+// transport. link() after that throws
 // std::logic_error for a name the endpoint does not hold.
 // ─────────────────────────────────────────────────────────────────────────────
 class Endpoint final : public async::IComputeModule {
